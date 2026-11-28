@@ -6,6 +6,8 @@ PCC-015D3 is `in_progress`. This plan records the reviewed RED-to-GREEN implemen
 
 The exact source baseline is StoreCore commit `484d6ad2ca3e2b52e6403d90b71ee508b974f72d`. Two independent senior planning reviews inspected the SDD and current backend/frontend before this file was written: an architecture/backend lane and a frontend/security lane. Both identified the legacy numeric cart-revision placeholder and the missing CUSTOMER authentication-generation fence as release-blocking design gaps.
 
+RED implementation also exposed response/snapshot vocabulary that the approved input contract did not close. The additive exact proposal is recorded in `pcc-015d3-wire-contract-amendment-20261128.md`; its new quote/cancel/profile surfaces must not be implemented until two independent reviews approve that amendment.
+
 ## Decisions closed before implementation
 
 1. A new reservation quote is identified by the canonical lowercase 64-hex `CartFingerprint`. Its legacy `cart_revision` persistence value is `NULL`; no production caller may hash, truncate or substitute `0` to satisfy the historical numeric contract. Historical numeric rows and readers remain supported through an explicit closed legacy/fingerprint translation.
