@@ -48,7 +48,7 @@ Synthetic Angular E2E fixtures are not counted as backend/PostgreSQL evidence; t
 
 ## Hosted gate for this closeout
 
-The closeout PR is docs-only plus the four receipts. Its hosted Verify must be 7/7 on its exact head before merge. Its exact head, reviewer identities and verdicts are recorded in the PR body and the closeout receipts, not in this file, to avoid a self-referential head.
+The closeout PR is docs-only plus five receipt files (the four #471/#473 receipts and the targeted `34a78da` receipt listed above). Its hosted Verify must be 7/7 on its exact head before merge. The exact closeout head is recorded in PR #476; this file does not name it, to avoid a self-referential head. The closeout reviewer verdicts are recorded in the PR review lanes, not in this file.
 
 ## Next bounded action
 
