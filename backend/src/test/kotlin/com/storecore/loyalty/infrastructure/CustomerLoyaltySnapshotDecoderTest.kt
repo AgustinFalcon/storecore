@@ -55,4 +55,21 @@ class CustomerLoyaltySnapshotDecoderTest {
         for (bad in listOf(after.replace("\"heldPoints\":\"100\"","\"heldPoints\":\"99\""),after.replace("\"maximumPoints\":\"250\"","\"maximumPoints\":\"251\""),after.replace("\"state\":\"QUOTED\"","\"state\":\"FUTURE\"")))
             assertThrows(CustomerLoyaltyUnavailable::class.java) { decoder.receipt(row.copy(after=bad)) }
     }
+
+    @Test fun `v2 rejected cancel keeps the exact reservation while rejected create keeps none`() {
+        fun projection(revision: String,available: String,held: String) = """{"walletId":"42","revision":"$revision","policyVersion":"loyalty-policy-v1","availablePoints":"$available","heldPoints":"$held","recoveryPendingPoints":"0","nextExpiryAt":"${at.plusSeconds(2000)}","nextExpiryPoints":"$available"}"""
+        val quote="""{"snapshotRevision":"0","quoteHash":"${"b".repeat(64)}","currency":"ARS","walletRevisionBefore":"0","walletRevisionAfter":"1","eligiblePreRedemptionMinor":"250000","selectedPoints":"100","monetaryDiscountMinor":"10000","cap":{"availablePoints":"1000","merchandisePoints":"2500","tenPercentPoints":"250","policyLimitPoints":"10000","maximumPoints":"250"}}"""
+        fun reservationSnapshot(id: String) = """{"reservationId":"$id","revision":"0","state":"QUOTED","policyVersion":"loyalty-policy-v1","points":"100","createdAt":"$at","expiresAt":"${at.plusSeconds(900)}","cartIdentity":{"kind":"FINGERPRINT","cartFingerprint":"${"a".repeat(64)}"},"quote":$quote}"""
+        fun snapshot(reservationJson: String) = """{"schemaVersion":2,"snapshotType":"CUSTOMER_RESERVATION_COMMAND","wallet":${projection("1","900","100")},"reservation":$reservationJson}"""
+        val preserved=snapshot(reservationSnapshot(reservation))
+        val rejectedCancel=stored(preserved,preserved).copy(operation="CANCEL_RESERVATION",aggregateType="RESERVATION",aggregateId=reservation,
+            outcome="INVALID_STATE",status=409,resultReservationId=reservation)
+        assertEquals(reservation,(decoder.receipt(rejectedCancel).before as CustomerReservationCommandSnapshotDto).reservation!!.reservationId)
+        for(bad in listOf(rejectedCancel.copy(before=snapshot("null"),after=snapshot("null")),
+            rejectedCancel.copy(before=snapshot(reservationSnapshot(command)),after=snapshot(reservationSnapshot(command)))))
+            assertThrows(CustomerLoyaltyUnavailable::class.java) { decoder.receipt(bad) }
+        val rejectedCreate=stored(snapshot("null"),snapshot("null")).copy(outcome="INVALID_STATE",status=409,resultReservationId=null)
+        assertNull((decoder.receipt(rejectedCreate).before as CustomerReservationCommandSnapshotDto).reservation)
+        assertThrows(CustomerLoyaltyUnavailable::class.java) { decoder.receipt(rejectedCreate.copy(before=preserved,after=preserved)) }
+    }
 }

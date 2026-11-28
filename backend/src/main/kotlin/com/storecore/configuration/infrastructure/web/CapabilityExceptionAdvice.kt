@@ -5,6 +5,7 @@ import com.storecore.configuration.application.CapabilityConfigVersionConflict
 import com.storecore.configuration.application.CapabilityException
 import com.storecore.identity.infrastructure.web.BaseResponse
 import org.springframework.http.HttpStatus
+import org.springframework.http.CacheControl
 import org.springframework.http.ResponseEntity
 import org.springframework.web.bind.annotation.ExceptionHandler
 import org.springframework.web.bind.annotation.RestControllerAdvice
@@ -22,5 +23,6 @@ class CapabilityExceptionAdvice {
         error(HttpStatus.CONFLICT, exception.message ?: "CAPABILITY_DENIED")
 
     private fun error(status: HttpStatus, code: String) =
-        ResponseEntity.status(status).body(BaseResponse<Nothing>(status.value(), null, "Request rejected", code, false, null))
+        ResponseEntity.status(status).cacheControl(CacheControl.noStore())
+            .body(BaseResponse<Nothing>(status.value(), null, "Request rejected", code, false, null))
 }

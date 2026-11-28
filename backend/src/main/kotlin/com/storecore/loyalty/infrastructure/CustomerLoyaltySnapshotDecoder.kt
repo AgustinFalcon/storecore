@@ -107,8 +107,12 @@ internal class CustomerLoyaltySnapshotDecoder {
                 val first=current(before); val last=current(after)
                 if(first.wallet.walletId!=last.wallet.walletId || operation==LoyaltyCommandOperation.CREATE_RESERVATION && first.wallet.walletId!=row.aggregateId) corrupt()
                 if(outcome!=LoyaltyOutcome.APPLIED) {
-                    if(before!=after || operation==LoyaltyCommandOperation.CREATE_RESERVATION && row.resultReservationId!=null ||
-                        operation==LoyaltyCommandOperation.CANCEL_RESERVATION && row.resultReservationId!=row.aggregateId) corrupt()
+                    if(before!=after) corrupt()
+                    when(operation) {
+                        LoyaltyCommandOperation.CREATE_RESERVATION -> if(first.reservation!=null || row.resultReservationId!=null) corrupt()
+                        LoyaltyCommandOperation.CANCEL_RESERVATION -> if(first.reservation?.reservationId!=row.aggregateId || row.resultReservationId!=row.aggregateId) corrupt()
+                        else -> corrupt()
+                    }
                 }
                 else {
                     if(first.wallet.revision.toBigInteger()+java.math.BigInteger.ONE!=last.wallet.revision.toBigInteger()) corrupt()

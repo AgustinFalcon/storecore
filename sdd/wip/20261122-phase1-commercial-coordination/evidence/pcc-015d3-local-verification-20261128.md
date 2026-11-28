@@ -14,11 +14,15 @@ The first exact-PR security review then found that `AppendPriceProfile.fromWire`
 
 The second exact-head review found that the pre-existing checkout admission used Unicode `trim()` while the D3 wire contract and V47 prohibit only leading/trailing U+0020. A RED domain regression proved that an accepted byte-preserved U+2003 profile became `UNKNOWN` during quote admission. Admission now applies the same exact U+0020 rule and preserves all admitted bytes. The isolated domain regression passed **9/9**, and the combined translator, HTTP, decoder, admission and V46/V47 migration gate passed **19/19** before the next head was published.
 
+The third exact-head review found two additional fail-closed gaps. First, a rejected V2 `CANCEL_RESERVATION` receipt could publish a missing or unrelated reservation when its before/after snapshots matched. The decoder now requires the exact aggregate reservation for rejected cancellation and requires no reservation for rejected creation. Second, capability denials returned `409` without the private-response cache policy. `CapabilityExceptionAdvice` now emits `Cache-Control: no-store`. The branch also incorporated the previously reviewed D2 net-total checkout proofs that had advanced the remote head in parallel. After integration, the combined decoder, advice, checkout-evidence, translator and two PostgreSQL HTTP integration classes passed **60/60**, including corrupt rejected-receipt cases, the denial header, discounted provider totals and explicit-null zero-redemption earning.
+
 ## Frontend
 
 After the durable loyalty and checkout journals, exact nullable checkout boundary, closed translators and auth-generation fences were implemented, the final `npm run verify` passed architecture 9/9, project-service smoke 3/3, lint, **252 test files / 1836 tests**, and the production build. The build emitted only the warning that the 771.16 kB initial bundle exceeds the 700 kB warning budget; it remained below the configured error gate.
 
 Two later parity findings were fixed test-first: the durable checkout translator now enforces Kotlin `Int` bounds and `Instant.toString()` canonical fractions, and the loyalty translator rejects a quote attached to a legacy cart identity. Their focused Angular run passed **2 files / 44 tests**.
+
+The first complete Playwright rerun after the durable journals exposed three deterministic fixture regressions: mock actor ids such as `buyer-1` and `customer-1` no longer satisfied the production `Long` identity boundary, so the journals correctly failed closed. The fixtures now use decimal ids just like the backend. The three affected checkout/catalog journeys passed **3/3** in isolation. A subsequent 10-worker full run passed **197/202** and timed out on five unrelated cases under local saturation; all five exact failures passed **5/5** immediately when replayed serially. The complete bounded-worker rerun then passed **202/202** in 1.7 minutes.
 
 The synthetic pickup browser contract now asserts explicit `addressId:null`, `addressRevision:null` and `loyaltyReservation:null`. Synthetic evidence is not real backend/PostgreSQL evidence.
 
