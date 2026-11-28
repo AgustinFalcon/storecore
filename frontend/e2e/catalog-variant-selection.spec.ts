@@ -148,7 +148,7 @@ test('simple product stays purchasable without a redundant selector and creates 
     const request = route.request();
     const path = new URL(route.request().url()).pathname;
     if (path.endsWith('/customer/me')) return customer
-      ? route.fulfill({ json: envelope({ id: 'customer-1', email: 'buyer@example.test', firstName: 'Buyer', lastName: 'Test', phone: '' }) })
+      ? route.fulfill({ json: envelope({ id: '1', email: 'buyer@example.test', firstName: 'Buyer', lastName: 'Test', phone: '' }) })
       : route.fulfill({ status: 401, json: {} });
     if (path.endsWith('/internal/me')) return route.fulfill({ status: 401, json: {} });
     if (path.endsWith('/customer/auth/csrf')) return route.fulfill({ json: envelope({}), headers: { 'X-CSRF-Token': 'csrf' } });
@@ -217,7 +217,7 @@ test('non-cartesian choice keeps the compatible suffix and retires stale commerc
     const request = route.request();
     const path = new URL(request.url()).pathname;
     if (path.endsWith('/customer/me')) return customer
-      ? route.fulfill({ json: envelope({ id: 'customer-1', email: 'buyer@example.test', firstName: 'Buyer', lastName: 'Test', phone: '' }) })
+      ? route.fulfill({ json: envelope({ id: '1', email: 'buyer@example.test', firstName: 'Buyer', lastName: 'Test', phone: '' }) })
       : route.fulfill({ status: 401, json: {} });
     if (path.endsWith('/internal/me')) return route.fulfill({ status: 401, json: {} });
     if (path.endsWith('/customer/auth/csrf')) return route.fulfill({ json: envelope({}), headers: { 'X-CSRF-Token': 'csrf' } });

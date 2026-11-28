@@ -77,6 +77,7 @@ class MpOrdersCheckoutIntegrationTest(
     @Autowired private lateinit var checkoutEvidence: com.storecore.commerce.infrastructure.LoyaltyCheckoutEvidenceService
     @Autowired private lateinit var deliveryPolicies: com.storecore.commerce.infrastructure.ManualFulfillmentPolicyReader
     @Autowired private lateinit var mapper: com.fasterxml.jackson.databind.ObjectMapper
+    @Autowired private lateinit var reports: com.storecore.channelreporting.application.StoreCoreCreatedOrderReportRepository
 
     @Test fun `legacy completed checkout without fingerprint version replays and recovers remote attachment`() {
         val fixture = localCheckoutFixture()
@@ -130,24 +131,7 @@ class MpOrdersCheckoutIntegrationTest(
 
     @Test fun `selected checkout binds held points with exact net amounts and survives unrelated wallet revision`() {
         val fixture = localCheckoutFixture()
-        activate("LOYALTY")
-        val reservation = UUID.randomUUID()
-        val wallet = localTransactions.execute {
-            val walletId = issueCheckoutPoints(fixture.first.customerId)
-            val line = jdbc.query("SELECT i.id,i.variant_id,i.quantity FROM cart_items i JOIN carts c ON c.id=i.cart_id WHERE c.customer_id=?", { rs, _ ->
-                com.storecore.loyalty.domain.LoyaltyCartLine(rs.getLong("id"), rs.getLong("variant_id"), rs.getLong("quantity"), loyaltyMinor(10000), loyaltyMinor(10000), com.storecore.loyalty.domain.LoyaltyDiscountState.NONE)
-            }, fixture.first.customerId).single()
-            jdbc.update("INSERT INTO catalog_loyalty_price_profiles(variant_id,revision,currency,gross_unit_minor,merchandise_unit_minor,excluded_tax_unit_minor,classification,evidence_kind,source_reference,admin_command_id,recorded_at) VALUES (?,1,'ARS',10000,8000,2000,'STANDARD','MERCHANT_ACCOUNTANT_PROFILE','checkout-profile',?,date_trunc('second',clock_timestamp()))", line.variantId, UUID.randomUUID())
-            checkoutEvidence.lockCatalog(fixture.first, listOf(line.variantId))
-            val fingerprint = com.storecore.loyalty.domain.CartFingerprint.fromWire(fixture.second)!!
-            val candidate = checkoutEvidence.prepare(fixture.first, com.storecore.loyalty.domain.CheckoutLoyaltySelection.None, fingerprint, listOf(line)).candidates.single()
-            val admitted = (com.storecore.loyalty.domain.LoyaltyEvidenceAdmissionStep.admit(line, candidate.source, candidate.latestProfileRevision, com.storecore.loyalty.domain.LoyaltyEvidencePurpose.REDEMPTION) as com.storecore.loyalty.domain.LoyaltyEvidenceAdmission.Available).snapshot
-            val point = com.storecore.loyalty.domain.LoyaltyPoints.fromWire("1")!!
-            val quote = (com.storecore.loyalty.domain.LoyaltyQuoteEvidenceStep.freeze(fingerprint, com.storecore.loyalty.domain.LoyaltyEvidenceRevision.fromWire("0")!!, listOf(admitted), point, point) as com.storecore.loyalty.domain.LoyaltyEvidenceAdmission.Available).snapshot
-            val lines = """[{"cart_item_id":${line.cartItemId},"variant_id":${line.variantId},"profile_id":${candidate.source!!.id},"profile_revision":1,"quantity":2,"original_unit_minor":10000,"effective_unit_minor":10000,"gross_minor":20000,"merchandise_minor":16000,"excluded_tax_minor":4000,"eligible_minor":16000,"classification":"STANDARD","existing_discount_state":"NONE"}]"""
-            jdbc.queryForList("SELECT loyalty_quote_checkout_reservation(?,?,?,?,?,NULL,?,?,?,?,?,?,?,?::jsonb)", fixture.first.customerId, fixture.first.sessionId, UUID.randomUUID(), reservation, walletId, 0L, 1L, 16000L, false, "d".repeat(64), fixture.second, quote.hash.value, lines)
-            walletId
-        }!!
+        val (reservation, wallet) = quotedReservation(fixture)
         // The quote wallet revisions are historical; another valid wallet change must not invalidate the hold.
         jdbc.update("UPDATE loyalty_wallets SET revision=revision+1 WHERE id=?", wallet)
         val selection = com.storecore.loyalty.domain.CheckoutLoyaltySelection.fromWire(true, reservation.toString(), "0")
@@ -166,6 +150,99 @@ class MpOrdersCheckoutIntegrationTest(
         assertEquals(receipt, checkout())
         assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM loyalty_checkout_bindings WHERE reservation_id=?", Int::class.java, reservation))
         assertTrue(Fakes.createRequests.isEmpty())
+    }
+
+    @Test fun `discounted net total reaches provider attempt and reporting while order items keep gross prices`() {
+        val fixture = localCheckoutFixture()
+        val (reservation, _) = quotedReservation(fixture)
+        val selection = com.storecore.loyalty.domain.CheckoutLoyaltySelection.fromWire(true, reservation.toString(), "0")
+        val receipt = localTransactions.execute {
+            localCarts.checkout(fixture.first, UUID.randomUUID(), null, PaymentCurrency.ARS, com.storecore.commerce.domain.DeliveryMode.PICKUP,
+                fixture.third, fixture.second, null, selection)
+        }!!
+        val orderId = receipt.orderId.toLong()
+        val item = jdbc.queryForMap("SELECT original_unit_price,effective_unit_price,subtotal FROM order_items WHERE order_id=?", orderId)
+        assertEquals(BigDecimal("100.00"), item["original_unit_price"])
+        assertEquals(BigDecimal("100.00"), item["effective_unit_price"])
+        assertEquals(BigDecimal("200.00"), item["subtotal"])
+
+        val providerOrderId = "ORD-NET-${UUID.randomUUID()}"
+        Fakes.createResult.set(CreationObservation.VerifiedSuccess(providerOrderId, "https://www.mercadopago.com.ar/checkout/$providerOrderId"))
+        assertTrue(!attempts.startForLocalOrder(orderId).isNullOrBlank())
+        assertEquals(BigDecimal("199.00"), Fakes.lastRequest.get()!!.amount)
+        assertEquals(BigDecimal("199.00"), jdbc.queryForObject("SELECT amount FROM mp_checkout_attempts WHERE order_id=?", BigDecimal::class.java, orderId))
+
+        val attemptId = jdbc.queryForObject("SELECT id FROM mp_checkout_attempts WHERE order_id=?", Long::class.java, orderId)!!
+        jdbc.update("UPDATE orders SET created_at='2003-05-15T12:00:00Z' WHERE id=?", orderId)
+        jdbc.update("UPDATE mp_checkout_attempts SET state='ACCREDITED' WHERE id=?", attemptId)
+        jdbc.update("UPDATE payments SET status='APPROVED' WHERE order_id=?", orderId)
+        jdbc.update("UPDATE orders SET status='PAID' WHERE id=?", orderId)
+        val inbox = jdbc.queryForObject(
+            """INSERT INTO mp_order_notification_inbox(raw_topic,query_data_id,provider_order_id_candidate,x_request_id,
+               signature_version,signature_result,envelope_redacted,disposition)
+               VALUES ('order',?,?,?,'v1','ACCEPTED','{}','PROCESSABLE') RETURNING id""",
+            Long::class.java, providerOrderId, providerOrderId, "req-${UUID.randomUUID()}")!!
+        jdbc.update(
+            """INSERT INTO mp_order_commercial_applications(inbox_id,attempt_id,order_id,provider_order_id,transition,
+               confirmed_amount,confirmed_currency,applied_at)
+               VALUES (?,?,?,?,'PAYMENT_ACCREDITED',199.00,'ARS','2003-05-16T12:00:00Z')""",
+            inbox, attemptId, orderId, providerOrderId)
+        val report = kotlin.test.assertIs<com.storecore.channelreporting.application.StoreCoreCreatedOrderReadResult.Found>(
+            reports.read("2003-05-01", "2003-06-01")).report
+        assertEquals("199.00", report.createdOrdersValue()!!.nominalTotal.wire)
+        assertEquals("1", report.appliedAccreditationsValue()!!.count.wire)
+        assertEquals("199.00", report.appliedAccreditationsValue()!!.confirmedGross.wire)
+        assertEquals("199.00", report.appliedAccreditationsValue()!!.merchandiseSubtotal.wire)
+    }
+
+    @Test fun `explicit null checkout with matching profile freezes available zero redemption earning`() {
+        val fixture = localCheckoutFixture()
+        localTransactions.executeWithoutResult {
+            val variant = jdbc.queryForObject("SELECT i.variant_id FROM cart_items i JOIN carts c ON c.id=i.cart_id WHERE c.customer_id=?", Long::class.java, fixture.first.customerId)!!
+            jdbc.update("INSERT INTO catalog_loyalty_price_profiles(variant_id,revision,currency,gross_unit_minor,merchandise_unit_minor,excluded_tax_unit_minor,classification,evidence_kind,source_reference,admin_command_id,recorded_at) VALUES (?,1,'ARS',10000,8000,2000,'STANDARD','MERCHANT_ACCOUNTANT_PROFILE','null-selection-profile',?,date_trunc('second',clock_timestamp()))", variant, UUID.randomUUID())
+        }
+        val receipt = localTransactions.execute {
+            localCarts.checkout(fixture.first, UUID.randomUUID(), null, PaymentCurrency.ARS, com.storecore.commerce.domain.DeliveryMode.PICKUP,
+                fixture.third, fixture.second, null, com.storecore.loyalty.domain.CheckoutLoyaltySelection.None)
+        }!!
+        val orderId = receipt.orderId.toLong()
+        val snapshot = jdbc.queryForMap("SELECT availability,unavailable_reason,reservation_id,discount_minor,final_earning_minor,net_subtotal_minor FROM loyalty_order_snapshots WHERE order_id=?", orderId)
+        assertEquals("AVAILABLE", snapshot["availability"])
+        assertEquals(null, snapshot["unavailable_reason"])
+        assertEquals(null, snapshot["reservation_id"])
+        assertEquals(0L, snapshot["discount_minor"])
+        assertEquals(16000L, snapshot["final_earning_minor"])
+        assertEquals(20000L, snapshot["net_subtotal_minor"])
+        val line = jdbc.queryForMap("SELECT allocated_discount_minor,payable_minor,eligible_minor,final_earning_minor FROM loyalty_order_lines WHERE order_id=?", orderId)
+        assertEquals(0L, line["allocated_discount_minor"])
+        assertEquals(20000L, line["payable_minor"])
+        assertEquals(16000L, line["eligible_minor"])
+        assertEquals(16000L, line["final_earning_minor"])
+        assertEquals(BigDecimal("200.00"), jdbc.queryForObject("SELECT subtotal FROM orders WHERE id=?", BigDecimal::class.java, orderId))
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM loyalty_checkout_bindings WHERE order_id=?", Int::class.java, orderId))
+        assertTrue(Fakes.createRequests.isEmpty())
+    }
+
+    private fun quotedReservation(fixture: Triple<com.storecore.identity.domain.CustomerPrincipal, String, Int>): Pair<UUID, Long> {
+        activate("LOYALTY")
+        val reservation = UUID.randomUUID()
+        val wallet = localTransactions.execute {
+            val walletId = issueCheckoutPoints(fixture.first.customerId)
+            val line = jdbc.query("SELECT i.id,i.variant_id,i.quantity FROM cart_items i JOIN carts c ON c.id=i.cart_id WHERE c.customer_id=?", { rs, _ ->
+                com.storecore.loyalty.domain.LoyaltyCartLine(rs.getLong("id"), rs.getLong("variant_id"), rs.getLong("quantity"), loyaltyMinor(10000), loyaltyMinor(10000), com.storecore.loyalty.domain.LoyaltyDiscountState.NONE)
+            }, fixture.first.customerId).single()
+            jdbc.update("INSERT INTO catalog_loyalty_price_profiles(variant_id,revision,currency,gross_unit_minor,merchandise_unit_minor,excluded_tax_unit_minor,classification,evidence_kind,source_reference,admin_command_id,recorded_at) VALUES (?,1,'ARS',10000,8000,2000,'STANDARD','MERCHANT_ACCOUNTANT_PROFILE','checkout-profile',?,date_trunc('second',clock_timestamp()))", line.variantId, UUID.randomUUID())
+            checkoutEvidence.lockCatalog(fixture.first, listOf(line.variantId))
+            val fingerprint = com.storecore.loyalty.domain.CartFingerprint.fromWire(fixture.second)!!
+            val candidate = checkoutEvidence.prepare(fixture.first, com.storecore.loyalty.domain.CheckoutLoyaltySelection.None, fingerprint, listOf(line)).candidates.single()
+            val admitted = (com.storecore.loyalty.domain.LoyaltyEvidenceAdmissionStep.admit(line, candidate.source, candidate.latestProfileRevision, com.storecore.loyalty.domain.LoyaltyEvidencePurpose.REDEMPTION) as com.storecore.loyalty.domain.LoyaltyEvidenceAdmission.Available).snapshot
+            val point = com.storecore.loyalty.domain.LoyaltyPoints.fromWire("1")!!
+            val quote = (com.storecore.loyalty.domain.LoyaltyQuoteEvidenceStep.freeze(fingerprint, com.storecore.loyalty.domain.LoyaltyEvidenceRevision.fromWire("0")!!, listOf(admitted), point, point) as com.storecore.loyalty.domain.LoyaltyEvidenceAdmission.Available).snapshot
+            val lines = """[{"cart_item_id":${line.cartItemId},"variant_id":${line.variantId},"profile_id":${candidate.source!!.id},"profile_revision":1,"quantity":2,"original_unit_minor":10000,"effective_unit_minor":10000,"gross_minor":20000,"merchandise_minor":16000,"excluded_tax_minor":4000,"eligible_minor":16000,"classification":"STANDARD","existing_discount_state":"NONE"}]"""
+            jdbc.queryForList("SELECT loyalty_quote_checkout_reservation(?,?,?,?,?,NULL,?,?,?,?,?,?,?,?::jsonb)", fixture.first.customerId, fixture.first.sessionId, UUID.randomUUID(), reservation, walletId, 0L, 1L, 16000L, false, "d".repeat(64), fixture.second, quote.hash.value, lines)
+            walletId
+        }!!
+        return reservation to wallet
     }
 
     private fun loyaltyMinor(value: Long) = com.storecore.loyalty.domain.LoyaltyMinorUnits.fromWire(value.toString())!!

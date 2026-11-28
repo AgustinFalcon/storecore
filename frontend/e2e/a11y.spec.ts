@@ -77,7 +77,7 @@ test('empty checkout resolves an address and returns with a confirmed selection'
     const path = new URL(request.url()).pathname;
     if (path.endsWith('/internal/me')) return route.fulfill({ status: 401, json: {} });
     if (path.endsWith('/customer/me') && request.method() === 'GET') {
-      return route.fulfill({ json: envelope({ id: 'buyer-1', email: 'buyer@example.test', firstName: 'Buyer', lastName: 'Test', phone: '' }) });
+      return route.fulfill({ json: envelope({ id: '1', email: 'buyer@example.test', firstName: 'Buyer', lastName: 'Test', phone: '' }) });
     }
     if (path.endsWith('/customer/auth/csrf')) {
       return route.fulfill({ json: envelope({}), headers: { 'X-CSRF-Token': 'test-csrf' } });
