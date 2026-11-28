@@ -6,10 +6,12 @@
 - [x] TASK-002 Migración forward-only en el próximo número libre (V27 sobre la
   base aprobada `41948a6`; recalcular contra `master`) compatible con todas las
   filas legales de V1, sin reutilizar migraciones publicadas.
-- [ ] TASK-003 Repositorios, CAS, ownership, lease/fencing y workers (en
-  progreso: upload/delete durable, composición CAS, expiración/limpieza
-  durable y alta atómica integrados; recuperación técnica de uploads, corpus
-  crash-replay y matriz de scope cruzado en validación).
+- [x] TASK-003 Repositorios, CAS, ownership, lease/fencing y workers.
+  Recuperación técnica de uploads, corpus crash-replay y matriz de scope
+  cruzado cerrados en PR #465 (head `8722496a`, merge `1ab48f7`, Verify
+  `46185908581` 7/7, dos grok-4.7-medium-fast APPROVED). El scheduler
+  productivo y la revalidación del kill switch quedan en la capability de
+  TASK-007; no hay HTTP.
 - [x] TASK-004 Puerto privado y adapter determinista de prueba.
 
 ## Corte B — seguridad y API

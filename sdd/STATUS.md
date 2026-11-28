@@ -2,15 +2,16 @@
 
 ## Master vigente — 2026-11-28, cierre PCC-015D3
 
-PCC-015D3 queda `completed` con evidencia en `evidence/pcc-015d3-hosted-closeout-20261128.md`. Entregó el borde estricto de checkout: `loyaltyReservation` nullable exacto, adopción CSRF 409 por realm y generación, selección Angular cerrada y recuperación durable. PR #471 se mergeó en `4e91ab8` con head `9a6f25a`; las revisiones del head mergeado son manual-equivalent y no cuentan como revisión real. El defecto P2 se corrigió en PR #473 (`caa839a`, Verify 7/7, dos revisiones grok-4.7-medium-fast APPROVED sin P0-P3). El cierre incluye recibos reales de #471 y #473. PCC-015D, PCC-015E, PCC-015F, PCC-016, PCC-017 y PCC-018 siguen abiertos. No hay activación de proveedor, scheduler ni despliegue.
+PCC-015D3 queda `completed` con evidencia en `evidence/pcc-015d3-hosted-closeout-20261128.md`. Entregó el borde estricto de checkout: `loyaltyReservation` nullable exacto, adopción CSRF 409 por realm y generación, selección Angular cerrada y recuperación durable. PR #471 se mergeó en `4e91ab8` con head `9a6f25a`; las revisiones del head mergeado son manual-equivalent y no cuentan como revisión real. El defecto P2 se corrigió en PR #473 (`caa839a`, Verify 7/7, dos revisiones grok-4.7-medium-fast APPROVED sin P0-P3). El cierre incluye recibos reales de #471 y #473, y la revisión dirigida de `34a78da`. PCC-015D, PCC-015E, PCC-015F, PCC-016, PCC-017 y PCC-018 siguen abiertos. No hay activación de proveedor, scheduler ni despliegue.
 
-## En implementación — 2026-11-28, TASK-003 recuperación técnica
+## En implementación — 2026-11-28, TASK-003 cerrado
 
-El residual de TASK-003 agrega `MediaUploadRecoveryWorker` para claimants
-muertos entre `put` y Tx-B, el corpus PostgreSQL crash-replay y la matriz de
-scope cruzado. Sin migración nueva, HTTP de media, scheduler productivo ni
-proveedor live. No toca `003B-4C` ni `media-broker`. TASK-003 sigue abierta
-hasta CI exact-head y dos reviews.
+TASK-003 queda cerrado. PR #465 (head `8722496a`, merge `1ab48f7`, Verify
+`46185908581` 7/7) entrega `MediaUploadRecoveryWorker` y el corpus de crash
+replay y scope cruzado. Dos reviews grok-4.7-medium-fast (sustituto autorizado
+tras cuota de gpt-5.6-sol-medium) aprobaron sin P0–P3. El scheduler productivo
+y el kill switch siguen en TASK-007. No hay HTTP de media. `003B-4C` y
+`media-broker` no cambian. TASK-005, TASK-006 y #7 siguen abiertos.
 
 ## En implementación — 2026-11-28, 4C sigue abierto
 
