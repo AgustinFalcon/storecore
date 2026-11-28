@@ -21,7 +21,7 @@ PR #471 was merged at `9a6f25a` before this agent was asked to authorize it. The
 
 ## Review receipts and their status
 
-These are the receipts that a reviewer can rely on. Every reviewer identity below is recorded as `grok-4.7-medium-fast` (or `grok-4.7-medium` where noted) through the Cursor runtime. GPT-6.1 Sol medium was requested and recorded as unavailable (usage quota exhausted); the substitution was user-approved.
+Reviewer identities are as recorded in each receipt. The #471 real receipts record the reviewer model as `Grok 4.7` through the Cursor runtime. The #473 receipts record `grok-4.7-medium-fast`. GPT-6.1 Sol medium was requested for the #471 lanes and recorded as unavailable (usage quota exhausted); the substitution was user-approved. The two `9a6f25a` receipts record GPT-6.1 Sol medium as requested with runtime identity not independently attested, and are manual-equivalent.
 
 | Receipt | Head reviewed | Verdict | Status |
 | --- | --- | --- | --- |
@@ -31,8 +31,9 @@ These are the receipts that a reviewer can rely on. Every reviewer identity belo
 | `sdd/reviews/20261128-grok-pr473-security.md` | `023b3f690ace67f32518f547f80b76038d7193df` | APPROVED, no P0-P3 | Real, non-manual. Covers the P2 fix. |
 | `sdd/reviews/20261128-sol-pr471-architecture-domain.md` (on `9a6f25a`) | `34a78da` | APPROVED | Recorded as manual-equivalent. **Not counted as a real review.** |
 | `sdd/reviews/20261128-sol-pr471-database-security.md` (on `9a6f25a`) | `34a78da` | APPROVED | Recorded as manual-equivalent. **Not counted as a real review.** |
+| `sdd/reviews/20261128-grok-pr471-34a78da-delta.md` | code delta `eebc3bb..34a78da` | No P0-P3 on the code delta | Real, non-manual targeted review that closes the gap below. Its docs-part verdict was CHANGES_REQUIRED (P3 wording); those were fixed in the closeout head. |
 
-Known evidence gap: commit `34a78da` (`fix(loyalty): fail closed on corrupt receipts`, touching `CapabilityExceptionAdvice.kt` and `CustomerLoyaltySnapshotDecoder.kt` plus their tests) was merged to #471 without a real, non-manual exact-head review. The closeout review of this document (see below) includes a targeted review of that commit's diff against `eebc3bb`. Its result is recorded in the closeout receipts before this task is treated as complete.
+Known gap, closed by the targeted receipt above: commit `34a78da` (`fix(loyalty): fail closed on corrupt receipts`, touching `CapabilityExceptionAdvice.kt` and `CustomerLoyaltySnapshotDecoder.kt` plus their tests) was merged to #471 without a real exact-head review before this closeout. The targeted review found no P0-P3 in that code delta; the receipt also records the reviewer's identity and the limits of that review.
 
 ## Local verification
 
