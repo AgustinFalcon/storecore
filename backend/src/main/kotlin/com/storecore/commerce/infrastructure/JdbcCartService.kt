@@ -76,6 +76,39 @@ class JdbcCartService(
 ) {
     fun read(customer: CustomerPrincipal): CartView = snapshot(ensureCart(customer.customerId))
 
+    /** Quote shares checkout's cart, product, variant and profile authority and rereads after waits. */
+    fun freezeLoyaltyQuoteCart(customer: CustomerPrincipal, fingerprint: CartFingerprint): com.storecore.loyalty.application.CustomerLoyaltyQuoteCart {
+        check(TransactionSynchronizationManager.isActualTransactionActive())
+        fun rejected(outcome: LoyaltyOutcome) = com.storecore.loyalty.application.CustomerLoyaltyQuoteCart.Rejected(outcome)
+        val cartId = jdbc.query("SELECT id FROM carts WHERE customer_id=? ORDER BY id FOR UPDATE", {rs,_->rs.getLong(1)},customer.customerId).singleOrNull()
+            ?: return rejected(LoyaltyOutcome.CART_CHANGED)
+        val stable = stableSnapshot(cartId,lockItems=true)
+        if(stable.view.revision!=fingerprint.value) return rejected(LoyaltyOutcome.CART_CHANGED)
+        if(stable.lines.isEmpty()) return rejected(LoyaltyOutcome.INVALID_DEFINITION)
+        val identities = try { lockSellableIdentities(stable.lines) } catch(_: CommerceValidation) { return rejected(LoyaltyOutcome.INELIGIBLE) }
+        loyalty.lockCatalog(customer,identities.values.toList())
+        val current=stableSnapshot(cartId,lockItems=true)
+        if(current.lines!=stable.lines || current.view.revision!=fingerprint.value) return rejected(LoyaltyOutcome.CART_CHANGED)
+        current.lines.forEach {
+            val fresh=try { price(it.view.sku) } catch(_: CommerceValidation) { return rejected(LoyaltyOutcome.INELIGIBLE) }
+            if(fresh.variantId!=it.variantId || fresh.original.compareTo(it.view.originalUnitPrice)!=0 || fresh.effective.compareTo(it.view.effectiveUnitPrice)!=0 ||
+                fresh.discount.compareTo(it.view.discountAmount)!=0 || fresh.offerId?.toString()!=it.view.offerRef || fresh.campaign!=it.view.campaignRef)
+                return rejected(LoyaltyOutcome.CART_CHANGED)
+        }
+        val frozen=loyalty.quoteCandidates(current.lines.map { it.loyaltyLine() }).map {
+            when(val result=LoyaltyEvidenceAdmissionStep.admit(it.cart,it.source,it.latestProfileRevision,LoyaltyEvidencePurpose.REDEMPTION)) {
+                is LoyaltyEvidenceAdmission.Available -> result.snapshot
+                is LoyaltyEvidenceAdmission.Unavailable -> when(result.reason) {
+                    LoyaltyEvidenceUnavailableReason.DISCOUNT_PRESENT -> return rejected(LoyaltyOutcome.STACKING_FORBIDDEN)
+                    LoyaltyEvidenceUnavailableReason.MISSING_PROFILE,LoyaltyEvidenceUnavailableReason.STALE_SOURCE -> return rejected(LoyaltyOutcome.INELIGIBLE)
+                    LoyaltyEvidenceUnavailableReason.CART_CHANGED -> return rejected(LoyaltyOutcome.CART_CHANGED)
+                    else -> throw com.storecore.loyalty.infrastructure.CustomerLoyaltyUnavailable()
+                }
+            }
+        }
+        return com.storecore.loyalty.application.CustomerLoyaltyQuoteCart.Available(frozen)
+    }
+
     fun putItem(customer: CustomerPrincipal, sku: String, quantity: Int): CartView {
         val cartId = ensureCart(customer.customerId)
         if (quantity <= 0) {
@@ -87,7 +120,7 @@ class JdbcCartService(
         return snapshot(cartId)
     }
 
-    fun checkout(customer: CustomerPrincipal, idempotencyKey: UUID, addressId: Long?, currency: PaymentCurrency, deliveryMode:DeliveryMode, deliveryConfigurationVersion:Int, expectedCartRevision:String, expectedAddressRevision:java.time.Instant?, loyaltySelection: CheckoutLoyaltySelection = CheckoutLoyaltySelection.None): CheckoutReceipt {
+    fun checkout(customer: CustomerPrincipal, idempotencyKey: UUID, addressId: Long?, currency: PaymentCurrency, deliveryMode:DeliveryMode, deliveryConfigurationVersion:Int, expectedCartRevision:String, expectedAddressRevision:java.time.Instant?, loyaltySelection: CheckoutLoyaltySelection): CheckoutReceipt {
         check(TransactionSynchronizationManager.isActualTransactionActive()) { "Local checkout requires the authenticated mutation transaction" }
         if (loyaltySelection == CheckoutLoyaltySelection.Unknown) throw CommerceValidation("LOYALTY_SELECTION_INVALID")
         if(deliveryMode==DeliveryMode.UNKNOWN || deliveryConfigurationVersion<=0 || !expectedCartRevision.matches(Regex("^[0-9a-f]{64}$")) || (deliveryMode.requiresAddress && (addressId==null || addressId<=0 || expectedAddressRevision==null)) || (!deliveryMode.requiresAddress && (addressId!=null || expectedAddressRevision!=null))) throw CommerceValidation("DELIVERY_SELECTION_INVALID")

@@ -53,11 +53,13 @@ enum class LoyaltyMovement(val label: String) {
     companion object { fun fromWire(raw: String?): LoyaltyMovement = closed(raw, UNKNOWN) }
 }
 
-enum class LoyaltyReservationState(val label: String) {
-    QUOTED("Puntos reservados"), PAYMENT_PENDING("Pago pendiente"),
-    RECONCILIATION_REQUIRED("Requiere conciliación"), COMMITTED("Canje confirmado"),
-    RELEASED("Puntos liberados"), EXPIRED("Reserva vencida"), UNKNOWN("Desconocido");
+enum class LoyaltyReservationState(val label: String, private val evidenceRevision: Long?) {
+    QUOTED("Puntos reservados",0), PAYMENT_PENDING("Pago pendiente",1),
+    RECONCILIATION_REQUIRED("Requiere conciliación",2), COMMITTED("Canje confirmado",null),
+    RELEASED("Puntos liberados",1), EXPIRED("Reserva vencida",1), UNKNOWN("Desconocido",null);
     val wire: String get() = name
+    /** D3 has no accredited terminal writer; that evidence remains unavailable until PCC-015E. */
+    fun acceptsEvidenceRevision(revision: LoyaltyRevision): Boolean = evidenceRevision == revision.value
     companion object { fun fromWire(raw: String?): LoyaltyReservationState = closed(raw, UNKNOWN) }
 }
 

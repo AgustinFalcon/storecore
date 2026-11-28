@@ -208,6 +208,7 @@ export class CommerceScenarioLoader {
       const quote = cart.deliveryOptions?.find(option => option.mode === scenario.deliveryMode.wire);
       if (!quote || !Number.isSafeInteger(quote.configurationVersion) || quote.currency !== 'ARS') throw new Error(`COMMERCE_DELIVERY_QUOTE_INVALID:${scenario.key}`);
       const command = {
+        loyaltyReservation: null,
         idempotencyKey: scenario.idempotencyKey,
         addressId: scenario.deliveryMode === CommerceDeliveryMode.LocalDelivery ? String(this.address.id) : null,
         addressRevision: scenario.deliveryMode === CommerceDeliveryMode.LocalDelivery ? this.address.revision : null,

@@ -38,7 +38,7 @@ test('commerce scenario resumes an interrupted durable cart mutation exactly onc
       return null;
     }
     if (path === '/api/v1/customer/cart') return structuredClone(cart);
-    if (path === '/api/v1/customer/checkout') return { orderId: 41, checkoutUrl: 'http://127.0.0.1:4302/checkout/cfe-recovered' };
+    if (path === '/api/v1/customer/checkout') { assert.equal(options.body.loyaltyReservation, null); return { orderId: 41, checkoutUrl: 'http://127.0.0.1:4302/checkout/cfe-recovered' }; }
     throw new Error(`unexpected customer path ${path}`);
   } };
   const admin = { request: async () => ({ paymentStatus: 'PENDING', shipmentStatus: 'PENDING', rmaStatus: 'NONE' }) };

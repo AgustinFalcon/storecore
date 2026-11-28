@@ -75,11 +75,27 @@ async function checkout(page: Page, options: CheckoutFixtureOptions = {}): Promi
   await selectedMode.check();
   const expectedTotal = new Intl.NumberFormat('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(200 + delivery.cost);
   await expect(page.locator('.sc-summary')).toContainText(expectedTotal);
-  const checkoutResponse = page.waitForResponse(candidate => candidate.request().method() === 'POST' && new URL(candidate.url()).pathname === '/api/v1/customer/checkout');
+  type BrowserCheckoutReceipt = { readonly orderStatus: unknown; readonly paymentStatus: unknown; readonly orderId: unknown };
+  let resolveReceipt!: (value: BrowserCheckoutReceipt) => void;
+  let rejectReceipt!: (reason: unknown) => void;
+  const checkoutReceipt = new Promise<BrowserCheckoutReceipt>((resolve, reject) => {
+    resolveReceipt = resolve; rejectReceipt = reject;
+  });
+  const checkoutRoute = '**/api/v1/customer/checkout';
+  await page.route(checkoutRoute, async route => {
+    try {
+      const result = await route.fetch();
+      expect(result.status()).toBe(200);
+      resolveReceipt((await result.json()).data as BrowserCheckoutReceipt);
+      await route.fulfill({ response: result });
+    } catch (error) {
+      rejectReceipt(error);
+      throw error;
+    }
+  });
   await page.getByRole('button', { name: 'Pagar', exact: true }).click();
-  const result = await checkoutResponse;
-  expect(result.status()).toBe(200);
-  const receipt = (await result.json()).data;
+  const receipt = await checkoutReceipt;
+  await page.unroute(checkoutRoute);
   expect(OrderStatus.fromWire(receipt.orderStatus)).toBe(OrderStatus.PendingPayment);
   expect(PaymentStatus.fromWire(receipt.paymentStatus)).toBe(PaymentStatus.Pending);
   expect(String(receipt.orderId)).toMatch(/^\d+$/);

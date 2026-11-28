@@ -12,6 +12,11 @@ import { CartStore } from './cart.store';
       <sc-checkout-page-view
         [state]="state"
         [access]="store.authority()"
+        (quoteLoyalty)="store.quoteLoyalty($event)"
+        (selectLoyalty)="store.selectLoyalty()"
+        (cancelLoyalty)="store.cancelLoyalty()"
+        (recoverLoyalty)="store.recoverLoyalty()"
+        (replayLoyalty)="store.replayLoyalty()"
         (selectCustomer)="store.selectCustomer()"
         (addressChange)="store.setAddressId($event)"
         (deliveryChange)="store.setDeliveryMode($event)"

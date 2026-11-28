@@ -1,3 +1,4 @@
+import { CheckoutLoyaltySelection } from '../../domain/cart/checkout-loyalty-selection';
 import { DeliveryQuote } from '../../domain/cart/delivery';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
@@ -12,7 +13,7 @@ describe('CartPageViewComponent', () => {
   it('offers an explicit full removal command even when the line has multiple units', () => {
     TestBed.configureTestingModule({ imports: [CartPageViewComponent], providers: [provideRouter([])] });
     const fixture = TestBed.createComponent(CartPageViewComponent);
-    const state: CartState = {deliveryQuote:DeliveryQuote.Unknown,attemptCommand:null,attemptAddress:null,
+    const state: CartState = {loyaltySelection:CheckoutLoyaltySelection.None,deliveryQuote:DeliveryQuote.Unknown,attemptCommand:null,attemptAddress:null,
       addressReadState: AddressReadState.Idle, addressErrorMessage: '', checkoutAttemptState: CheckoutAttemptState.Idle, checkoutErrorMessage: '',
       loading: false,
       errorMessage: '',

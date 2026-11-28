@@ -74,7 +74,7 @@ class JdbcLoyaltyWalletRepository(
 }
 
 /** Version 1 stores canonical wallet/lot evidence, so historical derived values use the same domain translator. */
-private class HistoricalLoyaltySnapshotDecoder {
+internal class HistoricalLoyaltySnapshotDecoder {
     private val mapper = ObjectMapper().enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
     private class InvalidSnapshot : RuntimeException()
 

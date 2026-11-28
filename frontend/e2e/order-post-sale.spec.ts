@@ -23,7 +23,7 @@ async function mockSession(page: Page, realm: 'customer' | 'user', reads: URL[],
   await page.route('**/api/v1/**', async (route) => {
     const url = new URL(route.request().url());
     const path = url.pathname;
-    if (path.endsWith('/customer/me') && realm === 'customer') return route.fulfill({ json: envelope({ id: 'customer-1', email: 'current@example.com', firstName: 'Actual', lastName: 'Cuenta' }) });
+    if (path.endsWith('/customer/me') && realm === 'customer') return route.fulfill({ json: envelope({ id: '1', email: 'current@example.com', firstName: 'Actual', lastName: 'Cuenta' }) });
     if (path.endsWith('/internal/me') && realm === 'user') return route.fulfill({ json: envelope({ id: 'operator-1', roles: ['OPERATOR'] }) });
     if (path.endsWith('/auth/csrf')) return route.fulfill({ json: envelope({}), headers: { 'X-CSRF-Token': 'csrf' } });
     if (path.endsWith('/catalog/categories')) return route.fulfill({ json: envelope([]) });

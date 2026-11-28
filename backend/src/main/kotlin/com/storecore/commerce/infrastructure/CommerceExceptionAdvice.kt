@@ -23,6 +23,13 @@ import org.springframework.web.bind.annotation.RestControllerAdvice
 
 @RestControllerAdvice
 class CommerceExceptionAdvice {
+    @ExceptionHandler(com.storecore.loyalty.infrastructure.CustomerLoyaltyUnavailable::class)
+    fun unavailableCheckoutEvidence() = error(HttpStatus.SERVICE_UNAVAILABLE, "LOYALTY_UNAVAILABLE", false)
+    @ExceptionHandler(InvalidCheckoutRequest::class)
+    fun invalidCheckout() = error(HttpStatus.BAD_REQUEST, "REQUEST_VALIDATION_FAILED", false)
+
+    @ExceptionHandler(CheckoutUnsupportedMedia::class)
+    fun checkoutMedia() = error(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "UNSUPPORTED_MEDIA_TYPE", false)
     @ExceptionHandler(ReturnDispositionRejected::class)
     fun disposition(exception: ReturnDispositionRejected) = error(HttpStatus.CONFLICT, exception.message ?: "RMA_CONFLICT", false)
     @ExceptionHandler(InvalidWebhookSignature::class)
@@ -51,5 +58,6 @@ class CommerceExceptionAdvice {
     fun commerce(exception: CommerceException) = error(HttpStatus.BAD_REQUEST, exception.message ?: "COMMERCE_ERROR", exception.retryable)
 
     private fun error(status: HttpStatus, code: String, retryable: Boolean) =
-        ResponseEntity.status(status).body(BaseResponse<Nothing>(status.value(), null, "Request rejected", code, retryable, null))
+        ResponseEntity.status(status).cacheControl(org.springframework.http.CacheControl.noStore())
+            .body(BaseResponse<Nothing>(status.value(), null, "Request rejected", code, retryable, null))
 }

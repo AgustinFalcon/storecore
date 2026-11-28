@@ -1,3 +1,6 @@
+import { LoyaltyReservation, LoyaltyRecoveryState } from '../../domain/loyalty/customer-loyalty';
+import { reservation } from '../../domain/loyalty/customer-loyalty.fixtures';
+import { CheckoutLoyaltySelection } from '../../domain/cart/checkout-loyalty-selection';
 import { DeliveryMode, DeliveryQuote } from '../../domain/cart/delivery';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
@@ -8,8 +11,16 @@ import {mapCart} from '../../data/mappers/http-mappers';
 import {CartCurrency} from '../../domain/cart/cart-currency';
 import { CheckoutAttemptState } from '../../domain/cart/checkout-attempt-state';
 import { AddressReadState } from '../../domain/customer/address-read-state';
-const channels = { deliveryQuote:DeliveryQuote.fromWire({mode:'LOCAL_DELIVERY',label:'Entrega local',cost:0,currency:'ARS',minDays:1,maxDays:2,requiresAddress:true,configurationVersion:2,destination:null,instructions:null}), attemptCommand:{cartRevision:'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',addressRevision:'2026-11-14T00:00:00Z',idempotencyKey:'attempt',currency:CartCurrency.Ars,addressId:'address-1',deliveryMode:DeliveryMode.LocalDelivery,deliveryConfigurationVersion:2},attemptAddress:null, addressReadState: AddressReadState.Ready, addressErrorMessage: '', checkoutAttemptState: CheckoutAttemptState.Idle, checkoutErrorMessage: '' };
+const channels = { loyaltySelection: CheckoutLoyaltySelection.None, deliveryQuote:DeliveryQuote.fromWire({mode:'LOCAL_DELIVERY',label:'Entrega local',cost:0,currency:'ARS',minDays:1,maxDays:2,requiresAddress:true,configurationVersion:2,destination:null,instructions:null}), attemptCommand:{loyaltyReservation:CheckoutLoyaltySelection.None,cartRevision:'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',addressRevision:'2026-11-14T00:00:00Z',idempotencyKey:'attempt',currency:CartCurrency.Ars,addressId:'address-1',deliveryMode:DeliveryMode.LocalDelivery,deliveryConfigurationVersion:2},attemptAddress:null, addressReadState: AddressReadState.Ready, addressErrorMessage: '', checkoutAttemptState: CheckoutAttemptState.Idle, checkoutErrorMessage: '' };
 describe('Real checkout commercial summary',()=>{
+ it('renders the closed unknown selection label and prevents payment', () => {
+  TestBed.configureTestingModule({ imports: [CheckoutPageViewComponent], providers: [provideRouter([])] });
+  const fixture=TestBed.createComponent(CheckoutPageViewComponent);
+  fixture.componentRef.setInput('state', {...channels,loyaltySelection:CheckoutLoyaltySelection.Unknown,attemptCommand:null,loading:false,errorMessage:'',cart:{revision:'a'.repeat(64),currency:CartCurrency.Ars,lines:[]},addresses:[],addressId:'',idempotencyKey:'k',receipt:null,failureKind:CartFailureKind.None} satisfies CartState);
+  fixture.componentRef.setInput('access',CustomerCartAccess.Ready); fixture.detectChanges();
+  expect((fixture.nativeElement as HTMLElement).textContent).toContain(CheckoutLoyaltySelection.Unknown.label);
+  expect(fixture.componentInstance.canPay).toBe(false);
+ });
  it('derives merchandise amount from mapped decimal currency units without scaling',()=>{
   const cart=mapCart({revision: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', currency:'ARS',lines:[
    {sku:'A',name:'A',effectiveUnitPrice:12500.25,originalUnitPrice:12500.25,discountAmount:0,quantity:2},
@@ -134,5 +145,38 @@ describe('Real checkout commercial summary',()=>{
   retry.click();
   expect(payments).toHaveBeenCalledOnce();
   expect(pay).not.toHaveBeenCalled();
+ });
+});
+
+describe('Checkout loyalty recovery presentation', () => {
+ it('blocks payment and exposes private lookup plus same-command replay after missing evidence', () => {
+  TestBed.configureTestingModule({imports:[CheckoutPageViewComponent],providers:[provideRouter([])]});
+  const fixture=TestBed.createComponent(CheckoutPageViewComponent);
+  fixture.componentRef.setInput('state',{...channels,attemptCommand:null,loyaltyRecovery:LoyaltyRecoveryState.Missing,loyaltyCommand:{id:'opaque'},loading:false,errorMessage:'',cart:{revision:'a'.repeat(64),currency:CartCurrency.Ars,lines:[]},addresses:[],addressId:'',idempotencyKey:'k',receipt:null,failureKind:CartFailureKind.None});
+  fixture.componentRef.setInput('access',CustomerCartAccess.Ready); fixture.detectChanges();
+  expect(fixture.componentInstance.canPay).toBe(false);
+  const root=fixture.nativeElement as HTMLElement;
+  expect(root.textContent).toContain('conservamos el mismo intento');
+  expect(root.textContent).not.toContain('Cotizar puntos');
+  const replay=vi.fn();fixture.componentInstance.replayLoyalty.subscribe(replay);
+  const button=Array.from(root.querySelectorAll('button')).find(element=>element.textContent?.includes('Reintentar el mismo comando'))!;
+  button.click();expect(replay).toHaveBeenCalledOnce();
+ });
+});
+
+describe('Checkout loyalty total honesty', () => {
+ it('labels the unchanged merchandise and delivery total before points while showing exact quoted discount', () => {
+  TestBed.configureTestingModule({imports:[CheckoutPageViewComponent],providers:[provideRouter([])]});
+  const fixture=TestBed.createComponent(CheckoutPageViewComponent);
+  const quote=LoyaltyReservation.fromWire(reservation());
+  const state={...channels,attemptCommand:null,loyaltySelection:quote.selection,loyaltyReservation:quote,loading:false,errorMessage:'',cart:{revision:'a'.repeat(64),currency:CartCurrency.Ars,lines:[]},addresses:[],addressId:'',idempotencyKey:'k',receipt:null,failureKind:CartFailureKind.None};
+  fixture.componentRef.setInput('state',state);fixture.componentRef.setInput('access',CustomerCartAccess.Ready);fixture.detectChanges();
+  const root=fixture.nativeElement as HTMLElement;
+  expect(root.querySelector('aside dl')?.textContent).toContain('Total antes de aplicar puntos');
+  expect(root.textContent).toContain('Descuento cotizado: 10000 centavos ARS.');
+  expect(root.textContent).not.toContain('Total final');
+  fixture.componentRef.setInput('state',{...state,loyaltySelection:CheckoutLoyaltySelection.None});fixture.detectChanges();
+  expect(root.querySelector('aside dl')?.textContent).not.toContain('antes de aplicar puntos');
+  expect(fixture.componentInstance.totalLabel).toBe('Total');
  });
 });

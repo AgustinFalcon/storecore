@@ -51,6 +51,14 @@ describe('AccessCoordinator', () => {
     userSession = TestBed.inject(UserSession);
     staging = TestBed.inject(AccessSessionStaging);
   });
+  it('invalidates CUSTOMER work at authentication start even for the same principal', () => {
+    customerSession.commit(customer, 'csrf');
+    const epoch=customerSession.authenticationEpoch();
+    access.supersedeProbes(AccessContext.User);
+    expect(customerSession.authenticationEpoch()).toBe(epoch);
+    access.supersedeProbes(AccessContext.Customer);
+    expect(customerSession.authenticationEpoch()).not.toBe(epoch);
+  });
   afterEach(() => http.verify());
   function flushCustomer(): void {
     http.expectOne(url('customer/me')).flush(customer);

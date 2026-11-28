@@ -16,6 +16,7 @@ data class LoyaltyPersistedReservation(
     val points: String?,
     val createdAt: Instant,
     val expiresAt: Instant,
+    val cartFingerprint: String? = null,
 )
 
 data class LoyaltyPersistedReservationAllocation(
@@ -47,7 +48,8 @@ object LoyaltyReservationTranslator {
         val ownerWallet = positiveIdentity(row.walletId) ?: return corrupt()
         val ownerCustomer = positiveIdentity(row.customerId) ?: return corrupt()
         if (ownerWallet != walletId || ownerCustomer != customerId) return corrupt()
-        val cartRevision = LoyaltyRevision.fromWire(row.cartRevision) ?: return corrupt()
+        val cartIdentity = LoyaltyQuoteIdentity.fromWire(row.cartRevision, row.cartFingerprint)
+        if (cartIdentity == LoyaltyQuoteIdentity.Unknown) return corrupt()
         val walletRevision = LoyaltyRevision.fromWire(row.walletRevision) ?: return corrupt()
         val revision = LoyaltyRevision.fromWire(row.revision) ?: return corrupt()
         val policy = LoyaltyPolicyId.fromWire(row.policy)
@@ -63,7 +65,7 @@ object LoyaltyReservationTranslator {
                 LoyaltyPoints.fromWire(allocation.points) ?: return corrupt(),
             ) ?: return corrupt()
         }
-        val aggregate = LoyaltyReservationAggregate.create(id, ownerWallet, ownerCustomer, cartRevision,
+        val aggregate = LoyaltyReservationAggregate.create(id, ownerWallet, ownerCustomer, cartIdentity,
             walletRevision, revision, policy, state, points, window, translated, now) ?: return corrupt()
         return LoyaltyReservationRead.Available(aggregate)
     }

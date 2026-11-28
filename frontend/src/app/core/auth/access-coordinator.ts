@@ -105,6 +105,7 @@ export class AccessCoordinator {
 
   /** Call when a login starts, before its response may supersede a reload flight. */
   supersedeProbes(context: AccessContext = AccessContext.Unknown): void {
+    if (context === AccessContext.Customer || context === AccessContext.Unknown) this.customer.beginAuthenticationEpoch();
     this.cancelProbes.next();
     ++this.generation;
     this.mutationFence.advance(context);
