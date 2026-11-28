@@ -17,6 +17,18 @@
   dos reviews siguen pendientes. Sin HTTP, scheduler productivo, proveedor live
   ni cambios en `003B-4C`/`media-broker`.
 
+## 2026-11-28 — rescate de reviews PR #440, #442 y #446, 003B-4C sigue abierto
+
+- Se rescatan a `master` las reviews Sol de 2026-11-27 que sólo vivían en
+  los PRs de persistencia obsoletos y conflictivos #441, #445 y #447:
+  `sdd/reviews/20261127-sol-pr440-{architecture,security}.md`,
+  `sdd/reviews/20261127-sol-pr442-{architecture,security}.md` y
+  `sdd/reviews/20261127-sol-pr446-{architecture,security}.md`. Los seis
+  archivos son copia literal, todos `VERDICT: APPROVED`.
+- Es una nota archivística: no altera el progreso de `master` ni cierra
+  `003B-4C`. Siguen abiertos `003B-4B-3`, `003B-4B-4`, `003B-4C`,
+  `003B-4`, TASK-005 e issue #7. No hay `Ready` ni HTTP de media.
+
 ## 2026-11-28 — arranque 4C tipos D-Bus CPUQuota y RestrictAddressFamilies
 
 - `StartTransientUnit` deriva `CPUQuotaPerSecUSec=1000000` (`t`, 100%) y

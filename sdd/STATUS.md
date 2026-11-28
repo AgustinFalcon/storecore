@@ -21,6 +21,16 @@ mmap, FD, terminales sin ACK, cuota global y RLIMIT quedan atestados.
 `Ready`. `003B-4B-3`, `003B-4B-4`, `003B-4C`, `003B-4`, TASK-005 y #7
 siguen abiertos. Este corte no agrega HTTP de media.
 
+## Master vigente — 2026-11-28, rescate de reviews PR #440, #442 y #446
+
+Rescata a `master` las reviews Sol APPROVED de 2026-11-27 de PR #440, #442 y
+#446 desde los PRs de persistencia obsoletos #441, #445 y #447:
+`sdd/reviews/20261127-sol-pr440-{architecture,security}.md`,
+`sdd/reviews/20261127-sol-pr442-{architecture,security}.md` y
+`sdd/reviews/20261127-sol-pr446-{architecture,security}.md`. Es una nota
+archivística: no cierra `003B-4C` (sigue sin `Ready`). `003B-4B-3`,
+`003B-4B-4`, `003B-4`, TASK-005 y #7 siguen abiertos. No hay HTTP de media.
+
 ## Master vigente — 2026-11-28, 4C tipos D-Bus CPUQuota y RestrictAddressFamilies PR #464
 
 `master 454da38236286cae7a99355d6625721aabad769b` integra PR #464. Su
