@@ -1,5 +1,15 @@
 # Progreso
 
+## 2026-11-28 — arranque 4C ReadyAttestation::Ready
+
+- `ReadyAttestation` agrega el caso `Ready`. `from_wire("READY")` es
+  `Ready`. `from_effective` lo produce cuando `CPUQuotaPerSecUSec` es
+  100% y `RestrictAddressFamilies` niega `AF_INET`/`AF_INET6`.
+- El harness PID 1 JobId `[0x3c;16]` evalúa esas lecturas vivas. Ausencia
+  o valor más laxo sigue `Unavailable`.
+- No se marca `003B-4C`. La factory sigue `Unavailable`. Falta HTTP de
+  media.
+
 ## 2026-11-28 — cierre de TASK-003, persist reviews PR #465
 
 - Merge #465 `1ab48f7b62005e6537b1b7d41b74afad16600600` sobre candidato
