@@ -1,12 +1,13 @@
 # Estado canónico del SDD — StoreCore
 
-## En implementación — 2026-11-28, TASK-003 recuperación técnica
+## En implementación — 2026-11-28, TASK-003 cerrado
 
-El residual de TASK-003 agrega `MediaUploadRecoveryWorker` para claimants
-muertos entre `put` y Tx-B, el corpus PostgreSQL crash-replay y la matriz de
-scope cruzado. Sin migración nueva, HTTP de media, scheduler productivo ni
-proveedor live. No toca `003B-4C` ni `media-broker`. TASK-003 sigue abierta
-hasta CI exact-head y dos reviews.
+TASK-003 queda cerrado. PR #465 (head `8722496a`, merge `1ab48f7`, Verify
+`46185908581` 7/7) entrega `MediaUploadRecoveryWorker` y el corpus de crash
+replay y scope cruzado. Dos reviews grok-4.7-medium-fast (sustituto autorizado
+tras cuota de gpt-5.6-sol-medium) aprobaron sin P0–P3. El scheduler productivo
+y el kill switch siguen en TASK-007. No hay HTTP de media. `003B-4C` y
+`media-broker` no cambian. TASK-005, TASK-006 y #7 siguen abiertos.
 
 ## En implementación — 2026-11-28, 4C sigue abierto
 
