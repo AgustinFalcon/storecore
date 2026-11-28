@@ -13,7 +13,7 @@ PCC-015E0 closed the payment-accreditation, verified-unpaid fencing, terminal re
 - Merged at: `2026-11-28T22:43:47Z`
 - PR CI run: `46195198189`, seven of seven required jobs successful.
 - Post-merge master CI run: `46198103613`, seven of seven required jobs successful.
-- Review evidence comment: `https://github.com/AgustinFalcon/storecore/pull/477#issuecomment-7246543201`
+- Review evidence comment: `https://github.com/AgustinFalcon/storecore/pull/477#issuecomment-7247344819`
 
 ## Independent exact-head reviews
 
