@@ -1,0 +1,139 @@
+package com.storecore.loyalty.domain
+
+import com.storecore.loyalty.application.*
+import org.junit.jupiter.api.Assertions.*
+import org.junit.jupiter.api.Test
+import java.time.Instant
+import java.util.UUID
+
+class LoyaltyTerminalPlanningTest {
+    private val now = Instant.parse("2026-11-28T12:00:00.900Z")
+    private val second = Instant.parse("2026-11-28T12:00:00Z")
+    private fun points(n: Long) = requireNotNull(LoyaltyPoints.fromWire(n.toString()))
+    private fun minor(n: Long) = requireNotNull(LoyaltyMinorUnits.fromWire(n.toString()))
+    private fun revision(n: Long) = requireNotNull(LoyaltyRevision.fromWire(n.toString()))
+    private fun authority(unpaid: Boolean = false): LoyaltyTerminalAuthority = LoyaltyTerminalAuthorityTranslator.fromWire(
+        LoyaltyPersistedTerminalInput("1", "2", "200000", "ARS",
+            listOf(LoyaltyPersistedTerminalApplication("3", "4", "5", "1", "provider", if (unpaid) "PAYMENT_REJECTED" else "PAYMENT_ACCREDITED", if (unpaid) "0" else "200000", "ARS", now.minusNanos(1))),
+            listOf(LoyaltyPersistedTerminalInbox("4", "provider", "provider", "PROCESSABLE")),
+            listOf(LoyaltyPersistedTerminalAttempt("5", "1", "6", "provider", if (unpaid) "TERMINAL_UNPAID_VERIFIED" else "ACCREDITED", "200000", "ARS")),
+            listOf(LoyaltyPersistedTerminalPayment("6", "1", if (unpaid) "REJECTED" else "APPROVED", "200000", "ARS")), false, false), now)
+    private val fingerprint = requireNotNull(CartFingerprint.fromWire("a".repeat(64)))
+    private val evidenceRevision = requireNotNull(LoyaltyEvidenceRevision.fromWire("1"))
+    private fun evidence(classification: LoyaltyItemClassification = LoyaltyItemClassification.STANDARD): LoyaltyTerminalCheckoutEvidence {
+        val profile = LoyaltyPriceProfile(1, 10, evidenceRevision, LoyaltyEvidenceCurrency.ARS, minor(200000), minor(200000), minor(0),
+            classification, LoyaltyEvidenceKind.MERCHANT_ACCOUNTANT_PROFILE, "profile", UUID(1, 1), Instant.EPOCH)
+        val cart = LoyaltyCartLine(1, 10, 1, minor(200000), minor(200000), LoyaltyDiscountState.NONE)
+        val frozen = LoyaltyEarningEvidenceStep.freeze(fingerprint, evidenceRevision,
+            listOf(LoyaltyEarningCandidate(1, cart, profile, evidenceRevision)), minor(0))
+        return LoyaltyTerminalCheckoutEvidence(8, 2, 1, 6, LoyaltyPolicyId.V1, frozen)
+    }
+    private fun reservation(state: LoyaltyReservationState = LoyaltyReservationState.PAYMENT_PENDING) = requireNotNull(LoyaltyReservationAggregate.create(
+        UUID(2, 2), 10, 2, revision(1), revision(4), revision(if (state == LoyaltyReservationState.PAYMENT_PENDING) 1 else 2), LoyaltyPolicyId.V1,
+        state, points(3), requireNotNull(LoyaltyReservationWindow.create(second.minusSeconds(1000))),
+        listOf(requireNotNull(LoyaltyReservationAllocation.create(1, 9, points(3)))), second))
+    private fun lot() = requireNotNull(LoyaltyLot.create(9, second.minusSeconds(31_536_000), points(3), points(0), points(3), points(0), points(0), points(0)))
+    private fun settle(authority: LoyaltyTerminalAuthority, state: LoyaltyReservationState = LoyaltyReservationState.PAYMENT_PENDING,
+                       wallet: LoyaltyRevision = revision(4), checkout: LoyaltyTerminalCheckoutEvidence? = evidence()) =
+        LoyaltyTerminalSettlementPlanner.plan(reservation(state), 1, 6, authority, checkout, listOf(lot()), wallet, points(0), now)
+
+    @Test fun `positive earning starts lifetime at first acceptance second with recovery before issuance`() {
+        val plan = LoyaltyEarningOutcomePlanner.plan(authority(), evidence(), points(1), now) as LoyaltyEarningPlan.Final
+        assertSame(LoyaltyEarningOutcomeKind.CREDITED, plan.kind)
+        assertEquals(2L, plan.grossPoints!!.value)
+        assertEquals(1L, plan.recoveryApplied!!.value)
+        assertEquals(1L, plan.lotIssued!!.value)
+        assertEquals(second, plan.acceptedAt)
+        assertEquals(second.plusSeconds(31_536_000), plan.expiresAt)
+    }
+    @Test fun `zero and frozen unavailable are final outcomes without source ledger or lot`() {
+        val zero = LoyaltyEarningOutcomePlanner.plan(authority(), evidence(LoyaltyItemClassification.OUTLET), points(0), now) as LoyaltyEarningPlan.Final
+        assertSame(LoyaltyEarningOutcomeKind.ZERO_ELIGIBLE_EARNING, zero.kind)
+        assertNull(zero.grossPoints)
+        assertNull(zero.acceptedAt)
+        val unavailable = evidence().copy(evidence = LoyaltyEarningEvidence.Unavailable(
+            LoyaltyUnavailableEarningSnapshot.create(fingerprint, evidenceRevision, LoyaltyEvidenceUnavailableReason.MISSING_PROFILE)))
+        val plan = LoyaltyEarningOutcomePlanner.plan(authority(), unavailable, points(0), now) as LoyaltyEarningPlan.Final
+        assertSame(LoyaltyEarningOutcomeKind.CHECKOUT_EVIDENCE_UNAVAILABLE, plan.kind)
+        assertNull(plan.grossPoints)
+        assertNull(plan.expiresAt)
+    }
+    @Test fun `unpaid never earns and missing wrong binding or unknown policy never invent zero`() {
+        assertSame(LoyaltyEarningPlan.NoAccreditation, LoyaltyEarningOutcomePlanner.plan(authority(true), null, points(0), now))
+        for (snapshot in listOf(null, evidence().copy(customerId = 7), evidence().copy(paymentId = 7), evidence().copy(policy = LoyaltyPolicyId.UNKNOWN)))
+            assertTrue(LoyaltyEarningOutcomePlanner.plan(authority(), snapshot, points(0), now) is LoyaltyEarningPlan.Reconciliation)
+    }
+    @Test fun `accreditation commits expired held lots and advances each revision once`() {
+        val result = settle(authority()) as LoyaltyTerminalSettlement.Settled
+        assertSame(LoyaltyReservationState.COMMITTED, result.state)
+        assertEquals(2L, result.reservationRevision.value)
+        assertEquals(5L, result.walletRevision.value)
+        assertEquals(3L, result.lots.single().redeemed.value)
+        assertEquals(0L, result.lots.single().expired.value)
+        assertNotNull(result.earning)
+        assertFalse(result.requiresPaymentFence)
+    }
+    @Test fun `verified unpaid releases due holds to expired and requires irreversible order fence`() {
+        val result = settle(authority(true), checkout = null) as LoyaltyTerminalSettlement.Settled
+        assertSame(LoyaltyReservationState.RELEASED, result.state)
+        assertEquals(3L, result.lots.single().expired.value)
+        assertNull(result.earning)
+        assertTrue(result.requiresPaymentFence)
+    }
+    @Test fun `uncertainty transitions once and unchanged recheck does not advance revisions`() {
+        val pending = LoyaltyTerminalAuthority.Pending(LoyaltyTerminalAuthorityReason.NO_APPLICATION)
+        val initial = settle(pending) as LoyaltyTerminalSettlement.Reconciliation
+        assertTrue(initial.transitionRequired)
+        assertEquals(2L, initial.reservationRevision.value)
+        assertEquals(4L, initial.walletRevision.value)
+        val recheck = settle(pending, LoyaltyReservationState.RECONCILIATION_REQUIRED) as LoyaltyTerminalSettlement.Reconciliation
+        assertFalse(recheck.transitionRequired)
+        assertEquals(2L, recheck.reservationRevision.value)
+    }
+    @Test fun `incomplete earning or exhausted wallet revision cannot partially settle`() {
+        assertTrue(settle(authority(), checkout = null) is LoyaltyTerminalSettlement.Reconciliation)
+        assertTrue(settle(authority(), wallet = revision(Long.MAX_VALUE)) is LoyaltyTerminalSettlement.Rejected)
+        val recheck = settle(authority(), LoyaltyReservationState.RECONCILIATION_REQUIRED) as LoyaltyTerminalSettlement.Settled
+        assertEquals(3L, recheck.reservationRevision.value)
+    }
+    @Test fun `outcome wire is closed and unknown authority has no settlement intent`() {
+        LoyaltyEarningOutcomeKind.entries.forEach { assertSame(it, LoyaltyEarningOutcomeKind.fromWire(it.wire)) }
+        assertSame(LoyaltyEarningOutcomeKind.UNKNOWN, LoyaltyEarningOutcomeKind.fromWire("future"))
+        assertTrue(settle(LoyaltyTerminalAuthority.Unknown) is LoyaltyTerminalSettlement.Rejected)
+    }
+    @Test fun `recovery can absorb the whole positive credit without inventing a zero outcome`() {
+        val plan = LoyaltyEarningOutcomePlanner.plan(authority(), evidence(), points(100), now) as LoyaltyEarningPlan.Final
+        assertSame(LoyaltyEarningOutcomeKind.CREDITED, plan.kind)
+        assertEquals(2L, plan.recoveryApplied!!.value)
+        assertEquals(0L, plan.lotIssued!!.value)
+    }
+    @Test fun `wrong bound order and incomplete held allocations reject the entire plan`() {
+        assertTrue(LoyaltyTerminalSettlementPlanner.plan(reservation(), 99, 6, authority(), evidence(), listOf(lot()),
+            revision(4), points(0), now) is LoyaltyTerminalSettlement.Rejected)
+        assertTrue(LoyaltyTerminalSettlementPlanner.plan(reservation(), 1, 6, authority(), evidence(), emptyList(),
+            revision(4), points(0), now) is LoyaltyTerminalSettlement.Rejected)
+    }    @Test fun `earning rechecks full precision before flooring and fails closed on lifetime overflow`() {
+        val future = LoyaltyEarningOutcomePlanner.plan(authority(), evidence(), points(0), now.minusNanos(2)) as LoyaltyEarningPlan.Reconciliation
+        assertSame(LoyaltyEarningReconciliationReason.FUTURE_APPLICATION, future.reason)
+        val overflow = LoyaltyEarningOutcomePlanner.plan(authority(), evidence(), points(0), Instant.MAX) as LoyaltyEarningPlan.Reconciliation
+        assertSame(LoyaltyEarningReconciliationReason.LIFETIME_OVERFLOW, overflow.reason)
+    }
+    @Test fun `unpaid returns unexpired held units to free at fresh settlement time`() {
+        val unexpired = requireNotNull(LoyaltyLot.create(9, second.minusSeconds(31_535_999), points(3), points(0), points(3), points(0), points(0), points(0)))
+        val result = LoyaltyTerminalSettlementPlanner.plan(reservation(), 1, 6, authority(true), null, listOf(unexpired),
+            revision(4), points(0), now) as LoyaltyTerminalSettlement.Settled
+        assertEquals(3L, result.lots.single().free.value)
+        assertEquals(0L, result.lots.single().expired.value)
+    }    @Test fun `accredited but incomplete earning reconciles once without settling held units`() {
+        val initial = settle(authority(), checkout = null) as LoyaltyTerminalSettlement.Reconciliation
+        assertSame(LoyaltyEarningReconciliationReason.INVALID_EVIDENCE, (initial.cause as LoyaltyTerminalReconciliationCause.Earning).reason)
+        assertTrue(initial.transitionRequired)
+        assertEquals(2L, initial.reservationRevision.value)
+        assertEquals(4L, initial.walletRevision.value)
+        val recheck = settle(authority(), LoyaltyReservationState.RECONCILIATION_REQUIRED, checkout = null) as LoyaltyTerminalSettlement.Reconciliation
+        assertFalse(recheck.transitionRequired)
+        assertEquals(2L, recheck.reservationRevision.value)
+        assertEquals(4L, recheck.walletRevision.value)
+        val wrongOwner = settle(authority(), checkout = evidence().copy(customerId = 99)) as LoyaltyTerminalSettlement.Reconciliation
+        assertTrue(wrongOwner.transitionRequired)
+    }}
