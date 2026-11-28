@@ -17,7 +17,7 @@ Scope split:
 - Accreditation source: `mp_order_commercial_applications` (V4) records immutable `transition`, `confirmed_amount NUMERIC(14,2)`, `confirmed_currency CHAR(3)`, `applied_at TIMESTAMPTZ DEFAULT now()`, `order_id`, `attempt_id`, `provider_order_id`. It has no `payment_id`; the payment is reached through `mp_checkout_attempts.payment_id`. Partial unique index `ux_mp_order_accredited_once` allows at most one `PAYMENT_ACCREDITED` row per order. The row id is `BIGINT`.
 - Accreditation writer (`MpOrderApplicationWorker.kt`): it sets the order to `PAID` or `PAID_STOCK_REVIEW` without an order-status predicate, inserts the `PAYMENT_ACCREDITED` row, and opens a `PAID_WITHOUT_STOCK` incident in the stock-review case. It skips `emitVerified` in that case. A `PAYMENT_ACCREDITED` row therefore does not by itself imply a stock-clean paid order. The missing order-status predicate is a residual outside E0 (see Open decisions).
 - Unpaid writer (`MpOrderApplicationWorker.terminateUnpaid`): on classifier effect `REJECT` or `CANCEL`, it sets the payment to `REJECTED` or `CANCELLED` only if `PENDING`, sets the order to `CANCELLED` only if `PENDING_PAYMENT`, and inserts a commercial row with `transition = 'PAYMENT_REJECTED'` or `'PAYMENT_CANCELLED'` using `ON CONFLICT (provider_order_id, transition) DO NOTHING`. It does not check for an accredited row. An order can hold both an accredited row and an unpaid row.
-- Reversal writer (`MpOrderApplicationWorker.reverse`): for `REFUND_TOTAL`, `REFUND_PARTIAL`, `CHARGEBACK` or `FRAUD`, it writes `mp_order_reversal_cases` with `review_status = 'UNDER_REVIEW'`. It does not change the order (which stays `PAID`) or the loyalty state. A reversal therefore can arrive after a loyalty credit has already been stored.
+- Reversal writer (`MpOrderApplicationWorker.reverse`): for `REFUND_TOTAL`, `REFUND_PARTIAL`, `CHARGEBACK` or `FRAUD`, it writes `mp_order_reversal_cases` with `review_status = 'UNDER_REVIEW'`. It does not change the order status (whatever it was) or the loyalty state. A reversal therefore can arrive after a loyalty credit has already been stored.
 - Classifier (`MpOrderCommercialPolicy.classify`): `failed` maps to `REJECT`, `canceled`/`cancelled` to `CANCEL`, `processed + accredited + paid matches expected` to `ACCREDIT`, and `processed + accredited` with a mismatched amount to `UNKNOWN`. It also emits `REFUND_TOTAL`, `REFUND_PARTIAL`, `CHARGEBACK` and `FRAUD`.
 - `payments.status` (`PaymentStatus`: `PENDING|APPROVED|REJECTED|CANCELLED|REFUNDED|CHARGED_BACK|UNKNOWN`) is mutable after the loyalty freeze. It is not earning or release authority. `UNKNOWN` exists only as a Kotlin fallback; the SQL check has no `UNKNOWN`.
 - Readers of `PAYMENT_ACCREDITED` outside loyalty: `JdbcCartService`, `JdbcFulfillmentEvidence`, `JdbcOrderProjection`, `JdbcOverviewRepository`, `JdbcStoreCoreCreatedOrderReportRepository`. No loyalty Kotlin file reads it yet.
@@ -76,16 +76,16 @@ An effect is authorized only by the joined immutable evidence below. The matrix 
 
 Rules are evaluated in order; the first match decides.
 
-1. Order status `PAID_STOCK_REVIEW` and no other failing requirement → `HOLD` (not persisted). Reservation, if any, stays `PAYMENT_PENDING`. Checked before any conflict rule, so a stock-review order is never persisted as a conflict.
-2. Any failing requirement in the authority matrix (other than order status) → `BLOCKED_CONFLICT` (persisted). This includes a missing snapshot, a missing wallet, a binding mismatch, a reversal case, an unpaid coexistence, and an amount, currency, attempt or earned-points mismatch.
+0. Stored outcome already exists for the evidence row: same request hash → return the stored outcome (no write); different hash → `BLOCKED` (not persisted). Checked first, so replay never re-evaluates or re-persists.
+1. Order status `PAID_STOCK_REVIEW` and no other failing requirement → `HOLD` (not persisted). Reservation, if any, stays `PAYMENT_PENDING`. A stock-review order with any other failing requirement is a conflict under rule 2; the stock-review hold never masks a real mismatch.
+2. Any failing requirement in the authority matrix (other than order status) → `BLOCKED_CONFLICT` (persisted). A persisted conflict is terminal for that evidence row and needs a reconciliation cut to clear. This includes a missing snapshot, a missing wallet, a binding mismatch, a reversal case, an unpaid coexistence, and an amount, currency, attempt or earned-points mismatch.
 3. Snapshot `UNAVAILABLE` (and no binding) → `NO_EFFECT_UNAVAILABLE_SNAPSHOT` (persisted). A binding on an `UNAVAILABLE` snapshot is impossible in V44; if one is found, rule 2 applies.
 4. Order status `PAID` and a reservation exists:
    - reservation `PAYMENT_PENDING` → commit: `CREDITED_WITH_RESERVATION` if `earned_points >= 1` (persisted), or `NO_EFFECT_ZERO_POINTS` if `earned_points = 0` (persisted). Commit `PAYMENT_PENDING -> COMMITTED` (revision 2) in both cases; redemption was paid.
-   - reservation `COMMITTED` → exact replay returns the stored outcome; otherwise `BLOCKED_CONFLICT`.
+   - reservation `COMMITTED` with no stored outcome for this evidence → `BLOCKED_CONFLICT` (persisted). Stored outcomes are handled by rule 0.
    - reservation `QUOTED`, `EXPIRED`, `RELEASED` or `RECONCILIATION_REQUIRED` → `BLOCKED_CONFLICT` (persisted). No commit, no release.
 5. Order status `PAID` and no reservation: `CREDITED_WITHOUT_RESERVATION` if `earned_points >= 1` (persisted), or `NO_EFFECT_ZERO_POINTS` if `earned_points = 0` (persisted). No reservation change.
-6. Stored outcome already present for the evidence row: exact replay (same request hash) returns the stored outcome. A different hash returns `BLOCKED` with no write; it never inserts a second row for the same evidence.
-7. Any other order status → `BLOCKED_CONFLICT` (persisted).
+6. Any other order status → `BLOCKED_CONFLICT` (persisted).
 
 No row is ever written for `HOLD`. A held evaluation changes nothing, so repeated runs are idempotent by construction.
 
@@ -100,10 +100,10 @@ Accreditation does not reuse `loyalty_command_bindings` or `loyalty_command_rece
 - `loyalty_accreditation_outcomes`:
   - `evidence_id BIGINT PRIMARY KEY REFERENCES mp_order_commercial_applications(id)`: one terminal outcome per accredited evidence row. At most one such row per order by `ux_mp_order_accredited_once`.
   - `outcome` (closed CHECK over the five persisted values), `recorded_at`, `request_hash CHAR(64)`.
-  - `order_id BIGINT NOT NULL`, `total_minor BIGINT NOT NULL`, `confirmed_minor BIGINT NOT NULL`, `applied_at` (second-truncated) `NOT NULL`: always known from the accredited evidence row.
+  - `order_id BIGINT NOT NULL`, `confirmed_minor BIGINT NOT NULL`, `applied_at` (second-truncated) `NOT NULL`: always known from the accredited evidence row. `total_minor BIGINT` is nullable: it comes from the snapshot, so it is `NULL` only when no snapshot exists (`BLOCKED_CONFLICT`).
   - `wallet_id BIGINT` and `payment_id BIGINT`: `NOT NULL` for `CREDITED_*` and `NO_EFFECT_*`; nullable only for `BLOCKED_CONFLICT`, where the failing requirement may be the wallet or payment itself.
   - `reservation_id UUID` (nullable): `NOT NULL` for `CREDITED_WITH_RESERVATION`; `NULL` for `CREDITED_WITHOUT_RESERVATION` and `NO_EFFECT_UNAVAILABLE_SNAPSHOT`; either for `NO_EFFECT_ZERO_POINTS` and `BLOCKED_CONFLICT`, according to whether a reservation was committed or found.
-  - `final_earning_minor BIGINT` and `earned_points BIGINT` (nullable): `NULL` only for `NO_EFFECT_UNAVAILABLE_SNAPSHOT` and for `BLOCKED_CONFLICT` where no snapshot exists. For AVAILABLE outcomes, `earned_points = final_earning_minor / 100000` (integer division). `CREDITED_*` requires `earned_points >= 1`; `NO_EFFECT_ZERO_POINTS` requires `earned_points = 0`.
+  - `final_earning_minor BIGINT` and `earned_points BIGINT` (nullable): `NULL` for `NO_EFFECT_UNAVAILABLE_SNAPSHOT`, and for `BLOCKED_CONFLICT` when the snapshot is missing or `UNAVAILABLE`. Non-null for every other outcome. For AVAILABLE outcomes, `earned_points = final_earning_minor / 100000` (integer division). `CREDITED_*` requires `earned_points >= 1`; `NO_EFFECT_ZERO_POINTS` requires `earned_points = 0`.
   - immutable: update, delete and truncate triggers reject, as the V44 evidence tables do.
 - Source application and lots are written only for `CREDITED_*` outcomes, in the same transaction as the outcome row.
 - `loyalty_source_applications.id` and `source_id` are derived from the evidence row (see Replay identity).
@@ -132,7 +132,7 @@ V48 changes, in one forward migration, and nothing else:
 3. Replace `loyalty_check_binding_state` so that `COMMITTED` keeps the binding: the binding must exist iff the state is in `{PAYMENT_PENDING, RECONCILIATION_REQUIRED, COMMITTED}`. The quote-TTL and binding-history checks are unchanged.
 4. Replace `loyalty_check_order_evidence` so that the reservation-linked state set is `{PAYMENT_PENDING, RECONCILIATION_REQUIRED, COMMITTED}`. Every other check in that function is unchanged.
 5. Replace `loyalty_assert_lot_closure`: `held` keeps `{QUOTED, PAYMENT_PENDING, RECONCILIATION_REQUIRED}`; add `committed` as the sum of allocations of `COMMITTED` reservations; require `redeemed = committed` and `free = issued - reversed - expired - held - committed`.
-6. Create `loyalty_accreditation_outcomes` with its triggers, checks and grants.
+6. Create `loyalty_accreditation_outcomes` with its triggers, checks and grants: `REVOKE ALL ... FROM PUBLIC, storecore_runtime` and `GRANT SELECT ... TO storecore_runtime`, following the V44 evidence-table pattern. Writes happen only through one SECURITY DEFINER projector function, reviewed in E1.
 7. Do not modify `loyalty_command_bindings`, `loyalty_command_receipts`, `ck_loyalty_command_authority` or `ck_loyalty_command_aggregate`.
 
 Completeness gate: before V48 is written, E1 must run a repository search for every occurrence of `PAYMENT_PENDING` in migrations V41 through V48 and record, in the E1 evidence file, that each occurrence is either unchanged by design or replaced by V48. An unlisted occurrence blocks the PR.
@@ -175,6 +175,7 @@ Completeness gate: before V48 is written, E1 must run a repository search for ev
 E1 may merge only as non-operative code: no invocation path, no scheduler, no call from checkout, webhook or any runtime route. Activation (any production invocation) is blocked until all of the following exist and are reviewed:
 
 - E2 compensation: a refund, chargeback, fraud or unpaid row, or a reversal case, that arrives after a stored `CREDITED_*` outcome revokes or holds the earned points and reverses or holds any committed redemption, with its own immutable outcome.
+- Privilege posture verified in migration tests: `storecore_runtime` has no direct INSERT, UPDATE, DELETE or TRUNCATE on `loyalty_accreditation_outcomes`, and accreditation writes to `loyalty_source_applications`, `loyalty_ledger` and `loyalty_lots` happen only through the reviewed projector function.
 - The worker accreditation predicate: `MpOrderApplicationWorker` must not accredit an order that is already `CANCELLED`, or must record the conflict, so that an accredited row cannot follow a cancellation silently.
 - The user's decision on unpaid release (E1b).
 
