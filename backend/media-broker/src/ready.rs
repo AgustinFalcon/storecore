@@ -174,18 +174,11 @@ fn families_deny_inet(value: &str) -> bool {
             )
         })
         .collect();
-    if families.is_empty()
-        || families
-            .iter()
-            .any(|family| *family == AddressFamily::Unknown)
-    {
+    if families.is_empty() || families.contains(&AddressFamily::Unknown) {
         return false;
     }
     if deny_list {
-        return families.iter().any(|family| *family == AddressFamily::Inet)
-            && families
-                .iter()
-                .any(|family| *family == AddressFamily::Inet6);
+        return families.contains(&AddressFamily::Inet) && families.contains(&AddressFamily::Inet6);
     }
     !families.iter().any(|family| family.is_inet())
 }
