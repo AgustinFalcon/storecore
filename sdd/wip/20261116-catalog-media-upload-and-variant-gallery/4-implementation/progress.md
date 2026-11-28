@@ -1,5 +1,22 @@
 # Progreso
 
+## 2026-11-28 — TASK-003 recuperación técnica y corpus crash-replay en validación
+
+- Auditoría del residual sobre `master@2f407724`: V27–V30, registro/replay,
+  leases/fencing, CAS, locks attach/delete/GC, expiración y alta atómica ya
+  estaban integrados (#299–#304). Faltaba un worker técnico que retome un
+  claimant muerto entre `put` y Tx-B, el corpus PostgreSQL de puntos de crash
+  y la matriz explícita de scope cruzado.
+- `MediaUploadRecoveryWorker` + `claimStaleUpload`: lease vencida, asset
+  `AWAITING_BYTES` y draft `OPEN` vigente; draft `SKIP LOCKED` → asset →
+  upload; fence +1. `head` probado confirma Tx-B; ausente vuelve a
+  `AWAITING_BYTES`; mismatch/no probado falla cerrado; indisponible conserva la
+  lease. Sin migración nueva; V27–V30 inmutables.
+- Evidencia local con Docker/PostgreSQL 16: recuperación/crash-replay `10/10`
+  y matriz de scope `4/4` bajo `SET ROLE storecore_runtime`. CI exact-head y
+  dos reviews siguen pendientes. Sin HTTP, scheduler productivo, proveedor live
+  ni cambios en `003B-4C`/`media-broker`.
+
 ## 2026-11-28 — rescate de reviews PR #440, #442 y #446, 003B-4C sigue abierto
 
 - Se rescatan a `master` las reviews Sol de 2026-11-27 que sólo vivían en
@@ -11,6 +28,7 @@
 - Es una nota archivística: no altera el progreso de `master` ni cierra
   `003B-4C`. Siguen abiertos `003B-4B-3`, `003B-4B-4`, `003B-4C`,
   `003B-4`, TASK-005 e issue #7. No hay `Ready` ni HTTP de media.
+
 ## 2026-11-28 — arranque 4C tipos D-Bus CPUQuota y RestrictAddressFamilies
 
 - `StartTransientUnit` deriva `CPUQuotaPerSecUSec=1000000` (`t`, 100%) y
