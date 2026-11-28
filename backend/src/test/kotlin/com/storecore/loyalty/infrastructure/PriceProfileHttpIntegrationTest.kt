@@ -28,6 +28,12 @@ class PriceProfileHttpIntegrationTest(@Autowired private val mapper:ObjectMapper
   val variant=jdbc.queryForObject("INSERT INTO product_variants(product_id,sku,label) VALUES (?,?,'HTTP profile') RETURNING id",Long::class.java,product,UUID.randomUUID().toString())!!
   val body="""{"expectedProfileRevision":"0","currency":"ARS","grossUnitMinor":"10000","merchandiseExcludingTaxUnitMinor":"8264","excludedTaxUnitMinor":"1736","classification":"STANDARD","evidenceKind":"MERCHANT_ACCOUNTANT_PROFILE","sourceReference":"contador-2026-11"}"""
   val route="/api/v1/user/catalog/variants/$variant/loyalty-price-profiles"
+  val invalidKey=UUID.randomUUID();val invalid=exchange(route,HttpMethod.POST,body.replace("contador-2026-11"," contador-2026-11 "),owner,invalidKey)
+  assertEquals(400,invalid.statusCode.value(),invalid.body);assertEquals("no-store",invalid.headers.cacheControl)
+  assertEquals(0,jdbc.queryForObject("SELECT count(*) FROM loyalty_command_bindings WHERE command_id=?",Int::class.java,invalidKey))
+  assertEquals(0,jdbc.queryForObject("SELECT count(*) FROM loyalty_command_receipts WHERE command_id=?",Int::class.java,invalidKey))
+  assertEquals(0,jdbc.queryForObject("SELECT count(*) FROM loyalty_price_profile_audit WHERE command_id=?",Int::class.java,invalidKey))
+  invalid.headers.getFirst("X-CSRF-Token")?.let { owner=owner.copy(csrf=it) }
   val key=UUID.randomUUID();val applied=exchange(route,HttpMethod.POST,body,owner,key)
   assertEquals(200,applied.statusCode.value(),applied.body);assertEquals("no-store",applied.headers.cacheControl)
   owner=owner.copy(csrf=applied.headers.getFirst("X-CSRF-Token")!!)

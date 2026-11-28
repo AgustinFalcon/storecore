@@ -22,7 +22,8 @@ class AppendPriceProfile private constructor(
    if(runCatching { Math.addExact(m.value,t.value) }.getOrNull() != g.value) return null
    val cl=LoyaltyItemClassification.fromWire(classification);if(cl == LoyaltyItemClassification.UNKNOWN) return null
    val k=LoyaltyEvidenceKind.fromWire(kind);if(k != LoyaltyEvidenceKind.MERCHANT_ACCOUNTANT_PROFILE) return null
-   val s=source?.trim(' ') ?: return null
+   val s=source ?: return null
+   if(s.startsWith(' ') || s.endsWith(' ')) return null
    if(s.isBlank() || s.any { it.isISOControl() } || runCatching { s.loyaltyCanonicalUtf8().size }.getOrNull() !in 1..128) return null
    return AppendPriceProfile(r,c,g,m,t,cl,k,s)
   }

@@ -10,6 +10,8 @@ The first complete `mvn.cmd -B test` run executed 999 tests and exposed 16 failu
 
 The nine skips are explicit: eight Linux-wrapper assumptions in `CatalogSchemaInterlockTest` and one packaged-media-worker assumption in `MediaWorkerPackagedCapabilityIntegrationTest`. Hosted Linux/package gates still have to prove them.
 
+The first exact-PR security review then found that `AppendPriceProfile.fromWire` normalized leading/trailing U+0020 in `sourceReference` before hashing. A RED translator regression proved that the non-canonical payload was accepted. The boundary now rejects the original wire bytes without normalization; the GREEN translator plus HTTP integration run passed **3/3**, including `400` and zero command binding, receipt or audit effects. The full exact-head backend suite remains a hosted gate after this review fix.
+
 ## Frontend
 
 After the durable loyalty and checkout journals, exact nullable checkout boundary, closed translators and auth-generation fences were implemented, the final `npm run verify` passed architecture 9/9, project-service smoke 3/3, lint, **252 test files / 1836 tests**, and the production build. The build emitted only the warning that the 771.16 kB initial bundle exceeds the 700 kB warning budget; it remained below the configured error gate.
