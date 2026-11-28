@@ -1,5 +1,18 @@
 # Progreso
 
+## 2026-11-28 — cierre de TASK-003, persist reviews PR #465
+
+- Merge #465 `1ab48f7b62005e6537b1b7d41b74afad16600600` sobre candidato
+  `8722496a58a797e564b402fdcd3708a5c9de7edb`. Verify exact-head
+  `46185908581` terminó 7/7. Dos reviews independientes
+  grok-4.7-medium-fast (sustituto autorizado tras cuota de
+  gpt-5.6-sol-medium) aprobaron sin P0–P3:
+  `sdd/reviews/20261128-sol-pr465-architecture.md` y
+  `sdd/reviews/20261128-sol-pr465-security.md`.
+- TASK-003 pasa a `done`. El scheduler productivo y la revalidación del
+  kill switch quedan en TASK-007. Sin HTTP, proveedor live ni cambios en
+  `003B-4C`/`media-broker`.
+
 ## 2026-11-28 — TASK-003 recuperación técnica y corpus crash-replay en validación
 
 - Auditoría del residual sobre `master@2f407724`: V27–V30, registro/replay,

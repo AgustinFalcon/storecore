@@ -7,7 +7,7 @@
     "secret manager and credential rotation",
     "non-production provider evidence and security GO"
   ],
-  "stats": { "total": 15, "done": 3, "by_layer": { "1": 12, "2": 0, "3": 3 } },
+  "stats": { "total": 15, "done": 4, "by_layer": { "1": 12, "2": 0, "3": 3 } },
   "tasks": [
     {
       "id": "TASK-001", "title": "Model closed media domain", "status": "done", "layer": 1, "complexity": "High", "depends_on": [],
@@ -24,7 +24,7 @@
       "references": ["Technical: Persistencia"], "design_decisions": ["DD-source-kind", "DD-managed-path"]
     },
     {
-      "id": "TASK-003", "title": "Implement durable media commands", "status": "in_progress", "layer": 1, "complexity": "High", "depends_on": ["TASK-002"],
+      "id": "TASK-003", "title": "Implement durable media commands", "status": "done", "layer": 1, "complexity": "High", "depends_on": ["TASK-002"],
       "description": "Implement draft ownership, replay hashes, CAS, leases, fencing, attach/delete/GC locks and recovery workers.",
       "files": ["backend/src/main/kotlin/com/storecore/catalog", "backend/src/test"],
       "acceptance_criteria": ["AC-1: Crash points replay without duplicate object or row", "AC-2: Cross actor/draft/product access is denied", "GATE: PostgreSQL concurrency tests pass"],

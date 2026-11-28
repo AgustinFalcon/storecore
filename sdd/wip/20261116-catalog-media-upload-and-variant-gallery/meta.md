@@ -19,11 +19,11 @@ como autoridad de media administrada.
 
 ## Gate actual
 
-Las especificaciones y las 15 tareas siguen vigentes. TASK-001/002/004 están
-integradas; TASK-003 continúa abierto aunque el claim atómico MEDIA-CREATE y los
-subcortes durables previos ya fueron entregados. No se reimplementan. Su
-residual de recuperación técnica de uploads, corpus crash-replay y matriz de
-scope cruzado está en validación.
+Las especificaciones y las 15 tareas siguen vigentes. TASK-001/002/003/004 están
+integradas. TASK-003 cerró el residual de recuperación técnica, corpus
+crash-replay y matriz de scope cruzado en PR #465 (head `8722496a`, merge
+`1ab48f7`, Verify `46185908581` 7/7). El scheduler productivo y el kill switch
+siguen en TASK-007. No hay HTTP de media.
 
 MEDIA-NORMALIZE-003B-1/2/3 y `003B-4A`/`003B-4B-1`/`003B-4B-2` están
 integrados. PR #320 arranca `003B-4B-3` (`FakeSystemd`, no PID 1). PR #328
