@@ -12,6 +12,8 @@ The nine skips are explicit: eight Linux-wrapper assumptions in `CatalogSchemaIn
 
 The first exact-PR security review then found that `AppendPriceProfile.fromWire` normalized leading/trailing U+0020 in `sourceReference` before hashing. A RED translator regression proved that the non-canonical payload was accepted. The boundary now rejects the original wire bytes without normalization; the GREEN translator plus HTTP integration run passed **3/3**, including `400` and zero command binding, receipt or audit effects. The full exact-head backend suite remains a hosted gate after this review fix.
 
+The second exact-head review found that the pre-existing checkout admission used Unicode `trim()` while the D3 wire contract and V47 prohibit only leading/trailing U+0020. A RED domain regression proved that an accepted byte-preserved U+2003 profile became `UNKNOWN` during quote admission. Admission now applies the same exact U+0020 rule and preserves all admitted bytes. The isolated domain regression passed **9/9**, and the combined translator, HTTP, decoder, admission and V46/V47 migration gate passed **19/19** before the next head was published.
+
 ## Frontend
 
 After the durable loyalty and checkout journals, exact nullable checkout boundary, closed translators and auth-generation fences were implemented, the final `npm run verify` passed architecture 9/9, project-service smoke 3/3, lint, **252 test files / 1836 tests**, and the production build. The build emitted only the warning that the 771.16 kB initial bundle exceeds the 700 kB warning budget; it remained below the configured error gate.

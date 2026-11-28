@@ -99,7 +99,7 @@ object LoyaltyEvidenceAdmissionStep {
         val sourceBytes = runCatching { source.sourceReference.loyaltyCanonicalUtf8() }.getOrNull()
         if (source.id <= 0 || cart.cartItemId <= 0 || cart.variantId <= 0 || cart.quantity <= 0 || source.revision.value <= 0 ||
             source.authorizingCommandId == UUID(0, 0) || source.recordedAt.nano != 0 || source.sourceReference.isBlank() ||
-            source.sourceReference != source.sourceReference.trim() || source.sourceReference.any { it.isISOControl() } ||
+            source.sourceReference != source.sourceReference.trim(' ') || source.sourceReference.any { it.isISOControl() } ||
             sourceBytes == null || sourceBytes.size !in 1..128) return unavailable(LoyaltyEvidenceUnavailableReason.UNKNOWN)
         if (source.variantId != cart.variantId || source.revision != latestRevision || source.grossUnit != cart.effectiveUnitPrice)
             return unavailable(LoyaltyEvidenceUnavailableReason.STALE_SOURCE)

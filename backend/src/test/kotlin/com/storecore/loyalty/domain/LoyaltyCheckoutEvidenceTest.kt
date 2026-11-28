@@ -9,9 +9,10 @@ class LoyaltyCheckoutEvidenceTest {
     private val fingerprint = requireNotNull(CartFingerprint.fromWire("a".repeat(64)))
     private val revision = requireNotNull(LoyaltyEvidenceRevision.fromWire("1"))
     private fun profile(id: Long = 1, gross: Long = 400, merchandise: Long = 333,
-                        classification: LoyaltyItemClassification = LoyaltyItemClassification.STANDARD) = LoyaltyPriceProfile(
+                        classification: LoyaltyItemClassification = LoyaltyItemClassification.STANDARD,
+                        sourceReference: String = "merchant-profile") = LoyaltyPriceProfile(
         id, 10, revision, LoyaltyEvidenceCurrency.ARS, minor(gross), minor(merchandise), minor(gross - merchandise),
-        classification, LoyaltyEvidenceKind.MERCHANT_ACCOUNTANT_PROFILE, "merchant-profile", UUID(1, 1), Instant.EPOCH,
+        classification, LoyaltyEvidenceKind.MERCHANT_ACCOUNTANT_PROFILE, sourceReference, UUID(1, 1), Instant.EPOCH,
     )
     private fun line(id: Long = 1, quantity: Long = 3, gross: Long = 400,
                      discount: LoyaltyDiscountState = LoyaltyDiscountState.NONE) = LoyaltyCartLine(
@@ -39,6 +40,16 @@ class LoyaltyCheckoutEvidenceTest {
         assertEquals(201L, basis.excludedTax.value)
         for (kind in listOf(LoyaltyItemClassification.OUTLET, LoyaltyItemClassification.GIFT_VALUE, LoyaltyItemClassification.LOYALTY_VALUE)) {
             assertEquals(0L, admitted(line(), profile(classification = kind)).eligiblePreRedemption.value)
+        }
+    }
+
+    @Test fun `source reference preserves Unicode and rejects only noncanonical ASCII space edges`() {
+        assertTrue(LoyaltyEvidenceAdmissionStep.admit(line(), profile(sourceReference = "\u2003merchant-profile"), revision,
+            LoyaltyEvidencePurpose.REDEMPTION) is LoyaltyEvidenceAdmission.Available)
+        for (source in listOf(" merchant-profile", "merchant-profile ")) {
+            val rejected = LoyaltyEvidenceAdmissionStep.admit(line(), profile(sourceReference = source), revision,
+                LoyaltyEvidencePurpose.REDEMPTION) as LoyaltyEvidenceAdmission.Unavailable
+            assertSame(LoyaltyEvidenceUnavailableReason.UNKNOWN, rejected.reason)
         }
     }
 
