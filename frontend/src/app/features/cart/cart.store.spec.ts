@@ -1,4 +1,5 @@
-import { LoyaltyRecoveryState } from '../../domain/loyalty/customer-loyalty';
+import { LoyaltyReservation, LoyaltyRecoveryState } from '../../domain/loyalty/customer-loyalty';
+import { reservation as reservationWire } from '../../domain/loyalty/customer-loyalty.fixtures';
 import { CheckoutAttemptJournal } from './checkout-attempt.journal';
 import { CheckoutLoyaltySelection } from '../../domain/cart/checkout-loyalty-selection';
 import { DeliveryMode, DeliveryQuote } from '../../domain/cart/delivery';
@@ -88,6 +89,41 @@ describe('CartStore actor isolation', () => {
     expect(store.snapshot.loyaltySelection).toBe(selected);
     pending.error(new Error('lost response')); checkout.execute.mockReturnValue(of(receipt));
     store.submitCheckout(); expect(checkout.execute.mock.calls[1][0]).toBe(command);
+  });
+  it('checks out with explicit null after the held reservation fingerprint changes', () => {
+    const held = LoyaltyReservation.fromWire(reservationWire());
+    store.load(); store.loadAddresses(); store.setDeliveryMode(DeliveryMode.LocalDelivery);
+    store.patchState({ loyaltyReservation: held });
+    store.selectLoyalty();
+    expect(store.snapshot.loyaltySelection.toWire()?.reservationId).toBe(held.id);
+    get.execute.mockReturnValue(of({ ...cart, revision: 'b'.repeat(64) }));
+    store.load();
+    expect(store.snapshot.loyaltySelection).toBe(CheckoutLoyaltySelection.None);
+    expect(store.snapshot.loyaltyReservation).toBe(held);
+    store.submitCheckout();
+    expect(checkout.execute).toHaveBeenCalledOnce();
+    const command = checkout.execute.mock.calls[0][0];
+    expect(command.loyaltyReservation).toBe(CheckoutLoyaltySelection.None);
+    expect(command.loyaltyReservation.toWire()).toBeNull();
+    expect(command.cartRevision).toBe('b'.repeat(64));
+  });
+  it('leaves a frozen checkout selection unchanged when the cart fingerprint changes', () => {
+    const held = LoyaltyReservation.fromWire(reservationWire());
+    const pending = new Subject<CheckoutReceipt>();
+    checkout.execute.mockReturnValue(pending);
+    store.load(); store.loadAddresses(); store.setDeliveryMode(DeliveryMode.LocalDelivery);
+    store.patchState({ loyaltyReservation: held });
+    store.selectLoyalty();
+    const selected = store.snapshot.loyaltySelection;
+    store.submitCheckout();
+    const frozen = store.snapshot.attemptCommand;
+    expect(frozen?.loyaltyReservation).toBe(selected);
+    get.execute.mockReturnValue(of({ ...cart, revision: 'c'.repeat(64) }));
+    store.load();
+    expect(store.snapshot.loyaltySelection).toBe(selected);
+    expect(store.snapshot.attemptCommand).toBe(frozen);
+    expect(checkout.execute).toHaveBeenCalledOnce();
+    expect(checkout.execute.mock.calls[0][0].loyaltyReservation.toWire()).toEqual(selected.toWire());
   });
   it('coalesces concurrent initial cart reads and permits a later refresh', () => {
     const pending = new Subject<Cart>();
