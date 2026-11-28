@@ -29,12 +29,25 @@ class LoyaltyTerminalPlanningTest {
         return LoyaltyTerminalCheckoutEvidence(8, 2, 1, 6, LoyaltyPolicyId.V1, frozen)
     }
     private fun reservation(state: LoyaltyReservationState = LoyaltyReservationState.PAYMENT_PENDING) = requireNotNull(LoyaltyReservationAggregate.create(
-        UUID(2, 2), 10, 2, revision(1), revision(4), revision(if (state == LoyaltyReservationState.PAYMENT_PENDING) 1 else 2), LoyaltyPolicyId.V1,
+        UUID(2, 2), 10, 2, LoyaltyQuoteIdentity.fromWire("1", fingerprint.value), revision(4), revision(if (state == LoyaltyReservationState.PAYMENT_PENDING) 1 else 2), LoyaltyPolicyId.V1,
         state, points(3), requireNotNull(LoyaltyReservationWindow.create(second.minusSeconds(1000))),
         listOf(requireNotNull(LoyaltyReservationAllocation.create(1, 9, points(3)))), second))
+    private fun boundEvidence(): LoyaltyTerminalCheckoutEvidence {
+        val profile = LoyaltyPriceProfile(1, 10, evidenceRevision, LoyaltyEvidenceCurrency.ARS, minor(200300), minor(200300), minor(0),
+            LoyaltyItemClassification.STANDARD, LoyaltyEvidenceKind.MERCHANT_ACCOUNTANT_PROFILE, "profile", UUID(1, 1), Instant.EPOCH)
+        val cart = LoyaltyCartLine(1, 10, 1, minor(200300), minor(200300), LoyaltyDiscountState.NONE)
+        val frozen = (LoyaltyEvidenceAdmissionStep.admit(cart, profile, evidenceRevision, LoyaltyEvidencePurpose.REDEMPTION)
+            as LoyaltyEvidenceAdmission.Available).snapshot
+        val quote = (LoyaltyQuoteEvidenceStep.freeze(fingerprint, evidenceRevision, listOf(frozen), points(3), points(3))
+            as LoyaltyEvidenceAdmission.Available).snapshot
+        val final = (LoyaltyFinalEvidenceStep.bind(quote, fingerprint, listOf(LoyaltyOrderItemCorrelation(1, frozen)), minor(0))
+            as LoyaltyEvidenceAdmission.Available).snapshot
+        return LoyaltyTerminalCheckoutEvidence(8, 2, 1, 6, LoyaltyPolicyId.V1, LoyaltyEarningEvidence.Available(final),
+            LoyaltyTerminalCheckoutOrigin.Bound(UUID(2, 2), quote))
+    }
     private fun lot() = requireNotNull(LoyaltyLot.create(9, second.minusSeconds(31_536_000), points(3), points(0), points(3), points(0), points(0), points(0)))
     private fun settle(authority: LoyaltyTerminalAuthority, state: LoyaltyReservationState = LoyaltyReservationState.PAYMENT_PENDING,
-                       wallet: LoyaltyRevision = revision(4), checkout: LoyaltyTerminalCheckoutEvidence? = evidence()) =
+                       wallet: LoyaltyRevision = revision(4), checkout: LoyaltyTerminalCheckoutEvidence? = boundEvidence()) =
         LoyaltyTerminalSettlementPlanner.plan(reservation(state), 1, 6, authority, checkout, listOf(lot()), wallet, points(0), now)
 
     @Test fun `positive earning starts lifetime at first acceptance second with recovery before issuance`() {
@@ -110,9 +123,10 @@ class LoyaltyTerminalPlanningTest {
     @Test fun `wrong bound order and incomplete held allocations reject the entire plan`() {
         assertTrue(LoyaltyTerminalSettlementPlanner.plan(reservation(), 99, 6, authority(), evidence(), listOf(lot()),
             revision(4), points(0), now) is LoyaltyTerminalSettlement.Rejected)
-        assertTrue(LoyaltyTerminalSettlementPlanner.plan(reservation(), 1, 6, authority(), evidence(), emptyList(),
+        assertTrue(LoyaltyTerminalSettlementPlanner.plan(reservation(), 1, 6, authority(), boundEvidence(), emptyList(),
             revision(4), points(0), now) is LoyaltyTerminalSettlement.Rejected)
-    }    @Test fun `earning rechecks full precision before flooring and fails closed on lifetime overflow`() {
+    }
+    @Test fun `earning rechecks full precision before flooring and fails closed on lifetime overflow`() {
         val future = LoyaltyEarningOutcomePlanner.plan(authority(), evidence(), points(0), now.minusNanos(2)) as LoyaltyEarningPlan.Reconciliation
         assertSame(LoyaltyEarningReconciliationReason.FUTURE_APPLICATION, future.reason)
         val overflow = LoyaltyEarningOutcomePlanner.plan(authority(), evidence(), points(0), Instant.MAX) as LoyaltyEarningPlan.Reconciliation
@@ -124,7 +138,8 @@ class LoyaltyTerminalPlanningTest {
             revision(4), points(0), now) as LoyaltyTerminalSettlement.Settled
         assertEquals(3L, result.lots.single().free.value)
         assertEquals(0L, result.lots.single().expired.value)
-    }    @Test fun `accredited but incomplete earning reconciles once without settling held units`() {
+    }
+    @Test fun `accredited but incomplete earning reconciles once without settling held units`() {
         val initial = settle(authority(), checkout = null) as LoyaltyTerminalSettlement.Reconciliation
         assertSame(LoyaltyEarningReconciliationReason.INVALID_EVIDENCE, (initial.cause as LoyaltyTerminalReconciliationCause.Earning).reason)
         assertTrue(initial.transitionRequired)
@@ -136,4 +151,69 @@ class LoyaltyTerminalPlanningTest {
         assertEquals(4L, recheck.walletRevision.value)
         val wrongOwner = settle(authority(), checkout = evidence().copy(customerId = 99)) as LoyaltyTerminalSettlement.Reconciliation
         assertTrue(wrongOwner.transitionRequired)
-    }}
+    }
+    @Test fun `unbound no redemption earning cannot commit a three point bound reservation`() {
+        val initial = settle(authority(), checkout = evidence()) as LoyaltyTerminalSettlement.Reconciliation
+        assertTrue(initial.transitionRequired)
+        assertEquals(2L, initial.reservationRevision.value)
+        assertEquals(4L, initial.walletRevision.value)
+        val unchanged = settle(authority(), LoyaltyReservationState.RECONCILIATION_REQUIRED, checkout = evidence()) as LoyaltyTerminalSettlement.Reconciliation
+        assertFalse(unchanged.transitionRequired)
+        assertEquals(2L, unchanged.reservationRevision.value)
+        assertEquals(4L, unchanged.walletRevision.value)
+    }
+    @Test fun `bound final evidence requires the exact reservation cart quote hash and quote revision`() {
+        val checkout = boundEvidence()
+        val origin = checkout.origin as LoyaltyTerminalCheckoutOrigin.Bound
+        val snapshot = (checkout.evidence as LoyaltyEarningEvidence.Available).snapshot
+        fun changed(cart: CartFingerprint = snapshot.cartFingerprint, quoteHash: LoyaltyFingerprint? = snapshot.quoteHash,
+                    revision: LoyaltyEvidenceRevision = snapshot.revision) = checkout.copy(evidence = LoyaltyEarningEvidence.Available(
+            LoyaltyFinalEvidence(cart, revision, quoteHash, snapshot.lines, snapshot.netSubtotal, snapshot.shipping, snapshot.total, snapshot.finalEarning)))
+        listOf(
+            checkout.copy(origin = LoyaltyTerminalCheckoutOrigin.Bound(UUID(99, 99), origin.quote)),
+            checkout.copy(origin = LoyaltyTerminalCheckoutOrigin.Unbound),
+            changed(cart = requireNotNull(CartFingerprint.fromWire("b".repeat(64)))),
+            changed(quoteHash = null),
+            changed(revision = requireNotNull(LoyaltyEvidenceRevision.fromWire("2"))),
+        ).forEach { invalid ->
+            val result = settle(authority(), checkout = invalid) as LoyaltyTerminalSettlement.Reconciliation
+            assertSame(LoyaltyEarningReconciliationReason.INVALID_BOUND_EVIDENCE,
+                (result.cause as LoyaltyTerminalReconciliationCause.Earning).reason)
+            assertEquals(4L, result.walletRevision.value)
+        }
+    }
+    @Test fun `claiming the correct bound quote cannot conceal zero allocated redemption discount`() {
+        val checkout = boundEvidence()
+        val origin = checkout.origin as LoyaltyTerminalCheckoutOrigin.Bound
+        val unbound = (evidence().evidence as LoyaltyEarningEvidence.Available).snapshot
+        val falselyBound = LoyaltyFinalEvidence(unbound.cartFingerprint, unbound.revision, origin.quote.hash,
+            unbound.lines, unbound.netSubtotal, unbound.shipping, unbound.total, unbound.finalEarning)
+        val result = settle(authority(), checkout = checkout.copy(evidence = LoyaltyEarningEvidence.Available(falselyBound)))
+            as LoyaltyTerminalSettlement.Reconciliation
+        assertSame(LoyaltyEarningReconciliationReason.INVALID_BOUND_EVIDENCE,
+            (result.cause as LoyaltyTerminalReconciliationCause.Earning).reason)
+        assertTrue(result.transitionRequired)
+    }
+    @Test fun `unknown checkout origin cannot produce an earning or bound settlement intent`() {
+        val unknown = boundEvidence().copy(origin = LoyaltyTerminalCheckoutOrigin.Unknown)
+        assertTrue(LoyaltyEarningOutcomePlanner.plan(authority(), unknown, points(0), now) is LoyaltyEarningPlan.Reconciliation)
+        assertTrue(settle(authority(), checkout = unknown) is LoyaltyTerminalSettlement.Reconciliation)
+    }
+    @Test fun `legitimate unavailable unbound earning evidence cannot commit a bound reservation`() {
+        val unavailable = evidence().copy(evidence = LoyaltyEarningEvidence.Unavailable(
+            LoyaltyUnavailableEarningSnapshot.create(fingerprint, evidenceRevision, LoyaltyEvidenceUnavailableReason.MISSING_PROFILE)))
+        val earning = LoyaltyEarningOutcomePlanner.plan(authority(), unavailable, points(0), now) as LoyaltyEarningPlan.Final
+        assertSame(LoyaltyEarningOutcomeKind.CHECKOUT_EVIDENCE_UNAVAILABLE, earning.kind)
+        val initial = settle(authority(), checkout = unavailable) as LoyaltyTerminalSettlement.Reconciliation
+        assertSame(LoyaltyEarningReconciliationReason.INVALID_BOUND_EVIDENCE,
+            (initial.cause as LoyaltyTerminalReconciliationCause.Earning).reason)
+        assertTrue(initial.transitionRequired)
+        assertEquals(2L, initial.reservationRevision.value)
+        assertEquals(4L, initial.walletRevision.value)
+        val unchanged = settle(authority(), LoyaltyReservationState.RECONCILIATION_REQUIRED, checkout = unavailable)
+            as LoyaltyTerminalSettlement.Reconciliation
+        assertFalse(unchanged.transitionRequired)
+        assertEquals(2L, unchanged.reservationRevision.value)
+        assertEquals(4L, unchanged.walletRevision.value)
+    }
+}

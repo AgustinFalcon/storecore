@@ -40,6 +40,29 @@ private sealed interface LoyaltyTerminalAllocationStep {
     }
 }
 
+/** Reuses the quote's bijection and deterministic allocation to prove the complete available bound snapshot. */
+private object LoyaltyBoundCheckoutCorrelationStep {
+    fun matches(reservation: LoyaltyReservationAggregate, checkout: LoyaltyTerminalCheckoutEvidence): Boolean {
+        val available = checkout.evidence as? LoyaltyEarningEvidence.Available ?: return false
+        val binding = checkout.origin as? LoyaltyTerminalCheckoutOrigin.Bound ?: return false
+        val cart = reservation.cartIdentity as? LoyaltyQuoteIdentity.Fingerprint ?: return false
+        val quote = binding.quote
+        val snapshot = available.snapshot
+        if (binding.reservationId != reservation.id || quote.cartFingerprint != cart.fingerprint ||
+            quote.policy != reservation.policy || quote.selectedPoints != reservation.points ||
+            snapshot.cartFingerprint != cart.fingerprint || snapshot.quoteHash != quote.hash ||
+            snapshot.revision != quote.revision) return false
+        val expectedDiscount = reservation.points.value.toBigInteger() * 100.toBigInteger()
+        val allocated = LoyaltyCheckedMoney.sum(snapshot.lines.map { it.allocatedDiscount }) ?: return false
+        if (quote.discount.value.toBigInteger() != expectedDiscount || allocated.value.toBigInteger() != expectedDiscount) return false
+        return when (val rebuilt = LoyaltyFinalEvidenceStep.bind(quote, snapshot.cartFingerprint,
+            snapshot.lines.map { LoyaltyOrderItemCorrelation(it.orderItemId, it.evidence) }, snapshot.shipping)) {
+            is LoyaltyEvidenceAdmission.Available -> rebuilt.snapshot.hash == snapshot.hash
+            is LoyaltyEvidenceAdmission.Unavailable -> false
+        }
+    }
+}
+
 /** E1 computes an indivisible intent only; the E3 writer must enforce binding, history, fence and effects in one transaction. */
 object LoyaltyTerminalSettlementPlanner {
     fun plan(reservation: LoyaltyReservationAggregate, boundOrderId: Long, boundPaymentId: Long,
@@ -81,6 +104,9 @@ object LoyaltyTerminalSettlementPlanner {
                 reject(LoyaltyTerminalSettlementReason.INVALID_EARNING)
             else reconcile(LoyaltyTerminalReconciliationCause.Earning(result.reason))
         }
+        if (authority is LoyaltyTerminalAuthority.Accredited &&
+            (checkout == null || !LoyaltyBoundCheckoutCorrelationStep.matches(reservation, checkout)))
+            return reconcile(LoyaltyTerminalReconciliationCause.Earning(LoyaltyEarningReconciliationReason.INVALID_BOUND_EVIDENCE))
         val step = if (authority is LoyaltyTerminalAuthority.Accredited) LoyaltyTerminalAllocationStep.Commit else LoyaltyTerminalAllocationStep.Release
         val nextWallet = walletRevision.next() ?: return reject(LoyaltyTerminalSettlementReason.REVISION_EXHAUSTED)
         val nextReservation = reservation.revision.next() ?: return reject(LoyaltyTerminalSettlementReason.REVISION_EXHAUSTED)

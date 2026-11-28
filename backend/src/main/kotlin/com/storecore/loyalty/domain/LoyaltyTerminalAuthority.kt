@@ -100,6 +100,16 @@ internal object LoyaltyTerminalAuthorityPolicy {
                 attempts.none { it.id == creditedAttempt && it.paymentId == payment.id } })
             return unavailable(LoyaltyTerminalAuthorityReason.CONTRADICTORY_PAYMENT)
         if (applications.isEmpty()) return LoyaltyTerminalAuthority.Pending(LoyaltyTerminalAuthorityReason.NO_APPLICATION)
+        val applicationsByPayment = applications.groupBy { byAttempt.getValue(it.attemptId).paymentId }
+        for (payment in payments) {
+            val history = applicationsByPayment[payment.id]
+                ?: return unavailable(LoyaltyTerminalAuthorityReason.COMPETING_ATTEMPT)
+            // Accreditation owns the shared payment's current state; earlier retries retain their own zero-paid proof.
+            val currentSource = history.singleOrNull { it.transition == LoyaltyCommercialTransition.PAYMENT_ACCREDITED }
+                ?: history.maxWith(compareBy<LoyaltyTerminalApplication> { it.appliedAt }.thenBy { it.id })
+            if (payment.status != currentSource.transition.currentPaymentStatus)
+                return unavailable(LoyaltyTerminalAuthorityReason.CONTRADICTORY_PAYMENT)
+        }
         fun unpaidProven(attempt: LoyaltyTerminalAttempt): Boolean {
             val application = applications.singleOrNull { it.attemptId == attempt.id } ?: return false
             // Historical zero-paid proof belongs to this attempt, even when a later attempt shares its payment row.
@@ -107,8 +117,6 @@ internal object LoyaltyTerminalAuthorityPolicy {
         }
         val source = credits.singleOrNull() ?: applications.maxWith(compareBy<LoyaltyTerminalApplication> { it.appliedAt }.thenBy { it.id })
         val sourceAttempt = byAttempt.getValue(source.attemptId)
-        if (byPayment.getValue(sourceAttempt.paymentId).status != source.transition.currentPaymentStatus)
-            return unavailable(LoyaltyTerminalAuthorityReason.CONTRADICTORY_PAYMENT)
         if (credits.isNotEmpty()) {
             if (source.confirmed != total || sourceAttempt.state != CheckoutAttemptState.ACCREDITED)
                 return unavailable(LoyaltyTerminalAuthorityReason.CONTRADICTORY_PAYMENT)

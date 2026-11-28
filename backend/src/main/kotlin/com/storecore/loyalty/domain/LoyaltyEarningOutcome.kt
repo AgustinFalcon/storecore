@@ -3,17 +3,26 @@ package com.storecore.loyalty.domain
 import java.time.DateTimeException
 import java.time.Instant
 import java.time.temporal.ChronoUnit
+import java.util.UUID
+
+/** The AVAILABLE header's immutable reservation/quote relationship, separate from an unbound purchase. */
+sealed interface LoyaltyTerminalCheckoutOrigin {
+    data object Unbound : LoyaltyTerminalCheckoutOrigin
+    class Bound(val reservationId: UUID, val quote: LoyaltyQuoteEvidence) : LoyaltyTerminalCheckoutOrigin
+    data object Unknown : LoyaltyTerminalCheckoutOrigin
+}
 
 /** Order/header identity is separate from the already frozen D3 line equations and hash. */
 data class LoyaltyTerminalCheckoutEvidence(val snapshotId: Long, val customerId: Long, val orderId: Long,
-    val paymentId: Long, val policy: LoyaltyPolicyId, val evidence: LoyaltyEarningEvidence)
+    val paymentId: Long, val policy: LoyaltyPolicyId, val evidence: LoyaltyEarningEvidence,
+    val origin: LoyaltyTerminalCheckoutOrigin = LoyaltyTerminalCheckoutOrigin.Unbound)
 
 enum class LoyaltyEarningOutcomeKind {
     CREDITED, ZERO_ELIGIBLE_EARNING, CHECKOUT_EVIDENCE_UNAVAILABLE, UNKNOWN;
     val wire: String get() = name
     companion object { fun fromWire(raw: String?) = entries.firstOrNull { it.wire == raw } ?: UNKNOWN }
 }
-enum class LoyaltyEarningReconciliationReason { AUTHORITY_UNAVAILABLE, INVALID_EVIDENCE, UNSUPPORTED_POLICY, FUTURE_APPLICATION, LIFETIME_OVERFLOW }
+enum class LoyaltyEarningReconciliationReason { AUTHORITY_UNAVAILABLE, INVALID_EVIDENCE, INVALID_BOUND_EVIDENCE, UNSUPPORTED_POLICY, FUTURE_APPLICATION, LIFETIME_OVERFLOW }
 
 sealed interface LoyaltyEarningPlan {
     /** Final intent, not a committed receipt. E2/E3 must persist it atomically and replay the original receipt. */
@@ -35,7 +44,8 @@ object LoyaltyEarningOutcomePlanner {
         val witness = authority.witness
         if (witness.appliedAt > observedAt) return reconcile(LoyaltyEarningReconciliationReason.FUTURE_APPLICATION)
         if (checkout == null || checkout.snapshotId <= 0 || checkout.customerId != witness.customerId ||
-            checkout.orderId != witness.orderId || checkout.paymentId != witness.paymentId)
+            checkout.orderId != witness.orderId || checkout.paymentId != witness.paymentId ||
+            checkout.origin == LoyaltyTerminalCheckoutOrigin.Unknown)
             return reconcile(LoyaltyEarningReconciliationReason.INVALID_EVIDENCE)
         if (checkout.policy != LoyaltyPolicyId.V1) return reconcile(LoyaltyEarningReconciliationReason.UNSUPPORTED_POLICY)
         when (val evidence = checkout.evidence) {

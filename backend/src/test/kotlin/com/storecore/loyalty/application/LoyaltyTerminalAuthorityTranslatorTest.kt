@@ -73,7 +73,8 @@ class LoyaltyTerminalAuthorityTranslatorTest {
             payments = listOf(row.payments.single().copy(status = "CANCELLED")))
         assertTrue(translate(cancelled) is LoyaltyTerminalAuthority.VerifiedUnpaid)
         assertTrue(translate(cancelled.copy(payments = listOf(cancelled.payments.single().copy(status = "REJECTED")))) is LoyaltyTerminalAuthority.Unavailable)
-    }    private fun withPriorUnpaid(row: LoyaltyPersistedTerminalInput, transition: String = "PAYMENT_REJECTED"): LoyaltyPersistedTerminalInput = row.copy(
+    }
+    private fun withPriorUnpaid(row: LoyaltyPersistedTerminalInput, transition: String = "PAYMENT_REJECTED"): LoyaltyPersistedTerminalInput = row.copy(
         applications = row.applications + row.applications.single().copy(id = "9", inboxId = "10", attemptId = "8",
             providerOrderId = "prior", transition = transition, confirmedMinor = "0", appliedAt = now.minusSeconds(1)),
         inboxes = row.inboxes + row.inboxes.single().copy(id = "10", providerOrderId = "prior", queryProviderOrderId = "prior"),
@@ -96,4 +97,13 @@ class LoyaltyTerminalAuthorityTranslatorTest {
         assertTrue(translate(withPriorUnpaid(cancelled).copy(attempts = listOf(
             cancelled.attempts.single().copy(state = "AWAITING_RESULT"),
             cancelled.attempts.single().copy(id = "8", providerOrderId = "prior")))) is LoyaltyTerminalAuthority.Unavailable)
-    }}
+    }
+    @Test fun `distinct pending payment contradicts its immutable terminal unpaid attempt even beside exact accreditation`() {
+        val row = withPriorUnpaid(input())
+        val distinct = row.copy(attempts = row.attempts.map { if (it.id == "8") it.copy(paymentId = "11") else it },
+            payments = row.payments + row.payments.single().copy(id = "11", status = "PENDING"))
+        assertTrue(translate(distinct) is LoyaltyTerminalAuthority.Unavailable)
+        assertTrue(translate(distinct.copy(payments = distinct.payments.map { if (it.id == "11") it.copy(status = "CANCELLED") else it })) is LoyaltyTerminalAuthority.Unavailable)
+        assertTrue(translate(distinct.copy(payments = distinct.payments.map { if (it.id == "11") it.copy(status = "REJECTED") else it })) is LoyaltyTerminalAuthority.Accredited)
+    }
+}
