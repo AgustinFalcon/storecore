@@ -1,5 +1,9 @@
 # Estado canónico del SDD — StoreCore
 
+## Master vigente — 2026-11-28, cierre PCC-015D3
+
+PCC-015D3 queda `completed` con evidencia en `evidence/pcc-015d3-hosted-closeout-20261128.md` (PR #475, `4b64746`). La corrección de recibos reales vive en `evidence/pcc-015d3-review-receipts-correction-20261128.md`. Entregó el borde estricto de checkout: `loyaltyReservation` nullable exacto, adopción CSRF 409 por realm y generación, selección Angular cerrada y recuperación durable. PR #471 se mergeó en `4e91ab8` con head `9a6f25a`; las revisiones del head mergeado son manual-equivalent y no cuentan como revisión real. La revisión real de `eebc3bb` tenía un P2 que se corrigió en PR #473 (`caa839a`, Verify 7/7, dos revisiones grok-4.7-medium-fast APPROVED sin P0-P3). `34a78da` tiene revisión dirigida real sin P0-P3. PCC-015D, PCC-015E, PCC-015F, PCC-016, PCC-017 y PCC-018 siguen abiertos. No hay activación de proveedor, scheduler ni despliegue.
+
 ## En implementación — 2026-11-28, TASK-003 cerrado
 
 TASK-003 queda cerrado. PR #465 (head `8722496a`, merge `1ab48f7`, Verify
