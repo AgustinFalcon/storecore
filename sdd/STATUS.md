@@ -26,7 +26,8 @@ inesperado, mmap, FD, terminales sin ACK, cuota global, RLIMIT,
 `CPUQuotaPerSecUSec` y `RestrictAddressFamilies` quedan atestados.
 `ProtectHome` queda atestado ausente. Este corte evalúa
 `ReadyAttestation::Ready` cuando PID 1 aplica cuota 100% y deny-list
-inet. Este documento no cierra `003B-4C`: la factory sigue
+inet. Un token de familias que no es un nombre `AF_*` cerrado queda
+`Unavailable`. Este documento no cierra `003B-4C`: la factory sigue
 `Unavailable`. `003B-4B-3`, `003B-4B-4`, `003B-4C`, `003B-4`, TASK-005 y
 #7 siguen abiertos. Este corte no agrega HTTP de media.
 
