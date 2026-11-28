@@ -38,6 +38,196 @@ class CommerceHttpIntegrationTest(
     private lateinit var admin: Session
     private lateinit var customer: Session
 
+    @Test fun `legacy loyalty receipt recovery stays historical and new wire key reuse is collision`() {
+        val fixture=loyaltyFixture()
+        try {
+            val key=UUID.randomUUID(); val legacy=UUID.randomUUID()
+            val session=jdbc.queryForObject("SELECT id FROM identity_sessions WHERE customer_id=? AND revoked_at IS NULL ORDER BY issued_at DESC LIMIT 1",UUID::class.java,fixture.actor)!!
+            val command=com.storecore.loyalty.application.CustomerLoyaltyQuoteRequest(key,
+                com.storecore.loyalty.domain.CartFingerprint.fromWire(fixture.fingerprint)!!,
+                com.storecore.loyalty.domain.LoyaltyRevision.fromWire("0")!!,com.storecore.loyalty.domain.LoyaltyPoints.fromWire("100")!!)
+            jdbc.queryForObject("SELECT loyalty_quote_reservation(?,?,?,?,?,7,0,100,250000,false,?)::text",String::class.java,
+                fixture.actor,session,key,legacy,fixture.wallet,command.hash(fixture.wallet).value)
+            val body="""{"cartFingerprint":"${fixture.fingerprint}","expectedWalletRevision":"0","points":"100"}"""
+            val collision=exchange("/api/v1/customer/loyalty/reservations",HttpMethod.POST,body,customer.cookie,customer.csrf,key=key)
+            assertEquals(409,collision.statusCode.value(),collision.body)
+            assertTrue(collision.body!!.contains("IDEMPOTENCY_CONFLICT"))
+            customer=customer.copy(csrf=collision.headers.getFirst("X-CSRF-Token")!!)
+            val recovered=exchange("/api/v1/customer/loyalty/commands/$key",HttpMethod.GET,null,customer.cookie)
+            assertEquals(200,recovered.statusCode.value(),recovered.body)
+            val historical=mapper.readTree(recovered.body)
+            assertEquals("LEGACY_WALLET_COMMAND",historical.path("after").path("snapshotType").asText())
+            assertEquals(legacy.toString(),historical.path("after").path("createdReservationId").asText())
+            assertTrue(!recovered.body!!.contains("lots") && !recovered.body!!.contains("quote"))
+            assertEquals(1,jdbc.queryForObject("SELECT count(*) FROM loyalty_audit WHERE command_id=?",Int::class.java,key))
+        } finally { loyaltyStateFixture(CapabilityState.DISABLED) }
+    }
+
+    @Test fun `checkout selection hides missing reservation and never binds legacy numeric evidence`() {
+        val fixture=loyaltyFixture()
+        try {
+            fun checkoutSelection(id: UUID): org.springframework.http.ResponseEntity<String> {
+                val command=mapper.readTree(capturedCheckoutCommand(UUID.randomUUID())) as com.fasterxml.jackson.databind.node.ObjectNode
+                command.putObject("loyaltyReservation").put("reservationId",id.toString()).put("expectedReservationRevision","0")
+                return exchange("/api/v1/customer/checkout",HttpMethod.POST,command.toString(),customer.cookie,customer.csrf)
+            }
+            val absent=checkoutSelection(UUID.randomUUID())
+            assertEquals(404,absent.statusCode.value(),absent.body)
+            val session=jdbc.queryForObject("SELECT id FROM identity_sessions WHERE customer_id=? AND revoked_at IS NULL ORDER BY issued_at DESC LIMIT 1",UUID::class.java,fixture.actor)!!
+            val legacy=UUID.randomUUID()
+            jdbc.queryForObject("SELECT loyalty_quote_reservation(?,?,?,?,?,7,0,100,250000,false,?)::text",String::class.java,fixture.actor,session,UUID.randomUUID(),legacy,fixture.wallet,"c".repeat(64))
+            val rejected=checkoutSelection(legacy)
+            assertEquals(409,rejected.statusCode.value(),rejected.body)
+            assertEquals(0,jdbc.queryForObject("SELECT count(*) FROM orders WHERE customer_id=?",Int::class.java,fixture.actor))
+            assertEquals(0,jdbc.queryForObject("SELECT count(*) FROM loyalty_checkout_bindings WHERE reservation_id=?",Int::class.java,legacy))
+        } finally { loyaltyStateFixture(CapabilityState.DISABLED) }
+    }
+
+    @Test fun `loyalty chunked bodies accept structural 8192 and reject 8193 before mutation`() {
+        val base="""{"cartFingerprint":"${"a".repeat(64)}","expectedWalletRevision":"0","points":"1"}"""
+        for(bytes in listOf(8192,8193)) {
+            val key=UUID.randomUUID()
+            val payload=(base+" ".repeat(bytes-base.toByteArray().size)).toByteArray()
+            val request=java.net.http.HttpRequest.newBuilder(URI("http://localhost:$port/api/v1/customer/loyalty/reservations"))
+                .version(java.net.http.HttpClient.Version.HTTP_1_1)
+                .header("Content-Type","application/json").header("Origin","http://localhost:4200")
+                .header("Cookie",customer.cookie).header("X-CSRF-Token",customer.csrf).header("Idempotency-Key",key.toString())
+                .POST(java.net.http.HttpRequest.BodyPublishers.ofInputStream { java.io.ByteArrayInputStream(payload) }).build()
+            java.net.http.HttpClient.newBuilder().version(java.net.http.HttpClient.Version.HTTP_1_1).build().use { client ->
+                val response=client.send(request,java.net.http.HttpResponse.BodyHandlers.ofString())
+                assertEquals(if(bytes==8192) 404 else 400,response.statusCode(),response.body())
+                assertTrue(response.headers().firstValue("Cache-Control").orElse("").contains("no-store"))
+                assertEquals(0,jdbc.queryForObject("SELECT count(*) FROM loyalty_command_bindings WHERE command_id=?",Int::class.java,key))
+                assertEquals(0,jdbc.queryForObject("SELECT count(*) FROM loyalty_audit WHERE command_id=?",Int::class.java,key))
+            }
+        }
+    }
+
+    @Test fun `loyalty quote conflicts commit receipts and cancel recovers privately`() {
+        val fixture=loyaltyFixture()
+        try {
+            val key=UUID.randomUUID()
+            val body="""{"cartFingerprint":"${fixture.fingerprint}","expectedWalletRevision":"0","points":"100"}"""
+            val created=exchange("/api/v1/customer/loyalty/reservations",HttpMethod.POST,body,customer.cookie,customer.csrf,key=key)
+            assertEquals(200,created.statusCode.value(),created.body)
+            customer=customer.copy(csrf=created.headers.getFirst("X-CSRF-Token")!!)
+            val receipt=mapper.readTree(created.body)
+            assertEquals("200",receipt.path("originalHttpStatus").asText())
+            val reservation=receipt.path("after").path("reservation").path("reservationId").asText()
+            assertTrue(reservation.isNotBlank(),created.body)
+            assertEquals("1000",receipt.path("after").path("reservation").path("quote").path("cap").path("availablePoints").asText())
+            assertTrue(jdbc.queryForObject("SELECT cart_revision IS NULL FROM loyalty_reservations WHERE id=?",Boolean::class.java,UUID.fromString(reservation))==true)
+            val conflictKey=UUID.randomUUID()
+            val conflict=exchange("/api/v1/customer/loyalty/reservations",HttpMethod.POST,body,customer.cookie,customer.csrf,key=conflictKey)
+            assertEquals(409,conflict.statusCode.value(),conflict.body)
+            customer=customer.copy(csrf=conflict.headers.getFirst("X-CSRF-Token")!!)
+            val conflictReceipt=mapper.readTree(conflict.body)
+            assertEquals("REVISION_CONFLICT",conflictReceipt.path("outcome").asText())
+            assertEquals("409",conflictReceipt.path("originalHttpStatus").asText())
+            assertEquals(1,jdbc.queryForObject("SELECT count(*) FROM loyalty_audit WHERE command_id=?",Int::class.java,conflictKey))
+            val recovery=exchange("/api/v1/customer/loyalty/commands/$conflictKey",HttpMethod.GET,null,customer.cookie)
+            assertEquals(200,recovery.statusCode.value(),recovery.body)
+            assertEquals(conflictReceipt,mapper.readTree(recovery.body))
+            val cancel=exchange("/api/v1/customer/loyalty/reservations/$reservation/commands",HttpMethod.POST,"""{"operation":"CANCEL","expectedReservationRevision":"0"}""",customer.cookie,customer.csrf,key=UUID.randomUUID())
+            assertEquals(200,cancel.statusCode.value(),cancel.body)
+            customer=customer.copy(csrf=cancel.headers.getFirst("X-CSRF-Token")!!)
+            assertEquals("RELEASED",mapper.readTree(cancel.body).path("after").path("reservation").path("state").asText())
+            assertEquals(receipt,mapper.readTree(exchange("/api/v1/customer/loyalty/commands/$key",HttpMethod.GET,null,customer.cookie).body))
+            val stranger=registerCustomer("loyalty-foreign-${UUID.randomUUID()}@example.test")
+            val foreign=exchange("/api/v1/customer/loyalty/commands/$key",HttpMethod.GET,null,stranger.cookie)
+            val absent=exchange("/api/v1/customer/loyalty/commands/${UUID.randomUUID()}",HttpMethod.GET,null,stranger.cookie)
+            assertEquals(404,foreign.statusCode.value()); assertEquals(foreign.body,absent.body)
+            val foreignKey=UUID.randomUUID()
+            assertEquals(404,exchange("/api/v1/customer/loyalty/reservations/$reservation/commands",HttpMethod.POST,"""{"operation":"CANCEL","expectedReservationRevision":"1"}""",stranger.cookie,stranger.csrf,key=foreignKey).statusCode.value())
+            assertEquals(0,jdbc.queryForObject("SELECT count(*) FROM loyalty_command_bindings WHERE command_id=?",Int::class.java,foreignKey))
+            assertEquals(0L,jdbc.queryForObject("SELECT sum(held) FROM loyalty_lot_partitions WHERE wallet_id=?",Long::class.java,fixture.wallet))
+        } finally { loyaltyStateFixture(CapabilityState.DISABLED) }
+    }
+
+    @Test fun `selected loyalty binds once and exact checkout replay survives disabled admission`() {
+        val fixture=loyaltyFixture()
+        try {
+            val quote=exchange("/api/v1/customer/loyalty/reservations",HttpMethod.POST,"""{"cartFingerprint":"${fixture.fingerprint}","expectedWalletRevision":"0","points":"100"}""",customer.cookie,customer.csrf,key=UUID.randomUUID())
+            assertEquals(200,quote.statusCode.value(),quote.body)
+            customer=customer.copy(csrf=quote.headers.getFirst("X-CSRF-Token")!!)
+            val reservation=mapper.readTree(quote.body).path("after").path("reservation").path("reservationId").asText()
+            val checkoutKey=UUID.randomUUID()
+            val checkout=mapper.readTree(capturedCheckoutCommand(checkoutKey)) as com.fasterxml.jackson.databind.node.ObjectNode
+            checkout.putObject("loyaltyReservation").put("reservationId",reservation).put("expectedReservationRevision","0")
+            val command=checkout.toString()
+            val created=exchange("/api/v1/customer/checkout",HttpMethod.POST,command,customer.cookie,customer.csrf)
+            assertEquals(200,created.statusCode.value(),created.body)
+            customer=customer.copy(csrf=created.headers.getFirst("X-CSRF-Token")!!)
+            val order=mapper.readTree(created.body).path("data").path("orderId").asText().toLong()
+            assertEquals(java.math.BigDecimal("2900.00"),jdbc.queryForObject("SELECT total FROM orders WHERE id=?",java.math.BigDecimal::class.java,order))
+            assertEquals("PAYMENT_PENDING",jdbc.queryForObject("SELECT state FROM loyalty_reservation_states WHERE reservation_id=?",String::class.java,UUID.fromString(reservation)))
+            loyaltyStateFixture(CapabilityState.DISABLED)
+            val replay=exchange("/api/v1/customer/checkout",HttpMethod.POST,command,customer.cookie,customer.csrf)
+            assertEquals(200,replay.statusCode.value(),replay.body)
+            customer=customer.copy(csrf=replay.headers.getFirst("X-CSRF-Token")!!)
+            assertEquals(1,jdbc.queryForObject("SELECT count(*) FROM loyalty_checkout_bindings WHERE reservation_id=?",Int::class.java,UUID.fromString(reservation)))
+            assertEquals(1,jdbc.queryForObject("SELECT count(*) FROM orders WHERE customer_id=?",Int::class.java,fixture.actor))
+            val cancel=exchange("/api/v1/customer/loyalty/reservations/$reservation/commands",HttpMethod.POST,"""{"operation":"CANCEL","expectedReservationRevision":"1"}""",customer.cookie,customer.csrf,key=UUID.randomUUID())
+            assertEquals(409,cancel.statusCode.value(),cancel.body)
+            assertEquals("INVALID_STATE",mapper.readTree(cancel.body).path("outcome").asText())
+            assertEquals(100L,jdbc.queryForObject("SELECT sum(held) FROM loyalty_lot_partitions WHERE wallet_id=?",Long::class.java,fixture.wallet))
+        } finally { loyaltyStateFixture(CapabilityState.DISABLED) }
+    }
+
+    private data class LoyaltyFixture(val actor: Long,val wallet: Long,val fingerprint: String)
+    private fun loyaltyStateFixture(state: CapabilityState) {
+        val current=CapabilityState.fromWire(jdbc.queryForObject("SELECT state FROM module_configurations WHERE module_code='LOYALTY'",String::class.java))
+        if(current==state) return
+        val version=jdbc.queryForObject("SELECT config_version FROM module_configurations WHERE module_code='LOYALTY'",Int::class.java)!!
+        val actor=adminUserId()
+        jdbc.query("SELECT capability_session_change_configuration(?,?,?,?,?,?::jsonb,?,?)",{_,_->},actor,adminSessionId(actor),"LOYALTY",version,state.wire,"{}",UUID.randomUUID(),"Explicit loyalty test authority")
+    }
+    private fun loyaltyFixture(): LoyaltyFixture {
+        val actor=jdbc.queryForObject("SELECT id FROM customers ORDER BY id DESC LIMIT 1",Long::class.java)!!
+        val wallet=jdbc.queryForObject("INSERT INTO loyalty_wallets(customer_id) VALUES (?) RETURNING id",Long::class.java,actor)!!
+        val sku="LOYALTY-${UUID.randomUUID()}"
+        val product=jdbc.queryForObject("INSERT INTO products(name,slug,status,base_price) VALUES ('Loyalty',?,'ACTIVE',30) RETURNING id",Long::class.java,UUID.randomUUID().toString())!!
+        val variant=jdbc.queryForObject("INSERT INTO product_variants(product_id,sku,label) VALUES (?,?,'Loyalty') RETURNING id",Long::class.java,product,sku)!!
+        jdbc.update("INSERT INTO inventory_balances(variant_id,available_quantity) VALUES (?,100)",variant)
+        jdbc.update("""INSERT INTO catalog_loyalty_price_profiles(variant_id,revision,currency,gross_unit_minor,merchandise_unit_minor,excluded_tax_unit_minor,classification,evidence_kind,source_reference,admin_command_id,recorded_at)
+            VALUES (?,1,'ARS',3000,2500,500,'STANDARD','MERCHANT_ACCOUNTANT_PROFILE','test',?,date_trunc('second',clock_timestamp()))""",variant,UUID.randomUUID())
+        jdbc.dataSource!!.connection.use { c ->
+            c.autoCommit=false
+            val d=JdbcTemplate(org.springframework.jdbc.datasource.SingleConnectionDataSource(c,true))
+            val source=UUID.randomUUID()
+            d.update("INSERT INTO loyalty_source_applications(id,wallet_id,source_type,source_id,policy_version,points,accepted_at) VALUES (?,?,'ADMIN_ADJUSTMENT',?,'loyalty-policy-v1',1000,'2026-01-01T00:00:00Z')",source,wallet,source.toString())
+            val ledger=d.queryForObject("INSERT INTO loyalty_ledger(wallet_id,source_application_id,movement,direction,points,recorded_at) VALUES (?,?,'MANUAL_ADJUSTMENT','CREDIT',1000,'2026-01-01T00:00:00Z') RETURNING id",Long::class.java,wallet,source)!!
+            val lot=d.queryForObject("INSERT INTO loyalty_lots(wallet_id,ledger_id,issued,accepted_at,expires_at) VALUES (?,?,1000,'2026-01-01T00:00:00Z','2027-01-01T00:00:00Z') RETURNING id",Long::class.java,wallet,ledger)!!
+            d.update("INSERT INTO loyalty_lot_partitions VALUES (?,?,1000,1000,0,0,0,0)",lot,wallet)
+            d.update("INSERT INTO loyalty_allocation_events(id,wallet_id,lot_id,ledger_id,kind,points,recorded_at) VALUES (?,?,?,?,'ISSUE',1000,'2026-01-01T00:00:00Z')",UUID.randomUUID(),wallet,lot,ledger)
+            c.commit()
+        }
+        customer=addAddress(customer)
+        val added=exchange("/api/v1/customer/cart/items",HttpMethod.PUT,"""{"sku":"$sku","quantity":100}""",customer.cookie,customer.csrf)
+        assertEquals(200,added.statusCode.value(),added.body)
+        customer=customer.copy(csrf=added.headers.getFirst("X-CSRF-Token")!!)
+        val fingerprint=mapper.readTree(added.body).path("data").path("revision").asText()
+        loyaltyStateFixture(CapabilityState.ACTIVE)
+        return LoyaltyFixture(actor,wallet,fingerprint)
+    }
+
+    @Test fun `customer wallet read is private and admits disabled-state reads without creating missing wallets`() {
+        val owner = jdbc.queryForObject("SELECT id FROM customers ORDER BY id DESC LIMIT 1", Long::class.java)!!
+        val missing = exchange("/api/v1/customer/loyalty", HttpMethod.GET, null, customer.cookie)
+        assertEquals(404, missing.statusCode.value())
+        jdbc.update("INSERT INTO loyalty_wallets(customer_id) VALUES (?)", owner)
+        val response = exchange("/api/v1/customer/loyalty", HttpMethod.GET, null, customer.cookie)
+        assertEquals(200, response.statusCode.value(), response.body)
+        val wallet = mapper.readTree(response.body).path("data")
+        assertEquals("0", wallet.path("availablePoints").asText())
+        assertEquals("0", wallet.path("heldPoints").asText())
+        assertEquals("0", wallet.path("recoveryPendingPoints").asText())
+        assertTrue(response.headers.cacheControl!!.contains("no-store"))
+        val command = UUID.randomUUID()
+        assertEquals(404, exchange("/api/v1/customer/loyalty/commands/$command", HttpMethod.GET, null, customer.cookie).statusCode.value())
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM loyalty_command_bindings WHERE command_id=?",Int::class.java, command))
+    }
+
     @BeforeEach
     fun seed() {
         jdbc.update("INSERT INTO installation_settings(installation_id,business_name,allowed_host,currency) VALUES (1,'Test','localhost','ARS') ON CONFLICT (installation_id) DO UPDATE SET currency='ARS'")
@@ -1255,16 +1445,20 @@ class CommerceHttpIntegrationTest(
             json.put("cartRevision", revisions.first)
             if (!json.has("addressRevision")) revisions.second?.let { json.put("addressRevision", it) }
         }
+        if (!json.has("loyaltyReservation")) json.putNull("loyaltyReservation")
+        if (!json.has("addressId")) json.putNull("addressId")
+        if (!json.has("addressRevision")) json.putNull("addressRevision")
         return json.toString()
     }
 
-    private fun exchange(path: String, method: HttpMethod, body: String?, cookie: String? = null, csrf: String? = null, origin: String = "http://localhost:4200") = http.exchange(
+    private fun exchange(path: String, method: HttpMethod, body: String?, cookie: String? = null, csrf: String? = null, origin: String = "http://localhost:4200",key: UUID? = null) = http.exchange(
         URI("http://localhost:$port$path"), method,
         HttpEntity(deliveryFixtureBody(path,body,cookie), HttpHeaders().apply {
             contentType = MediaType.APPLICATION_JSON
             set(HttpHeaders.ORIGIN, origin)
             cookie?.let { set(HttpHeaders.COOKIE, it) }
             csrf?.let { set("X-CSRF-Token", it) }
+            key?.let { set("Idempotency-Key",it.toString()) }
         }), String::class.java,
     )
 

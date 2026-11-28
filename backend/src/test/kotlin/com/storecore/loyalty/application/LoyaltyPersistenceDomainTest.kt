@@ -100,6 +100,7 @@ class LoyaltyPersistenceDomainTest {
                 LoyaltyCommandOperation.CREATE_RESERVATION -> realm == LoyaltyRealm.CUSTOMER && aggregate == LoyaltyAggregateType.WALLET
                 LoyaltyCommandOperation.CANCEL_RESERVATION -> realm == LoyaltyRealm.CUSTOMER && aggregate == LoyaltyAggregateType.RESERVATION
                 LoyaltyCommandOperation.EXPIRE_RESERVATION -> realm == LoyaltyRealm.SYSTEM && aggregate == LoyaltyAggregateType.RESERVATION
+                LoyaltyCommandOperation.APPEND_PRICE_PROFILE -> realm == LoyaltyRealm.USER && aggregate == LoyaltyAggregateType.CATALOG_VARIANT
                 LoyaltyCommandOperation.UNKNOWN -> false
             }
             assertEquals(valid, value != null, "$realm $op $aggregate")

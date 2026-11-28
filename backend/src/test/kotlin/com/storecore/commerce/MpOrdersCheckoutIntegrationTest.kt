@@ -111,7 +111,8 @@ class MpOrdersCheckoutIntegrationTest(
         jdbc.update("DELETE FROM cart_items WHERE cart_id=(SELECT id FROM carts WHERE customer_id=?)", fixture.first.customerId)
 
         val replay = localTransactions.execute { localCarts.checkout(fixture.first, key, null, PaymentCurrency.ARS,
-            com.storecore.commerce.domain.DeliveryMode.PICKUP, fixture.third, fixture.second, null) }!!
+            com.storecore.commerce.domain.DeliveryMode.PICKUP, fixture.third, fixture.second, null,
+            com.storecore.loyalty.domain.CheckoutLoyaltySelection.None) }!!
         assertEquals(order.toString(), replay.orderId)
         assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM orders WHERE checkout_claim_id=?", Int::class.java, claim))
         assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM loyalty_order_snapshots WHERE order_id=?", Int::class.java, order))
@@ -129,6 +130,7 @@ class MpOrdersCheckoutIntegrationTest(
 
     @Test fun `selected checkout binds held points with exact net amounts and survives unrelated wallet revision`() {
         val fixture = localCheckoutFixture()
+        activate("LOYALTY")
         val reservation = UUID.randomUUID()
         val wallet = localTransactions.execute {
             val walletId = issueCheckoutPoints(fixture.first.customerId)
@@ -143,7 +145,7 @@ class MpOrdersCheckoutIntegrationTest(
             val point = com.storecore.loyalty.domain.LoyaltyPoints.fromWire("1")!!
             val quote = (com.storecore.loyalty.domain.LoyaltyQuoteEvidenceStep.freeze(fingerprint, com.storecore.loyalty.domain.LoyaltyEvidenceRevision.fromWire("0")!!, listOf(admitted), point, point) as com.storecore.loyalty.domain.LoyaltyEvidenceAdmission.Available).snapshot
             val lines = """[{"cart_item_id":${line.cartItemId},"variant_id":${line.variantId},"profile_id":${candidate.source!!.id},"profile_revision":1,"quantity":2,"original_unit_minor":10000,"effective_unit_minor":10000,"gross_minor":20000,"merchandise_minor":16000,"excluded_tax_minor":4000,"eligible_minor":16000,"classification":"STANDARD","existing_discount_state":"NONE"}]"""
-            jdbc.queryForList("SELECT loyalty_quote_checkout_reservation(?,?,?,?,?,?,?,?,?,?,?, ?,?,?::jsonb)", fixture.first.customerId, fixture.first.sessionId, UUID.randomUUID(), reservation, walletId, 0L, 0L, 1L, 16000L, false, "d".repeat(64), fixture.second, quote.hash.value, lines)
+            jdbc.queryForList("SELECT loyalty_quote_checkout_reservation(?,?,?,?,?,NULL,?,?,?,?,?,?,?,?::jsonb)", fixture.first.customerId, fixture.first.sessionId, UUID.randomUUID(), reservation, walletId, 0L, 1L, 16000L, false, "d".repeat(64), fixture.second, quote.hash.value, lines)
             walletId
         }!!
         // The quote wallet revisions are historical; another valid wallet change must not invalidate the hold.
@@ -1578,6 +1580,9 @@ class MpOrdersCheckoutIntegrationTest(
             json.put("cartRevision", revisions.first)
             if (!json.has("addressRevision")) revisions.second?.let { json.put("addressRevision", it) }
         }
+        if (!json.has("loyaltyReservation")) json.putNull("loyaltyReservation")
+        if (!json.has("addressId")) json.putNull("addressId")
+        if (!json.has("addressRevision")) json.putNull("addressRevision")
         return json.toString()
     }
 

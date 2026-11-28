@@ -24,12 +24,14 @@ export class CartHttpRepository implements ICartRepository {
   }
 
   checkout(command: CheckoutCommand): Observable<CheckoutReceipt> {
+    const loyaltyReservation = command.loyaltyReservation.toWire();
     return this.http
       .post<unknown>(`${environment.apiBaseUrl}/customer/checkout`, {
+        loyaltyReservation,
         idempotencyKey: command.idempotencyKey,
         cartRevision: command.cartRevision,
-        ...(command.deliveryMode.requiresAddress ? { addressId: command.addressId } : {}),
-        ...(command.deliveryMode.requiresAddress ? { addressRevision: command.addressRevision } : {}),
+        addressId: command.deliveryMode.requiresAddress ? command.addressId : null,
+        addressRevision: command.deliveryMode.requiresAddress ? command.addressRevision : null,
         deliveryMode: command.deliveryMode.wire,
         deliveryConfigurationVersion: command.deliveryConfigurationVersion,
         currency: command.currency.wire,

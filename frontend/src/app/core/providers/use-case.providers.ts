@@ -1,3 +1,5 @@
+import { CUSTOMER_LOYALTY_REPOSITORY } from '../tokens/customer-loyalty.tokens';
+import { CustomerLoyaltyRepository, ManageCustomerLoyaltyUseCase } from '../../domain/loyalty/customer-loyalty.repository';
 import { BRANDING_REPOSITORY } from '../tokens/branding.tokens';
 import { IBrandingRepository, ReadStoreBrandingUseCase, ManageBrandingUseCase } from '../../domain/branding/branding.repository';
 import { Provider } from '@angular/core';
@@ -76,6 +78,7 @@ import { SignOutUserUseCase } from '../../domain/user/use-cases/sign-out-user.us
 
 /** Angular composition lives outside the framework-free use cases. */
 export const USE_CASE_PROVIDERS: Provider[] = [
+  { provide: ManageCustomerLoyaltyUseCase, useFactory: (repository: CustomerLoyaltyRepository) => new ManageCustomerLoyaltyUseCase(repository), deps: [CUSTOMER_LOYALTY_REPOSITORY] },
   { provide: ManageProductOptionsUseCase, useFactory: (repo: IProductOptionsRepository) => new ManageProductOptionsUseCase(repo), deps: [PRODUCT_OPTIONS_REPOSITORY] },
   { provide: ReadStoreBrandingUseCase, useFactory: (repo: IBrandingRepository) => new ReadStoreBrandingUseCase(repo), deps: [BRANDING_REPOSITORY] },
   { provide: ManageBrandingUseCase, useFactory: (repo: IBrandingRepository) => new ManageBrandingUseCase(repo), deps: [BRANDING_REPOSITORY] },

@@ -23,6 +23,31 @@
   @if (correctiveError) {
     <p class="status status--error" role="alert">{{ correctiveError }}</p>
   }
+  @if (access.canMutate) {
+    <section class="sc-panel" aria-label="Puntos para esta compra">
+      <h2>Puntos para esta compra</h2>
+      @if (state.loyaltyRecovery?.blocksNewCommand) {
+        <p role="status">{{ state.loyaltyRecovery.label }}</p>
+        @if (state.loyaltyCommand && state.loyaltyRecovery !== RecoveryState.Pending) {
+          <button type="button" (click)="recoverLoyalty.emit()">Consultar comprobante privado</button>
+          @if (state.loyaltyRecovery === RecoveryState.Missing) {
+            <button type="button" (click)="replayLoyalty.emit()">Reintentar el mismo comando</button>
+          }
+        }
+      } @else {
+        <label>Puntos a reservar <input name="loyaltyPoints" type="text" inputmode="numeric" [(ngModel)]="loyaltyPoints" [disabled]="!!state.attemptCommand" /></label>
+        <button type="button" [disabled]="!!state.attemptCommand || !state.cart.revision || !loyaltyPoints" (click)="quoteLoyalty.emit(loyaltyPoints)">Cotizar puntos</button>
+        @if (state.loyaltyReservation; as reservation) {
+          <p>{{ reservation.points }} puntos · {{ reservation.state.label }}</p>
+          @if (reservation.discountMinor !== null) { <p>Descuento cotizado: {{ reservation.discountMinor }} centavos ARS.</p> }
+          @if (reservation.selection.known) { <button type="button" [disabled]="!!state.attemptCommand" (click)="selectLoyalty.emit()">Usar esta reserva</button> }
+          @if (reservation.state.cancellable) { <button type="button" [disabled]="!!state.attemptCommand" (click)="cancelLoyalty.emit()">Cancelar reserva</button> }
+        }
+      }
+      @if (state.loyaltyMessage) { <p role="status">{{ state.loyaltyMessage }}</p> }
+      <p>{{ state.loyaltySelection.label }}</p>
+    </section>
+  }
   <div class="sc-checkout__layout">
     <form class="sc-panel" (submit)="$event.preventDefault(); canPay && pay.emit()">
       <h2>Cómo recibir tu compra</h2>
@@ -58,6 +83,7 @@
       }
       }
       <h2>Cobro</h2>
+      <p role="status">{{ (state.attemptCommand?.loyaltyReservation ?? state.loyaltySelection).label }}</p>
       <p><strong>Moneda</strong><br>{{ state.cart.currency.label }}</p>
       <p class="sc-callout sc-callout--info">Al continuar vas a revisar el pago de tu pedido. Si necesitás reintentar, conservamos el mismo intento de compra.</p>
       @if (state.failureKind === FailureKind.None && state.checkoutAttemptState === AttemptState.Idle) {
@@ -86,7 +112,7 @@
       <dl aria-live="polite" aria-atomic="true">
         <div><dt>Mercadería</dt><dd>{{ amount(merchandiseTotal) }}</dd></div>
         <div><dt>Entrega</dt><dd>{{ quote.known ? amount(quote.cost!) : 'Elegí una modalidad' }}</dd></div>
-        <div class="sc-summary__total"><dt><strong>Total final</strong></dt><dd><strong>{{ finalTotal === null ? 'No disponible' : amount(finalTotal) }}</strong></dd></div>
+        <div class="sc-summary__total"><dt><strong>{{ totalLabel }}</strong></dt><dd><strong>{{ finalTotal === null ? 'No disponible' : amount(finalTotal) }}</strong></dd></div>
       </dl>
       @if (quote.known) {
         <p><strong>{{ quote.label }}</strong><br>{{ quote.eta }}</p>

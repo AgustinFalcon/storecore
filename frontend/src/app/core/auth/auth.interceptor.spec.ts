@@ -15,6 +15,43 @@ describe('authInterceptor', () => {
       providers: [provideHttpClient(withInterceptors([authInterceptor])), provideHttpClientTesting()],
     });
   });
+  it.each([
+    ['/api/v1/customer/loyalty/reservations', AccessContext.Customer],
+    ['/api/v1/customer/loyalty/reservations/11111111-1111-4111-8111-111111111111/commands', AccessContext.Customer],
+    ['/api/v1/user/catalog/variants/9223372036854775807/loyalty-price-profiles', AccessContext.User],
+  ])('adopts only its realm committed loyalty rejection: %s', async (path, realm) => {
+    const customer=TestBed.inject(CustomerSession), user=TestBed.inject(UserSession), ctrl=TestBed.inject(HttpTestingController);
+    customer.setCsrf('customer'); user.setCsrf('user');
+    const result=firstValueFrom(TestBed.inject(HttpClient).post(path, {})).catch(error=>error);
+    ctrl.expectOne(path).flush({}, {status:409,statusText:'Conflict',headers:{[CSRF_HEADER]:'next'}}); await result;
+    expect(customer.csrf()).toBe(realm===AccessContext.Customer?'next':'customer');
+    expect(user.csrf()).toBe(realm===AccessContext.User?'next':'user');
+  });
+  it.each([
+    '/api/v1/customer/loyalty/reservations/00000000-0000-0000-0000-000000000000/commands',
+    '/api/v1/customer/loyalty/reservations/11111111-1111-4111-8111-111111111111/commands/extra',
+    '/api/v1/user/catalog/variants/01/loyalty-price-profiles',
+    '/api/v1/user/catalog/variants/9223372036854775808/loyalty-price-profiles',
+    '/api/v1/customer/catalog/variants/1/loyalty-price-profiles',
+  ])('ignores similar loyalty rejection routes %s', async path => {
+    const customer=TestBed.inject(CustomerSession), user=TestBed.inject(UserSession), ctrl=TestBed.inject(HttpTestingController);
+    customer.setCsrf('customer'); user.setCsrf('user');
+    const result=firstValueFrom(TestBed.inject(HttpClient).post(path, {})).catch(error=>error);
+    ctrl.expectOne(path).flush({}, {status:409,statusText:'Conflict',headers:{[CSRF_HEADER]:'untrusted'}}); await result;
+    expect(customer.csrf()).toBe('customer'); expect(user.csrf()).toBe('user');
+  });
+  it.each([AccessContext.Customer, AccessContext.User])('rejects stale loyalty 409 and GET tokens in %s', async realm => {
+    const path=realm===AccessContext.Customer?'/api/v1/customer/loyalty/reservations':'/api/v1/user/catalog/variants/1/loyalty-price-profiles';
+    const session=realm===AccessContext.Customer?TestBed.inject(CustomerSession):TestBed.inject(UserSession);
+    session.setCsrf('old'); const ctrl=TestBed.inject(HttpTestingController), http=TestBed.inject(HttpClient);
+    const stale=firstValueFrom(http.post(path, {})).catch(error=>error);
+    TestBed.inject(AccessMutationFence).advance(realm);
+    ctrl.expectOne(path).flush({}, {status:409,statusText:'Conflict',headers:{[CSRF_HEADER]:'stale'}}); await stale;
+    expect(session.csrf()).toBe('old');
+    const get=firstValueFrom(http.get(path)).catch(error=>error);
+    ctrl.expectOne(path).flush({}, {status:409,statusText:'Conflict',headers:{[CSRF_HEADER]:'get'}}); await get;
+    expect(session.csrf()).toBe('old');
+  });
   it.each(['/api/v1/user/notifications/11111111-1111-1111-1111-111111111111/commands', '/api/v1/user/notifications/email-preferences/commands'])('accepts notification business 409 rotation on %s', async path => {
     const session = TestBed.inject(UserSession); session.setCsrf('old');
     const ctrl = TestBed.inject(HttpTestingController);

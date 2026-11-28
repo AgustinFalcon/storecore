@@ -25,13 +25,21 @@ class LoyaltyReservationTranslatorTest {
             (result as LoyaltyReservationRead.Unavailable).reason)
     }
 
+    @Test fun `new fingerprint row translates without a numeric cart revision`() {
+        val result = read(row.copy(cartRevision = null, cartFingerprint = "a".repeat(64))) as LoyaltyReservationRead.Available
+        val identity = result.reservation.cartIdentity as LoyaltyQuoteIdentity.Fingerprint
+        assertEquals("a".repeat(64), identity.fingerprint.value)
+        assertNull(identity.historicalNumericRevision)
+        unavailable(read(row.copy(cartRevision = null, cartFingerprint = "A".repeat(64))))
+    }
+
     @Test fun `valid quoted reservation preserves typed identity revisions window and ordered allocations`() {
         val result = read(allocations = listOf(allocation(points = "400"), allocation(2, "11", "200")))
         val reservation = (result as LoyaltyReservationRead.Available).reservation
         assertEquals(UUID.fromString(id), reservation.id)
         assertEquals(1L, reservation.walletId)
         assertEquals(2L, reservation.customerId)
-        assertEquals(3L, reservation.cartRevision.value)
+        assertEquals(3L, (reservation.cartIdentity as LoyaltyQuoteIdentity.LegacyNumeric).revision.value)
         assertEquals(4L, reservation.walletRevision.value)
         assertEquals(0L, reservation.revision.value)
         assertSame(LoyaltyPolicyId.V1, reservation.policy)

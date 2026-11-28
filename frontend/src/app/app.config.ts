@@ -1,3 +1,5 @@
+import { CUSTOMER_LOYALTY_REPOSITORY } from './core/tokens/customer-loyalty.tokens';
+import { CustomerLoyaltyHttpRepository } from './data/loyalty/customer-loyalty-http.repository';
 import { BRANDING_REPOSITORY } from './core/tokens/branding.tokens';
 import { BrandingHttpRepository } from './data/branding/branding-http.repository';
 import { USE_CASE_PROVIDERS } from './core/providers/use-case.providers';
@@ -69,6 +71,7 @@ export const appConfig: ApplicationConfig = {
     { provide: CATALOG_REPOSITORY, useClass: CatalogHttpRepository },
     { provide: CONTENT_REPOSITORY, useClass: ContentHttpRepository },
     { provide: CUSTOMER_REPOSITORY, useClass: CustomerHttpRepository },
+    { provide: CUSTOMER_LOYALTY_REPOSITORY, useClass: CustomerLoyaltyHttpRepository },
     { provide: CART_REPOSITORY, useClass: CartHttpRepository },
     { provide: ORDER_REPOSITORY, useClass: OrderHttpRepository },
     { provide: RETURN_DISPOSITION_REPOSITORY, useClass: ReturnDispositionHttpRepository },

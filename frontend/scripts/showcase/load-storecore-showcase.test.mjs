@@ -424,6 +424,7 @@ async function api(t, options = {}) {
         } else if (path.endsWith('/checkout')) {
           assert.deepEqual(state.cart.lines, [{ sku: SKUS[0], quantity: 1 }]);
           assert.equal(body.cartRevision, state.cart.revision);
+          assert.equal(body.loyaltyReservation, null);
           assert.equal(body.addressRevision, state.addresses[0].revision);
           const order = { id: String(601 + state.orders.length * 29), paymentStatus: ShowcasePaymentStatus.Pending.wire,
             orderStatus: ShowcaseOrderStatus.PendingPayment.wire, lines: clone(state.cart.lines) };

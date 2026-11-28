@@ -6,7 +6,7 @@ PCC-015D3 is `in_progress`. This plan records the reviewed RED-to-GREEN implemen
 
 The exact source baseline is StoreCore commit `484d6ad2ca3e2b52e6403d90b71ee508b974f72d`. Two independent senior planning reviews inspected the SDD and current backend/frontend before this file was written: an architecture/backend lane and a frontend/security lane. Both identified the legacy numeric cart-revision placeholder and the missing CUSTOMER authentication-generation fence as release-blocking design gaps.
 
-RED implementation also exposed response/snapshot vocabulary that the approved input contract did not close. The additive exact proposal is recorded in `pcc-015d3-wire-contract-amendment-20261128.md`; its new quote/cancel/profile surfaces must not be implemented until two independent reviews approve that amendment.
+RED implementation also exposed response/snapshot vocabulary that the approved input contract did not close. The additive exact proposal is recorded in `pcc-015d3-wire-contract-amendment-20261128.md` and was approved before implementation by the two contract receipts linked there. Those receipts do not approve the implementation or close any PR gate.
 
 ## Decisions closed before implementation
 
@@ -36,7 +36,7 @@ GREEN scope:
 - pure `LoyaltyActionAdmission` domain and port/adapter;
 - the next free forward-only migration (expected V46, verified immediately before creation);
 - a closed legacy/fingerprint quote identity and narrow SECURITY DEFINER writers with fixed `search_path`, qualified objects and migrator ownership;
-- no enabled-by-default loyalty spending capability.
+- a guarded `LOYALTY.future_optional` TRUE→FALSE promotion only when its existing installation configuration is `DISABLED`; the migration preserves `DISABLED`, changes no other module and creates no implicit activation. This completes D3 capability delivery while keeping spending fail closed until an explicit audited configuration command activates it.
 
 ### D3.2 — exact backend HTTP and committed receipts
 
@@ -75,7 +75,7 @@ RED first:
 - exact CUSTOMER and USER business-409 routes rotate only their own CSRF under the captured generation;
 - late quote/checkout/receipt responses after logout, A→B, or same-A reauthentication publish no state, URL or token;
 - duplicate submit emits one request; retry preserves the same key, fingerprint and selection;
-- reload recovers through the private receipt; foreign/corrupt/unknown/future receipts fail closed and 404 does not create a new command.
+- reload of a loyalty mutation recovers through its private receipt; foreign/corrupt/unknown/future receipts fail closed and 404 does not create a new loyalty command. Checkout has no private receipt surface in the approved contract: its separate durable journal permits only a user-triggered exact replay of the same frozen command and idempotency key against the existing checkout idempotency authority. It never auto-posts on reload or creates a replacement intent.
 
 GREEN scope:
 

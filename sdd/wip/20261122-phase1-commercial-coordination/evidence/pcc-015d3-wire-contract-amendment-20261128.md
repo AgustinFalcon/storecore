@@ -2,7 +2,12 @@
 
 ## Status
 
-This is the proposed exact D3 wire amendment discovered during RED implementation. It requires two independent reviews before its new quote/cancel/profile surfaces may be implemented. Existing approved request, authorization, privacy, no-store, status-class, replay and committed-receipt rules remain authoritative. No V41–V45 history is rewritten.
+This exact D3 wire amendment was approved before implementation by two independent GPT-6.1 Sol medium contract reviews:
+
+- `sdd/reviews/20261128-sol-pcc015d3-contract-architecture.md`;
+- `sdd/reviews/20261128-sol-pcc015d3-contract-security.md`.
+
+Those receipts approve only this contract, not the later implementation, exact PR head, CI, merge or D3 completion. Existing approved request, authorization, privacy, no-store, status-class, replay and committed-receipt rules remain authoritative. No V41–V45 history is rewritten.
 
 ## Canonical scalars
 
@@ -48,7 +53,7 @@ Fingerprint quotes require a quote. Legacy rows may expose `quote:null`; they re
 
 ## Receipt historical snapshot union
 
-The already-approved receipt envelope stays exact. New CUSTOMER reservation commands use:
+The already-approved receipt envelope stays exact. Its JSON `originalHttpStatus` is canonical decimal text `"200"|"409"` translated by the closed receipt-status type; the actual HTTP response status remains the corresponding integer. New CUSTOMER reservation commands use:
 
 ```json
 {"schemaVersion":2,"snapshotType":"CUSTOMER_RESERVATION_COMMAND","wallet":"Wallet","reservation":"Reservation|null"}

@@ -1,3 +1,6 @@
+import { LoyaltyRecoveryState } from '../../domain/loyalty/customer-loyalty';
+import { CheckoutAttemptJournal } from './checkout-attempt.journal';
+import { CheckoutLoyaltySelection } from '../../domain/cart/checkout-loyalty-selection';
 import { DeliveryMode, DeliveryQuote } from '../../domain/cart/delivery';
 import { TestBed } from '@angular/core/testing';
 import { signal } from '@angular/core';
@@ -25,8 +28,8 @@ import { CheckoutAttemptState } from '../../domain/cart/checkout-attempt-state';
 import { AddressReadState } from '../../domain/customer/address-read-state';
 import { CartLineMutationOutcome } from '../../domain/cart/cart-line-mutation-outcome';
 
-const actorA: CustomerProfile = { id: 'actor-a', email: 'a@example.test', firstName: 'A', lastName: 'A', phone: '' };
-const actorB: CustomerProfile = { ...actorA, id: 'actor-b', email: 'b@example.test' };
+const actorA: CustomerProfile = { id: '9', email: 'a@example.test', firstName: 'A', lastName: 'A', phone: '' };
+const actorB: CustomerProfile = { ...actorA, id: '10', email: 'b@example.test' };
 const address = (id: string): CustomerAddress => ({ revision: '2026-11-14T00:00:00Z', id, street: 'S', number: '1', city: 'C', province: 'P', postalCode: '1', isDefault: true });
 const localDelivery = DeliveryQuote.fromWire({mode:DeliveryMode.LocalDelivery.wire,label:'Entrega local',cost:0,currency:'ARS',minDays:1,maxDays:2,requiresAddress:true,configurationVersion:2,destination:null,instructions:null});
 const cart: Cart = { revision: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', deliveryOptions:[localDelivery], lines: [{ sku: 'sku', name: 'Product', quantity: 1, effectiveUnitPrice: 1, originalUnitPrice: 1, discountAmount: 0, offerRef: null, campaignRef: null }], currency: CartCurrency.Ars };
@@ -42,6 +45,7 @@ describe('CartStore actor isolation', () => {
   let checkout: { execute: ReturnType<typeof vi.fn> };
   let navigate: ReturnType<typeof vi.fn>;
   beforeEach(() => {
+    sessionStorage.clear();
     session = new CustomerSession();
     session.commit(actorA, 'csrf-a');
     contexts = new BehaviorSubject(AccessState.resolve(SessionProbe.authenticated(actorA, 'csrf-a'), SessionProbe.Anonymous, AccessContext.Customer));
@@ -49,7 +53,7 @@ describe('CartStore actor isolation', () => {
     contexts.subscribe((state) => accepted.set(state));
     get = { execute: vi.fn(() => of(cart)) };
     add = { execute: vi.fn(() => of(cart)) };
-    addresses = { execute: vi.fn(() => of([address('address-a')])) };
+    addresses = { execute: vi.fn(() => of([address('41')])) };
     checkout = { execute: vi.fn(() => of(receipt)) };
     navigate = vi.fn(() => Promise.resolve(true));
     TestBed.configureTestingModule({ providers: [CartStore,
@@ -60,6 +64,30 @@ describe('CartStore actor isolation', () => {
       { provide: Router, useValue: { navigate } },
     ] });
     store = TestBed.inject(CartStore);
+  });
+  it('discards a late checkout after same-principal reauthentication', () => {
+    const pending=new Subject<CheckoutReceipt>(); checkout.execute.mockReturnValue(pending);
+    store.load(); store.loadAddresses(); store.setDeliveryMode(DeliveryMode.LocalDelivery); store.submitCheckout();
+    expect(checkout.execute).toHaveBeenCalledOnce();
+    session.beginAuthenticationEpoch(); session.markAuthenticated(actorA);
+    pending.next(receipt);
+    expect(navigate).not.toHaveBeenCalled(); expect(store.snapshot.receipt).toBeNull();
+    expect(store.snapshot.checkoutAttemptState).toBe(CheckoutAttemptState.Idle);
+  });
+  it('fails closed for Unknown and freezes the exact selection during duplicate submit and retry', () => {
+    const pending=new Subject<CheckoutReceipt>(); checkout.execute.mockReturnValue(pending);
+    store.load(); store.loadAddresses(); store.setDeliveryMode(DeliveryMode.LocalDelivery);
+    store.setLoyaltySelection(CheckoutLoyaltySelection.Unknown); store.submitCheckout();
+    expect(checkout.execute).not.toHaveBeenCalled();
+    const selected=CheckoutLoyaltySelection.fromWire({reservationId:'11111111-1111-4111-8111-111111111111',expectedReservationRevision:'9223372036854775807'});
+    store.setLoyaltySelection(selected); store.submitCheckout(); store.submitCheckout();
+    expect(checkout.execute).toHaveBeenCalledOnce();
+    const command=checkout.execute.mock.calls[0][0];
+    expect(command.loyaltyReservation).toBe(selected);
+    store.setLoyaltySelection(CheckoutLoyaltySelection.None);
+    expect(store.snapshot.loyaltySelection).toBe(selected);
+    pending.error(new Error('lost response')); checkout.execute.mockReturnValue(of(receipt));
+    store.submitCheckout(); expect(checkout.execute.mock.calls[1][0]).toBe(command);
   });
   it('coalesces concurrent initial cart reads and permits a later refresh', () => {
     const pending = new Subject<Cart>();
@@ -113,8 +141,8 @@ describe('CartStore actor isolation', () => {
     const frozen = store.snapshot.attemptCommand!;
     const frozenLines = store.snapshot.attemptLines;
     const frozenAddress = store.snapshot.attemptAddress;
-    expect(frozen).toMatchObject({ cartRevision: cart.revision, addressRevision: address('address-a').revision });
-    const updatedAddress = { ...address('address-a'), street: 'Nueva calle', revision: '2026-11-14T01:00:00Z' };
+    expect(frozen).toMatchObject({ cartRevision: cart.revision, addressRevision: address('41').revision });
+    const updatedAddress = { ...address('41'), street: 'Nueva calle', revision: '2026-11-14T01:00:00Z' };
     const updatedCart = { ...cart, revision: 'b'.repeat(64), lines: [{ ...cart.lines[0], effectiveUnitPrice: 2, originalUnitPrice: 2 }] };
     get.execute.mockReturnValue(of(updatedCart)); addresses.execute.mockReturnValue(of([updatedAddress]));
     store.load(); store.loadAddresses();
@@ -144,7 +172,7 @@ describe('CartStore actor isolation', () => {
     const quote=store.snapshot.deliveryQuote,key=store.snapshot.idempotencyKey;
     store.setDeliveryMode(DeliveryMode.Pickup);store.setAddressId('foreign');store.add({sku:'other',quantity:1});store.submitCheckout();
     expect(store.snapshot.deliveryQuote).toBe(quote);expect(store.snapshot.idempotencyKey).toBe(key);
-    expect(store.snapshot.addressId).toBe('address-a');expect(add.execute).not.toHaveBeenCalled();
+    expect(store.snapshot.addressId).toBe('41');expect(add.execute).not.toHaveBeenCalled();
     expect(checkout.execute).toHaveBeenCalledTimes(1);
   });
   it('clears every actor-owned field and rotates the key synchronously on A → B', () => {
@@ -155,7 +183,7 @@ describe('CartStore actor isolation', () => {
     const key = store.snapshot.idempotencyKey;
     expect(store.snapshot.receipt).toEqual(receipt);
     session.commit(actorB, 'csrf-b');
-    expect(store.snapshot).toEqual({ deliveryQuote:DeliveryQuote.Unknown,attemptCommand:null,attemptAddress:null,attemptLines:null,loading: false, errorMessage: '', cart: { revision: '', lines: [], currency: CartCurrency.Unknown }, addresses: [], addressId: '', idempotencyKey: store.snapshot.idempotencyKey, receipt: null, failureKind: CartFailureKind.None, addressReadState: AddressReadState.Idle, addressErrorMessage: '', checkoutAttemptState: CheckoutAttemptState.Idle, checkoutErrorMessage: '' });
+    expect(store.snapshot).toEqual({ loyaltyRecovery:LoyaltyRecoveryState.Clear,loyaltyCommand:null,loyaltyReservation:null,loyaltyMessage:'',loyaltySelection:CheckoutLoyaltySelection.None,deliveryQuote:DeliveryQuote.Unknown,attemptCommand:null,attemptAddress:null,attemptLines:null,loading: false, errorMessage: '', cart: { revision: '', lines: [], currency: CartCurrency.Unknown }, addresses: [], addressId: '', idempotencyKey: store.snapshot.idempotencyKey, receipt: null, failureKind: CartFailureKind.None, addressReadState: AddressReadState.Idle, addressErrorMessage: '', checkoutAttemptState: CheckoutAttemptState.Idle, checkoutErrorMessage: '' });
     expect(store.snapshot.idempotencyKey).not.toBe(key);
   });
   it('cancels all four in-flight effects and ignores late actor-A results and navigation', () => {
@@ -171,7 +199,8 @@ describe('CartStore actor isolation', () => {
     checkout.execute.mockReturnValue(pendingCheckout);
     store.add({ sku: 'sku-a', quantity: 1 });
     store.loadAddresses();
-    store.patchState({ checkoutAttemptState: CheckoutAttemptState.Retryable, attemptCommand:{cartRevision:cart.revision,addressRevision:address('address-a').revision ?? null,idempotencyKey:store.snapshot.idempotencyKey,deliveryMode:DeliveryMode.LocalDelivery,deliveryConfigurationVersion:2,currency:CartCurrency.Ars,addressId:'address-a'} });
+    store.patchState({ checkoutAttemptState: CheckoutAttemptState.Retryable, attemptCommand:{loyaltyReservation:CheckoutLoyaltySelection.None,cartRevision:cart.revision,addressRevision:address('41').revision ?? null,idempotencyKey:store.snapshot.idempotencyKey,deliveryMode:DeliveryMode.LocalDelivery,deliveryConfigurationVersion:2,currency:CartCurrency.Ars,addressId:'41'} });
+    new CheckoutAttemptJournal().begin(actorA.id!, session.authenticationEpoch(), store.snapshot.attemptCommand!);
     store.submitCheckout(); store.load(); store.setDeliveryMode(DeliveryMode.LocalDelivery); store.loadAddresses();
     expect([pendingGet.observed, pendingAdd.observed, pendingAddresses.observed, pendingCheckout.observed]).toEqual([true, true, true, true]);
     session.commit(actorB, 'csrf-b');
@@ -231,7 +260,7 @@ describe('CartStore actor isolation', () => {
     store.load(); store.setDeliveryMode(DeliveryMode.LocalDelivery);
     const key = store.snapshot.idempotencyKey;
     session.commit({ ...actorA }, 'refreshed');
-    expect(store.snapshot.addressId).toBe('address-a');
+    expect(store.snapshot.addressId).toBe('41');
     expect(store.snapshot.idempotencyKey).toBe(key);
   });
   it('preserves the attempt and route when receipt translation fails, then reuses the key on retry', () => {
@@ -422,16 +451,16 @@ describe('CartStore actor isolation', () => {
   });
 
   it('blocks cart and address mutations while payment is Pending', () => {
-    addresses.execute.mockReturnValue(of([address('first'), address('second')]));
+    addresses.execute.mockReturnValue(of([address('51'), address('52')]));
     store.load(); store.setDeliveryMode(DeliveryMode.LocalDelivery); store.loadAddresses();
     checkout.execute.mockReturnValue(new Subject<CheckoutReceipt>());
     store.submitCheckout();
     const key = store.snapshot.idempotencyKey;
     store.add({ sku: 'sku', quantity: 0 });
-    store.setAddressId('second');
+    store.setAddressId('52');
     store.setAddressId('foreign');
     expect(add.execute).not.toHaveBeenCalled();
-    expect(store.snapshot.addressId).toBe('first');
+    expect(store.snapshot.addressId).toBe('51');
     expect(store.snapshot.idempotencyKey).toBe(key);
     expect(store.snapshot.checkoutAttemptState).toBe(CheckoutAttemptState.Pending);
   });

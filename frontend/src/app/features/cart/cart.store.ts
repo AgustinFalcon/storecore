@@ -1,6 +1,11 @@
+import { LoyaltyCommand, LoyaltyOperation, LoyaltyOutcome, LoyaltyReceipt, LoyaltyRecoveryState, LoyaltyReservation, decimal } from '../../domain/loyalty/customer-loyalty';
+import { ManageCustomerLoyaltyUseCase } from '../../domain/loyalty/customer-loyalty.repository';
+import { LoyaltyAttemptJournal } from './loyalty-attempt.journal';
+import { CheckoutAttemptJournal } from './checkout-attempt.journal';
+import { CheckoutLoyaltySelection } from '../../domain/cart/checkout-loyalty-selection';
 import { checkoutTotal, DeliveryMode, DeliveryQuote } from '../../domain/cart/delivery';
 import { HttpErrorResponse } from '@angular/common/http';
-import { computed, Injectable } from '@angular/core';
+import { computed, Injectable, Optional } from '@angular/core';
 import { Router } from '@angular/router';
 import { ComponentStore } from '@ngrx/component-store';
 import { tapResponse } from '@ngrx/operators';
@@ -26,6 +31,11 @@ import { CustomerAddress } from '../../domain/customer/customer.entity';
 import { ListCustomerAddressesUseCase } from '../../domain/customer/use-cases/list-customer-addresses.usecase';
 
 export interface CartState {
+  readonly loyaltyRecovery?: LoyaltyRecoveryState;
+  readonly loyaltyReservation?: LoyaltyReservation | null;
+  readonly loyaltyCommand?: LoyaltyCommand | null;
+  readonly loyaltyMessage?: string;
+  readonly loyaltySelection: CheckoutLoyaltySelection;
   readonly deliveryQuote: DeliveryQuote;
   readonly attemptCommand: CheckoutCommand | null;
   readonly attemptAddress: CustomerAddress | null;
@@ -45,6 +55,8 @@ export interface CartState {
 }
 
 const initialState = (): CartState => ({
+  loyaltyRecovery: LoyaltyRecoveryState.Clear, loyaltyReservation: null, loyaltyCommand: null, loyaltyMessage: '',
+  loyaltySelection: CheckoutLoyaltySelection.None,
   deliveryQuote: DeliveryQuote.Unknown, attemptCommand: null, attemptAddress: null, attemptLines: null,
   loading: false,
   errorMessage: '',
@@ -63,7 +75,11 @@ const initialState = (): CartState => ({
 @Injectable({ providedIn: 'root' })
 export class CartStore extends ComponentStore<CartState> {
   readonly authority = computed(() => CustomerCartAccess.resolve(this.access.state(), this.customer.actorIdentity()));
+  private loyaltySequence = 0;
   private actor: string | null = null;
+  private customerPrincipal: string | null = null;
+  private authenticationEpoch: string | null = null;
+  private checkoutRequestSequence = 0;
   private cartRequestGeneration = 0;
   private addressRequestGeneration = 0;
   private currencyRevoked = false;
@@ -76,17 +92,42 @@ export class CartStore extends ComponentStore<CartState> {
     private readonly router: Router,
     private readonly customer: CustomerSession,
     private readonly access: AccessCoordinator,
+    @Optional() private readonly loyalty: ManageCustomerLoyaltyUseCase | null = null,
+    private readonly loyaltyJournal: LoyaltyAttemptJournal = new LoyaltyAttemptJournal(),
+    private readonly checkoutJournal: CheckoutAttemptJournal = new CheckoutAttemptJournal(),
   ) {
     super(initialState());
-    merge(this.customer.actorChanges$, this.access.stateChanges$).pipe(takeUntil(this.destroy$)).subscribe(() => {
+    merge(this.customer.actorChanges$, this.customer.authenticationChanges$, this.access.stateChanges$).pipe(takeUntil(this.destroy$)).subscribe(() => {
       const actor = this.authority().canMutate ? this.customer.actorIdentity() : null;
-      if (actor === this.actor) return;
+      const epoch = this.customer.authenticationEpoch();
+      if (actor === this.actor && epoch === this.authenticationEpoch) return;
+      const principal = this.customer.actorIdentity();
+      const changedIdentity = this.customerPrincipal !== null && this.customerPrincipal !== principal
+        || this.authenticationEpoch !== null && this.authenticationEpoch !== epoch;
+      if (changedIdentity) { this.loyaltyJournal.invalidate(); this.checkoutJournal.invalidate(); }
+      this.customerPrincipal = principal;
       this.actor = actor;
+      this.authenticationEpoch = epoch;
+      this.checkoutRequestSequence++;
       this.cartRequestGeneration += 1;
       this.addressRequestGeneration += 1;
       this.currencyRevoked = false;
       this.cancelActorWork.next();
       this.setState(initialState());
+      if (actor !== null) {
+        const recovered = this.checkoutJournal.read(actor, epoch);
+        this.patchState({ checkoutAttemptState: recovered.state, attemptCommand: recovered.command,
+          ...(recovered.command ? { idempotencyKey: recovered.command.idempotencyKey, loyaltySelection: recovered.command.loyaltyReservation,
+            addressId: recovered.command.addressId ?? '', cart: { ...this.snapshot.cart, currency: recovered.command.currency } } : {}),
+          checkoutErrorMessage: recovered.state === CheckoutAttemptState.Unknown ? 'No se pudo verificar el intento de pago guardado.'
+            : recovered.command ? 'Hay un pago sin respuesta confirmada. Podés reintentar exactamente el mismo pago.' : '',
+        });
+      }
+      if (actor !== null && this.loyalty && decimal(actor, true)) {
+        const recovered = this.loyaltyJournal.read(actor, epoch);
+        this.patchState({ loyaltyRecovery: recovered.state, loyaltyCommand: recovered.command });
+        if (recovered.command) this.recoverLoyalty();
+      }
     });
   }
 
@@ -100,11 +141,16 @@ export class CartStore extends ComponentStore<CartState> {
   readonly addresses$ = this.select((s) => s.addresses);
   readonly receipt$ = this.select((s) => s.receipt);
   readonly empty$ = this.select((s) => !s.loading && s.cart.lines.length === 0);
-  readonly canPay$ = this.select((s) => s.checkoutAttemptState === CheckoutAttemptState.Idle && s.failureKind === CartFailureKind.None && !s.loading && s.cart.lines.length > 0 && deliverySelectionReady(s) && s.cart.currency.canCheckout);
+  readonly canPay$ = this.select((s) => !s.loyaltyRecovery?.blocksNewCommand && s.loyaltySelection.known && s.checkoutAttemptState === CheckoutAttemptState.Idle && s.failureKind === CartFailureKind.None && !s.loading && s.cart.lines.length > 0 && deliverySelectionReady(s) && s.cart.currency.canCheckout);
   readonly viewState$ = this.select((s) => s);
 
+  readonly setLoyaltySelection = this.updater((state, selection: CheckoutLoyaltySelection) => {
+    if (state.loyaltyRecovery?.blocksNewCommand || state.attemptCommand || state.checkoutAttemptState !== CheckoutAttemptState.Idle) return state;
+    return { ...state, loyaltySelection: selection };
+  });
+
   private readonly selectDelivery = this.updater((s, mode: DeliveryMode) => {
-    if (s.checkoutAttemptState.inFlight) return s;
+    if (s.loyaltyRecovery?.blocksNewCommand || this.checkoutIntentLocked(s)) return s;
     const quote = s.cart.deliveryOptions?.find(option => option.mode === mode) ?? DeliveryQuote.Unknown;
     if (quote.same(s.deliveryQuote)) return s;
     return { ...s, ...this.newCheckoutAttempt(), deliveryQuote: quote };
@@ -116,7 +162,7 @@ export class CartStore extends ComponentStore<CartState> {
     if (mode.requiresAddress && this.snapshot.addressReadState !== AddressReadState.Ready) this.loadAddresses();
   }
   readonly setAddressId = this.updater((s, addressId: string) => {
-    if (s.checkoutAttemptState.inFlight) return s;
+    if (s.loyaltyRecovery?.blocksNewCommand || this.checkoutIntentLocked(s)) return s;
     const valid = s.addressReadState === AddressReadState.Ready && s.addresses.some((address) => address.id === addressId);
     const opensAttempt = valid && addressId !== s.addressId
       && (s.checkoutAttemptState === CheckoutAttemptState.Retryable
@@ -180,7 +226,7 @@ export class CartStore extends ComponentStore<CartState> {
 
   readonly add = this.effect<SetCartLineCommand>((line$) =>
     line$.pipe(
-      filter(() => this.actor !== null && !this.snapshot.checkoutAttemptState.inFlight),
+      filter(() => this.actor !== null && !this.checkoutIntentLocked(this.snapshot)),
       map((line) => ({ line, actor: this.actor, request: this.beginCartRequest(false) })),
       tap(() => this.patchState({
         loading: true,
@@ -214,8 +260,8 @@ export class CartStore extends ComponentStore<CartState> {
   readonly submitCheckout = this.effect<void>((trigger$) =>
     trigger$.pipe(
       filter(() => this.actor !== null),
-      filter(() => this.snapshot.cart.currency.canCheckout
-        && (this.snapshot.checkoutAttemptState.paymentRetry && !!this.snapshot.attemptCommand
+      filter(() => !this.snapshot.loyaltyRecovery?.blocksNewCommand && this.snapshot.loyaltySelection.known && this.snapshot.cart.currency.canCheckout
+        && (this.snapshot.checkoutAttemptState.paymentRetry && !!this.snapshot.attemptCommand?.loyaltyReservation.known
           || this.snapshot.checkoutAttemptState === CheckoutAttemptState.Idle && deliverySelectionReady(this.snapshot)
             && this.snapshot.cart.lines.length > 0 && !this.snapshot.loading && this.snapshot.failureKind === CartFailureKind.None)),
       tap(() => {
@@ -223,22 +269,37 @@ export class CartStore extends ComponentStore<CartState> {
         this.addressRequestGeneration++;
         const state = this.snapshot;
         const command: CheckoutCommand = state.attemptCommand ?? {
+          loyaltyReservation: state.loyaltySelection,
           idempotencyKey: state.idempotencyKey, currency: state.cart.currency, cartRevision: state.cart.revision,
           deliveryMode: state.deliveryQuote.mode, deliveryConfigurationVersion: state.deliveryQuote.configurationVersion,
           addressId: state.deliveryQuote.requiresAddress ? state.addressId : null,
           addressRevision: state.deliveryQuote.requiresAddress ? state.addresses.find(address => address.id === state.addressId)?.revision ?? null : null,
         };
+        const durable = state.attemptCommand
+          ? this.checkoutJournal.matches(this.actor!, this.authenticationEpoch!, command)
+          : this.checkoutJournal.begin(this.actor!, this.authenticationEpoch!, command);
+        if (!durable) {
+          this.patchState({ checkoutAttemptState: CheckoutAttemptState.Unknown, checkoutErrorMessage: 'No se pudo verificar y guardar el intento de pago.' });
+          return;
+        }
         this.patchState({ loading: false, addressReadState: state.addressReadState === AddressReadState.Loading ? AddressReadState.Idle : state.addressReadState, checkoutAttemptState: CheckoutAttemptState.Pending, checkoutErrorMessage: '', attemptCommand: command,
           attemptLines: state.attemptCommand ? state.attemptLines : state.cart.lines.map(line => ({...line})),
           attemptAddress: state.attemptCommand ? state.attemptAddress : state.addresses.find(address => address.id === command.addressId) ?? null });
       }),
-      switchMap(() =>
+      filter(() => this.snapshot.checkoutAttemptState === CheckoutAttemptState.Pending),
+      map(() => ({ sequence: ++this.checkoutRequestSequence, epoch: this.authenticationEpoch, actor: this.actor })),
+      switchMap((request) =>
         this.checkout
           .execute(this.snapshot.attemptCommand!)
           .pipe(
             takeUntil(this.cancelActorWork),
             tapResponse({
               next: (receipt) => {
+                if (!this.acceptsCheckout(request)) return;
+                if (!this.checkoutJournal.release(request.actor!, request.epoch!, this.snapshot.attemptCommand!)) {
+                  this.patchState({ checkoutAttemptState: CheckoutAttemptState.Unknown, checkoutErrorMessage: 'No se pudo cerrar el intento de pago guardado.' });
+                  return;
+                }
                 this.patchState({ receipt, idempotencyKey: crypto.randomUUID(), checkoutAttemptState: CheckoutAttemptState.Succeeded, checkoutErrorMessage: '' });
                 const checkoutUrl = receipt.checkoutUrl ?? null;
                 if (this.isAllowlistedCheckoutUrl(checkoutUrl)) {
@@ -248,8 +309,12 @@ export class CartStore extends ComponentStore<CartState> {
                 void this.router.navigate(['/checkout/result', receipt.orderId]);
               },
               error: (err: unknown) => {
+                if (!this.acceptsCheckout(request)) return;
                 const code = getApiErrorCode(err);
                 if (code.requiresDeliveryCorrection) {
+                  if (!this.checkoutJournal.release(request.actor!, request.epoch!, this.snapshot.attemptCommand!)) {
+                    this.patchState({ checkoutAttemptState: CheckoutAttemptState.Unknown }); return;
+                  }
                   this.cartRequestGeneration++;
                   this.patchState({ ...this.newCheckoutAttempt(), deliveryQuote: DeliveryQuote.Unknown, checkoutErrorMessage: code.label });
                   this.load();
@@ -257,8 +322,14 @@ export class CartStore extends ComponentStore<CartState> {
                   return;
                 }
                 if (code === ApiErrorCode.UnsupportedCurrency) {
+                  if (!this.checkoutJournal.release(request.actor!, request.epoch!, this.snapshot.attemptCommand!)) {
+                    this.patchState({ checkoutAttemptState: CheckoutAttemptState.Unknown }); return;
+                  }
                   this.cartRequestGeneration += 1;
                   this.currencyRevoked = true;
+                }
+                if (code === ApiErrorCode.ProductNotSellable && !this.checkoutJournal.release(request.actor!, request.epoch!, this.snapshot.attemptCommand!)) {
+                  this.patchState({ checkoutAttemptState: CheckoutAttemptState.Unknown }); return;
                 }
                 this.patchState({
                   checkoutErrorMessage: getApiErrorMessage(err),
@@ -281,8 +352,94 @@ export class CartStore extends ComponentStore<CartState> {
     ),
   );
 
+  quoteLoyalty(points: string): void {
+    if (!this.loyalty || !this.canStartLoyalty()) return;
+    const request = this.loyaltyRequest();
+    const fingerprint = this.snapshot.cart.revision;
+    this.patchState({ loyaltyRecovery: LoyaltyRecoveryState.Pending, loyaltyMessage: '' });
+    this.loyalty.wallet().pipe(takeUntil(this.cancelActorWork), tapResponse({
+      next: wallet => {
+        if (!this.acceptsLoyalty(request)) return;
+        this.beginLoyalty(LoyaltyCommand.quote(crypto.randomUUID(), wallet.walletId, { cartFingerprint: fingerprint, expectedWalletRevision: wallet.revision, points }), request);
+      },
+      error: () => { if (this.acceptsLoyalty(request)) this.patchState({ loyaltyRecovery: LoyaltyRecoveryState.Clear, loyaltyMessage: 'No se pudo consultar la disponibilidad de puntos.' }); },
+    })).subscribe();
+  }
+  cancelLoyalty(): void {
+    const reservation = this.snapshot.loyaltyReservation;
+    if (!this.loyalty || !this.canStartLoyalty() || !reservation?.state.cancellable) return;
+    this.beginLoyalty(LoyaltyCommand.cancel(crypto.randomUUID(), reservation.id, reservation.revision), this.loyaltyRequest());
+  }
+  selectLoyalty(): void {
+    const reservation = this.snapshot.loyaltyReservation;
+    if (reservation?.fingerprint === this.snapshot.cart.revision) this.setLoyaltySelection(reservation.selection);
+  }
+  recoverLoyalty(): void { this.resolveLoyalty(false); }
+  replayLoyalty(): void {
+    if (this.snapshot.loyaltyRecovery === LoyaltyRecoveryState.Missing) this.resolveLoyalty(true);
+  }
+  private loyaltyRequest() { return { sequence: ++this.loyaltySequence, actor: this.actor, epoch: this.customer.authenticationEpoch() }; }
+  private acceptsLoyalty(request: { sequence: number; actor: string | null; epoch: string }): boolean {
+    return request.sequence === this.loyaltySequence && request.actor !== null && request.actor === this.actor && request.epoch === this.customer.authenticationEpoch() && this.authority().canMutate;
+  }
+  private canStartLoyalty(): boolean {
+    return this.actor !== null && decimal(this.actor, true) && this.authority().canMutate && !this.snapshot.loyaltyRecovery?.blocksNewCommand
+      && !this.snapshot.attemptCommand && this.snapshot.checkoutAttemptState === CheckoutAttemptState.Idle;
+  }
+  private beginLoyalty(command: LoyaltyCommand, request: { sequence: number; actor: string | null; epoch: string }): void {
+    if (!this.acceptsLoyalty(request)) return;
+    if (!command.known) { this.patchState({ loyaltyRecovery: LoyaltyRecoveryState.Clear, loyaltyMessage: 'Revisá los puntos solicitados.' }); return; }
+    if (!this.loyaltyJournal.begin(request.actor!, request.epoch, command)) { this.patchState({ loyaltyRecovery: LoyaltyRecoveryState.Corrupt }); return; }
+    this.patchState({ loyaltyCommand: command, loyaltyRecovery: LoyaltyRecoveryState.Pending, loyaltyMessage: '' });
+    this.sendLoyalty(command, request, true);
+  }
+  private resolveLoyalty(replay: boolean): void {
+    const command = this.snapshot.loyaltyCommand;
+    if (!this.loyalty || !command || this.snapshot.loyaltyRecovery === LoyaltyRecoveryState.Pending) return;
+    const request = this.loyaltyRequest();
+    if (!request.actor || !decimal(request.actor, true)) return;
+    this.patchState({ loyaltyRecovery: LoyaltyRecoveryState.Pending });
+    this.sendLoyalty(command, request, replay);
+  }
+  private sendLoyalty(command: LoyaltyCommand, request: { sequence: number; actor: string | null; epoch: string }, post: boolean): void {
+    const operation = post ? this.loyalty!.execute(command) : this.loyalty!.recover(command);
+    operation.pipe(takeUntil(this.cancelActorWork), tapResponse({
+      next: receipt => this.acceptLoyaltyReceipt(command, request, receipt),
+      error: (error: unknown) => {
+        if (!this.acceptsLoyalty(request)) return;
+        this.patchState({ loyaltyRecovery: !post && error instanceof HttpErrorResponse && error.status === 404 ? LoyaltyRecoveryState.Missing : LoyaltyRecoveryState.Uncertain });
+      },
+    })).subscribe();
+  }
+  private acceptLoyaltyReceipt(command: LoyaltyCommand, request: { sequence: number; actor: string | null; epoch: string }, receipt: LoyaltyReceipt): void {
+    if (!this.acceptsLoyalty(request)) return;
+    if (!receipt.matches(command, request.actor!) || !this.loyaltyJournal.release(request.actor!, request.epoch, command)) {
+      this.patchState({ loyaltyRecovery: LoyaltyRecoveryState.Corrupt }); return;
+    }
+    const applied = receipt.outcome === LoyaltyOutcome.Applied;
+    const cancelling = command.operation === LoyaltyOperation.Cancel;
+    const reservation = cancelling
+      ? receipt.reservation
+      : applied && command.operation === LoyaltyOperation.Create ? receipt.reservation : this.snapshot.loyaltyReservation;
+    this.patchState({ loyaltyRecovery: LoyaltyRecoveryState.Clear, loyaltyCommand: null,
+      loyaltyReservation: reservation,
+      ...(applied || cancelling ? { loyaltySelection: CheckoutLoyaltySelection.None } : {}),
+      loyaltyMessage: applied ? (receipt.reservation ? receipt.reservation.state.label : 'Comprobante histórico recuperado; no es una cotización seleccionable.') : 'La solicitud fue rechazada. El comprobante quedó recuperado.',
+    });
+  }
+
+  private acceptsCheckout(request: { sequence: number; epoch: string | null; actor: string | null }): boolean {
+    return request.sequence === this.checkoutRequestSequence && request.epoch === this.customer.authenticationEpoch()
+      && request.actor === this.actor && request.actor !== null;
+  }
+
   private newCheckoutAttempt(): Partial<CartState> {
     return { checkoutAttemptState: CheckoutAttemptState.Idle, checkoutErrorMessage: '', idempotencyKey: crypto.randomUUID(), receipt: null, attemptCommand: null, attemptAddress: null, attemptLines: null };
+  }
+
+  private checkoutIntentLocked(state: CartState): boolean {
+    return state.checkoutAttemptState.inFlight || state.checkoutAttemptState === CheckoutAttemptState.Unknown
+      || state.checkoutAttemptState.paymentRetry && state.attemptCommand !== null;
   }
 
   private beginCartRequest(canRestoreCurrency: boolean): CartRequest {
@@ -294,7 +451,10 @@ export class CartStore extends ComponentStore<CartState> {
     const state = this.snapshot;
     const retainAttempt = state.checkoutAttemptState.inFlight || state.checkoutAttemptState.paymentRetry && state.attemptCommand !== null;
     const quote = retainAttempt || cart.deliveryOptions?.some(option => option.same(state.deliveryQuote)) ? state.deliveryQuote : DeliveryQuote.Unknown;
-    this.patchState({ ...this.cartLoadedState(cart, request.canRestoreCurrency), deliveryQuote: quote });
+    const staleSelection = !state.attemptCommand && state.loyaltySelection !== CheckoutLoyaltySelection.None && state.loyaltyReservation && state.loyaltyReservation.fingerprint !== cart.revision;
+    this.patchState({ ...this.cartLoadedState(cart, request.canRestoreCurrency), deliveryQuote: quote,
+      ...(staleSelection ? { loyaltySelection: CheckoutLoyaltySelection.Unknown } : {}),
+    });
     return true;
   }
 

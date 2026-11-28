@@ -697,7 +697,7 @@ const STEPS = Object.freeze([
     const delivery = requireArray(cart.deliveryOptions, 'SHOWCASE_DELIVERY_OPTIONS_REQUIRED').find(option => ShowcaseDeliveryMode.fromWire(option.mode) === ShowcaseDeliveryMode.LocalDelivery);
     if (!delivery || !Number.isSafeInteger(delivery.configurationVersion) || delivery.configurationVersion < 1 || delivery.currency !== 'ARS' || delivery.requiresAddress !== true) throw new Error('SHOWCASE_DELIVERY_OPTIONS_REQUIRED');
     ctx.journey.requireBudget(delivery.cost ?? null);
-    const receipt = await ctx.customer.request('/api/v1/customer/checkout', { method: 'POST', csrf: true, body: { idempotencyKey: '2f5570dc-70b8-4f1c-a217-71f82f6ebc45', addressId: ctx.addressId, addressRevision: ctx.addressRevision, cartRevision: cart.revision, currency: 'ARS', deliveryMode: ShowcaseDeliveryMode.LocalDelivery.wire, deliveryConfigurationVersion: delivery.configurationVersion } });
+    const receipt = await ctx.customer.request('/api/v1/customer/checkout', { method: 'POST', csrf: true, body: { loyaltyReservation: null, idempotencyKey: '2f5570dc-70b8-4f1c-a217-71f82f6ebc45', addressId: ctx.addressId, addressRevision: ctx.addressRevision, cartRevision: cart.revision, currency: 'ARS', deliveryMode: ShowcaseDeliveryMode.LocalDelivery.wire, deliveryConfigurationVersion: delivery.configurationVersion } });
     requirePendingOrder(receipt);
     if (!validOrderId(receipt?.orderId) || receipt.checkoutUrl != null) throw new Error('SHOWCASE_ORDER_VERIFICATION_FAILED');
     ctx.orderReceipt = receipt;

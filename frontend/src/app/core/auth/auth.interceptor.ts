@@ -101,7 +101,15 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
           || path === '/api/v1/user/notifications/email-preferences/commands');
         const calendarCommand = req.method === 'POST' && (path === '/api/v1/user/commercial-calendar/events'
           || /^\/api\/v1\/user\/commercial-calendar\/events\/(?!00000000-0000-0000-0000-000000000000)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/(?:commands|preflights)$/.test(path));
-        if (((err.status === 409 || err.status === 422) && path.includes('/user/inventory/') && path.endsWith('/adjustments') || err.status === 409 && (notificationCommand || calendarCommand))
+        const customerLoyaltyCommand = req.method === 'POST' && (path === '/api/v1/customer/loyalty/reservations'
+          || /^\/api\/v1\/customer\/loyalty\/reservations\/(?!00000000-0000-0000-0000-000000000000)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/commands$/.test(path));
+        const profileVariant = req.method === 'POST' ? /^\/api\/v1\/user\/catalog\/variants\/([1-9][0-9]{0,18})\/loyalty-price-profiles$/.exec(path)?.[1] : undefined;
+        const profileCommand = profileVariant !== undefined && BigInt(profileVariant) <= 9223372036854775807n;
+        if (err.status === 409 && customerLoyaltyCommand && context === AccessContext.Customer && fence.accepts(context, generation)) {
+          const token = err.headers.get(CSRF_HEADER);
+          if (token) customer.setCsrf(token);
+        }
+        if (((err.status === 409 || err.status === 422) && path.includes('/user/inventory/') && path.endsWith('/adjustments') || err.status === 409 && (notificationCommand || calendarCommand || profileCommand))
           && context === AccessContext.User && fence.accepts(context, generation)) {
           const token = err.headers.get(CSRF_HEADER);
           if (token) user.setCsrf(token);

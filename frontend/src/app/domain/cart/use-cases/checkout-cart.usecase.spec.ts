@@ -1,3 +1,4 @@
+import { CheckoutLoyaltySelection } from '../checkout-loyalty-selection';
 import { DeliveryMode } from '../delivery';
 import { firstValueFrom, of } from 'rxjs';
 import { ICartRepository } from '../cart.repository';
@@ -15,7 +16,7 @@ describe('CheckoutCartUseCase', () => {
     };
     const useCase = new CheckoutCartUseCase(repo);
     const receipt = await firstValueFrom(
-      useCase.execute({ cartRevision: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', addressRevision: '2026-11-14T00:00:00Z', deliveryMode: DeliveryMode.LocalDelivery, deliveryConfigurationVersion: 2, idempotencyKey: 'same-key', addressId: 'addr-1', currency: CartCurrency.Ars }),
+      useCase.execute({ loyaltyReservation: CheckoutLoyaltySelection.None, cartRevision: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', addressRevision: '2026-11-14T00:00:00Z', deliveryMode: DeliveryMode.LocalDelivery, deliveryConfigurationVersion: 2, idempotencyKey: 'same-key', addressId: 'addr-1', currency: CartCurrency.Ars }),
     );
     expect(receipt.orderId).toBe('o-1');
   });
@@ -33,7 +34,7 @@ describe('CheckoutCartUseCase', () => {
         }),
     };
     const receipt = await firstValueFrom(
-      new CheckoutCartUseCase(repo).execute({ cartRevision: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', addressRevision: '2026-11-14T00:00:00Z', deliveryMode: DeliveryMode.LocalDelivery, deliveryConfigurationVersion: 2, idempotencyKey: 'k', addressId: 'addr-1', currency: CartCurrency.Ars }),
+      new CheckoutCartUseCase(repo).execute({ loyaltyReservation: CheckoutLoyaltySelection.None, cartRevision: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', addressRevision: '2026-11-14T00:00:00Z', deliveryMode: DeliveryMode.LocalDelivery, deliveryConfigurationVersion: 2, idempotencyKey: 'k', addressId: 'addr-1', currency: CartCurrency.Ars }),
     );
     expect(receipt.checkoutUrl).toBe('https://www.mercadopago.com.ar/checkout/ORD-2');
     expect(receipt.paymentStatus).toBe(PaymentStatus.Pending);

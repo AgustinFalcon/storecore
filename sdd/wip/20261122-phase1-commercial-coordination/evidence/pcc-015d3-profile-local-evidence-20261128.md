@@ -1,0 +1,17 @@
+# PCC-015D3 USER profile lane — local implementation evidence
+
+Status: implementation in progress; no CI, merge, deployment or D3 closeout claimed.
+
+Scope: strict USER ADMIN catalog merchant price profiles only. Separate V47 migration preserves V1–V46 sources and does not introduce a wallet. APPEND_PRICE_PROFILE/CATALOG_VARIANT are closed command identity cases. The writer revalidates a live ADMIN session and CATALOG MANAGE authority, serializes the global UUID namespace, locks product then variant then profile head, resolves the effective price including the selected current offer, and commits profile/receipt/narrow audit atomically. Private GET revalidates current authority and actor ownership. POST maps the immutable committed receipt status after the identity transaction returns.
+
+UB-mode evidence:
+
+- RED: `mvn.cmd -q -f backend/pom.xml -Dtest=PriceProfileHttpTranslatorTest test` exited 1 with unresolved PriceProfileHttpTranslator / InvalidPriceProfileRequest / PriceProfileUnsupportedMedia before production sources were activated. The first launch was interrupted to avoid overlapping CUSTOMER builds and is not counted as RED evidence.
+- Intermediate compile corrections: an overly broad enum edit was corrected; the existing exhaustive identity test needed the new authorized USER/CATALOG_VARIANT case; MockMvc filter generic inference was made explicit. These failures are not passing evidence.
+- Functional PostgreSQL RED exposed a PL/pgSQL record/table-alias collision in the offer lookup. The table alias was renamed; the same real writer test then passed. Fixture-only failures (argon2 password prefix and Kotlin Mockito null matcher) were corrected. An intermediate test run captured a stale pre-correction fixture; it is not passing evidence.
+- Real HTTP RED exposed duplicate `Cache-Control` emission from MVC plus the filter. The filter is now the single profile-route source, and exact single-header assertions were restored.
+- GREEN: `mvn.cmd -q -f backend/pom.xml "-Dtest=PriceProfileHttpIntegrationTest,PriceProfileHttpTranslatorTest,PriceProfileCommandIdentityTest,LoyaltyPriceProfileMigrationTest,PriceProfileHttpBoundaryTest,LoyaltyPersistenceDomainTest" test` exited 0: 18 tests, 0 failures, 0 errors, 0 skipped. This final invocation compiled the current shared main/test source and refreshed migrations.
+
+The six passing suites prove strict body boundaries (8192 structurally valid /8193 invalid), malformed/duplicate/trailing/noncanonical/wrong-media/invalid-UTF-8 rejection, the approved profile hash vector, closed USER/CATALOG_VARIANT identity, the existing exhaustive command authority matrix, no-store error paths, V46-to-V47 checksum preservation, restrictive runtime DML, CAS and exact immutable replay after a price change, concurrent same-UUID replay and distinct-UUID CAS, receipt decoding and missing recovery, and absence of fabricated wallets. The real Spring/PostgreSQL HTTP test proves applied 200, durable 409 with rotated USER CSRF, private GET with the original status in canonical text, exact replay, foreign/missing privacy-equivalent 404, one no-store directive, a new profile matching an active offer's effective gross, and 503 on future receipt evidence. Full D3/customer/checkout/browser/hosted CI gates remain outside this lane's passing evidence.
+
+Commands are run exclusively against backend/target, coordinated with the CUSTOMER lane. Local Maven needs sandbox escalation because the sandbox launcher fails worktree realpath resolution. No commit or push was performed.

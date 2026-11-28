@@ -1,6 +1,7 @@
 import { CartCurrency } from './cart-currency';
 import { OrderStatus, PaymentStatus } from '../order/commerce-states';
 import { DeliveryMode, DeliveryQuote } from './delivery';
+import { CheckoutLoyaltySelection } from './checkout-loyalty-selection';
 
 export interface CartLine {
   readonly sku: string;
@@ -21,6 +22,7 @@ export interface Cart {
 }
 
 export interface CheckoutCommand {
+  readonly loyaltyReservation: CheckoutLoyaltySelection;
   readonly cartRevision: string;
   readonly deliveryMode: DeliveryMode;
   readonly deliveryConfigurationVersion: number;

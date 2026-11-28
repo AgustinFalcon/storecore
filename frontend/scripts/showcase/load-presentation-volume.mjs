@@ -168,7 +168,7 @@ export class PresentationVolumeLoader {
       if (!exactCart(cart, fixture.orderSku)) throw new Error(`PRESENTATION_CHECKOUT_CART_DRIFT:${fixture.key}`);
       const quote = cart.deliveryOptions?.find(row => PresentationDeliveryMode.fromWire(row?.mode) === fixture.deliveryMode);
       if (!quote || !Number.isSafeInteger(quote.configurationVersion) || PresentationCurrency.fromWire(quote.currency) !== PresentationCurrency.Ars) throw new Error(`PRESENTATION_DELIVERY_INVALID:${fixture.key}`);
-      saved = { ...saved, checkoutCommand: { idempotencyKey: fixture.idempotencyKey,
+      saved = { ...saved, checkoutCommand: { loyaltyReservation: null, idempotencyKey: fixture.idempotencyKey,
         addressId: fixture.deliveryMode === PresentationDeliveryMode.LocalDelivery ? String(defaultAddress.id) : null,
         addressRevision: fixture.deliveryMode === PresentationDeliveryMode.LocalDelivery ? defaultAddress.revision : null,
         cartRevision: cart.revision, currency: PresentationCurrency.Ars.wire, deliveryMode: fixture.deliveryMode.wire,
