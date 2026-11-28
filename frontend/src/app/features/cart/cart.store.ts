@@ -451,9 +451,12 @@ export class CartStore extends ComponentStore<CartState> {
     const state = this.snapshot;
     const retainAttempt = state.checkoutAttemptState.inFlight || state.checkoutAttemptState.paymentRetry && state.attemptCommand !== null;
     const quote = retainAttempt || cart.deliveryOptions?.some(option => option.same(state.deliveryQuote)) ? state.deliveryQuote : DeliveryQuote.Unknown;
-    const staleSelection = !state.attemptCommand && state.loyaltySelection !== CheckoutLoyaltySelection.None && state.loyaltyReservation && state.loyaltyReservation.fingerprint !== cart.revision;
+    const releaseStaleSelection = !state.attemptCommand
+      && state.loyaltySelection !== CheckoutLoyaltySelection.None
+      && !!state.loyaltyReservation
+      && state.loyaltyReservation.fingerprint !== cart.revision;
     this.patchState({ ...this.cartLoadedState(cart, request.canRestoreCurrency), deliveryQuote: quote,
-      ...(staleSelection ? { loyaltySelection: CheckoutLoyaltySelection.Unknown } : {}),
+      ...(releaseStaleSelection ? { loyaltySelection: CheckoutLoyaltySelection.None } : {}),
     });
     return true;
   }
