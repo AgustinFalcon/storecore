@@ -13,7 +13,7 @@ E1 implements closed pure accreditation authority, earning-outcome and terminal-
 
 ## Local green evidence
 
-- Pure loyalty domain/application plus `ArchitectureBoundaryTest`: 105 tests, zero failures, errors or skips. This includes 18 terminal-planning and 10 authority-translator tests.
+- Pure loyalty domain/application plus `ArchitectureBoundaryTest`: 110 tests, zero failures, errors or skips. This includes 23 terminal-planning and 10 authority-translator tests.
 - Eight loyalty migration suites: 32 tests, zero failures, errors or skips.
 - Focused reservation-command migration rerun: 15 tests, zero failures, errors or skips.
 - V48 clean install and V47-to-V48 forward upgrade preserve a historical reservation and receipt.
@@ -26,6 +26,7 @@ E1 implements closed pure accreditation authority, earning-outcome and terminal-
 - Historical zero-paid proof belongs to its attempt; a shared payment identifier cannot discharge another attempt's obligation.
 - Available bound evidence must match reservation, cart fingerprint, frozen quote hash/revision/points, deterministic line reconstruction and exact `points * 100` discount before planning COMMITTED.
 - Unavailable evidence remains a valid unbound accredited outcome but cannot commit a bound reservation.
+- The checkout snapshot identity is the original order id; persisted D3 snapshot revision zero is valid and remains distinct from positive merchant-profile revisions.
 - Positive earning partitions into recovery plus new lot intent; zero/unavailable creates no ledger or lot intent. Acceptance begins only after full-precision future-source validation and expires at exactly 31,536,000 seconds.
 - V48 stores immutable authority witnesses, same-transaction sealed complete attempt membership and closed structural earning plans. Tables are append-only, have fixed-search-path validation, and grant no runtime access or writer.
 
