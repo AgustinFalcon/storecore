@@ -17,9 +17,9 @@ PCC-015E0 closed the payment-accreditation, verified-unpaid fencing, terminal re
 
 ## Independent exact-head reviews
 
-Two GPT-6.1 Sol medium lanes verified the complete exact-head diff. Architecture/domain and database/security/concurrency both returned APPROVE with no P0-P3. The specialized Bugbot and Security runner tools were unavailable to the subagents; each disclosed that limitation and performed the requested strict manual equivalent using the configured review and ub-mode criteria.
+The two lanes cited below were manual equivalents. Bugbot and the Security runner were unavailable, and the lanes disclosed that. They are not GPT-6.1 Sol reviews and they are not grok-4.7 reviews. They do not satisfy the real-review gate. Real reviews of master `4e0eaf0` are `sdd/reviews/20261128-sol-pr477-architecture.md` and `sdd/reviews/20261128-sol-pr477-security.md`. Both returned CHANGES_REQUIRED. PCC-015E0 is `in_progress` until a later head has two real approvals with no P0–P3.
 
-Before approval the reviewers found and the contract corrected three P2 issues: the exact current-payment status matrix, legitimate D3 unavailable evidence, and the prohibition on an earning outcome for VERIFIED_UNPAID.
+Before that manual reading, the contract corrected three items: the current-payment status matrix, legitimate D3 unavailable evidence, and the prohibition on an earning outcome for VERIFIED_UNPAID. The real review of `4e0eaf0` found further gaps, which the follow-up contract correction addresses. This file does not record an approval.
 
 ## Honest remaining work
 

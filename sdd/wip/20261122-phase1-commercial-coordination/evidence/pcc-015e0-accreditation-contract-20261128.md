@@ -8,15 +8,15 @@ This cut closes the contract before implementation. It adds no migration, bean, 
 
 Two independent GPT-6.1 Sol medium read-only lanes inspected PCC-014/D1-D3, payment application/attempt persistence, V41/V44/V46 constraints and the task graph. The configured Bugbot and Security Review runners were not available to the subagents, so they performed transparent manual equivalents using the same strict code/domain and database/security criteria and shared blockers before this amendment was written.
 
-Both lanes agreed that the reporting gross classifier is insufficient for spendable points, that verified unpaid must fence future payment attempts atomically, that E2 must exclude bound redemption, and that V44 state/history/binding/lot closures must evolve together. No business ambiguity remains for the conservative E0 contract.
+Both lanes agreed that the reporting gross classifier is insufficient for spendable points, that verified unpaid must fence future payment attempts atomically, that E2 must exclude bound redemption, and that V44 state/history/binding/lot closures must evolve together. Those lanes were manual equivalents. They are not the real-review gate. Real reviews of master `4e0eaf0` are recorded in `sdd/reviews/20261128-sol-pr477-architecture.md` and `sdd/reviews/20261128-sol-pr477-security.md`.
 
 ## Closed decisions
 
-- A closed `LoyaltyTerminalAuthority` translates persisted values once and admits only fully correlated APPROVED/ACCREDITED or order-wide VERIFIED_UNPAID witnesses; contradictory current payment states fail closed.
+- A closed `LoyaltyTerminalAuthority` is `ACCREDITED|VERIFIED_UNPAID|PENDING|UNKNOWN`. The immutable `PAYMENT_ACCREDITED` row is the financial accreditation. Current `payments.status`, including `APPROVED`, does not admit spendable earning. `PENDING` and `UNKNOWN` are not persisted.
 - Commercial applications are scanned directly; absence of a business event is not absence of stock-review accreditation.
-- Historical funded reversal is not spendable earning until an approved correction authority exists.
-- Verified unpaid closes every order attempt and installs an irreversible retry fence for that discounted order in the same transaction as RELEASED.
-- Financial accreditation is separate from earning evidence: AVAILABLE validates every line, while a valid D3 UNAVAILABLE header has no lines and a null earning basis. Final accredited earning outcome is append-only and closed CREDITED, ZERO_ELIGIBLE_EARNING or CHECKOUT_EVIDENCE_UNAVAILABLE; zero/unavailable never fabricates a V41 ledger row or lot. VERIFIED_UNPAID creates no earning outcome.
+- Any `mp_order_reversal_cases` row for the order, including `UNDER_REVIEW`, withholds spendable earning until a correction authority exists.
+- Verified unpaid releases the reservation and, in that same transaction, E3 inserts immutable `loyalty_unpaid_retry_fences`. The fence blocks later payment entry points and blocks `accredit` from approving the discounted order. A later credit observation is reconciliation `BLOCKED_CONFLICT`, not an earning outcome.
+- Financial accreditation is separate from earning evidence. `CHECKOUT_EVIDENCE_UNAVAILABLE` is only a V44 unavailable snapshot with a named reason other than `UNKNOWN`, no reservation, and no discount. A bound snapshot cannot use it. Persisted earning outcomes are `CREDITED`, `ZERO_ELIGIBLE_EARNING`, or `CHECKOUT_EVIDENCE_UNAVAILABLE`. The translator fallback `UNKNOWN` is never inserted. Zero and unavailable never fabricate a V41 ledger row or lot. VERIFIED_UNPAID creates no earning outcome.
 - Positive acceptance begins at the first committed projection using fresh full-precision database time, then floors to seconds for the exact 365-day lifetime.
 - Bound earning and reservation settlement are one transaction; payment commitment remains independent.
 - Terminal revisions, history, immutable binding, REDEEM evidence and lot conservation are upgraded coherently.
@@ -26,7 +26,7 @@ Both lanes agreed that the reporting gross classifier is insufficient for spenda
 
 1. E1 — closed pure authority/settlement policy, RED tests and non-operative schema.
 2. E2 — unbound positive/zero/unavailable durable projection and replay.
-3. E3 — bound atomic commit/release, REDEEM evidence, terminal history and attempt fence.
+3. E3 — bound atomic commit/release, REDEEM evidence, terminal history, the fence insert, and the `accredit` / `terminateUnpaid` guards. E2 does not run until those guards exist.
 4. E4 — bounded SYSTEM candidate/recheck ports plus crash, race, replay and least-privilege proof.
 
 ## Required gates per cut
