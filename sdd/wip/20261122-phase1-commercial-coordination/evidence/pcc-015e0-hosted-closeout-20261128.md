@@ -23,4 +23,4 @@ Before that manual reading, the contract corrected three items: the current-paym
 
 ## Honest remaining work
 
-PCC-015E remains in progress. E1-E4, PCC-015F, PCC-016, PCC-017 and PCC-018 remain open. This file records the #477 merge and its CI runs. It does not prove a reviewed contract. PCC-015E0 stays `in_progress`. It does not claim that accreditation projection, terminal settlement, corrections, UI, external activation or homologation are complete.
+PCC-015E remains in progress. PR #480 later merged a non-operative V48 E1 foundation, but that foundation predates the corrected contract and requires PCC-015E1A alignment; E1-E4, PCC-015F, PCC-016, PCC-017 and PCC-018 remain open. This file records the #477 merge and its CI runs. It does not prove a reviewed contract. PCC-015E0 stays `in_progress`. It does not claim that accreditation projection, terminal settlement, corrections, UI, external activation or homologation are complete.

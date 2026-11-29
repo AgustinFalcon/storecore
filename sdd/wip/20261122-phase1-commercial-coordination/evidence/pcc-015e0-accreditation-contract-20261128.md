@@ -29,6 +29,8 @@ Both lanes agreed that the reporting gross classifier is insufficient for spenda
 3. E3 — bound atomic commit/release, REDEEM evidence, terminal history, the fence insert, and the `accredit` / `terminateUnpaid` guards. E2 does not run until those guards exist.
 4. E4 — bounded SYSTEM candidate/recheck ports plus crash, race, replay and least-privilege proof.
 
+PR #480 already merged a non-operative V48 E1 foundation against the earlier draft. That merge is preserved, but it does not satisfy this corrected contract. PCC-015E1 and the explicit E1A alignment task remain open until closed types and tests are corrected and a forward migration adds the dormant authority/fence scaffolding without changing V48.
+
 ## Required gates per cut
 
 Each implementation cut requires local domain/database tests, clean-install and forward-upgrade proof when persistence changes, two independent exact-head reviews at GPT-6.1 Sol medium or the user-authorized grok-4.7-medium-fast substitute, hosted CI and post-merge evidence before the next cut is closed. No task becomes completed from planning evidence alone. Manual equivalents do not count.
