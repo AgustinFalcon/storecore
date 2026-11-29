@@ -50,6 +50,8 @@ object LoyaltyEarningOutcomePlanner {
         if (checkout.policy != LoyaltyPolicyId.V1) return reconcile(LoyaltyEarningReconciliationReason.UNSUPPORTED_POLICY)
         when (val evidence = checkout.evidence) {
             is LoyaltyEarningEvidence.Unavailable -> {
+                if (checkout.origin is LoyaltyTerminalCheckoutOrigin.Bound)
+                    return reconcile(LoyaltyEarningReconciliationReason.INVALID_BOUND_EVIDENCE)
                 if (evidence.snapshot.policy != checkout.policy || evidence.snapshot.reason == LoyaltyEvidenceUnavailableReason.UNKNOWN)
                     return reconcile(LoyaltyEarningReconciliationReason.INVALID_EVIDENCE)
                 // This sealed D3 case intrinsically has no lines and no final-earning amount.
