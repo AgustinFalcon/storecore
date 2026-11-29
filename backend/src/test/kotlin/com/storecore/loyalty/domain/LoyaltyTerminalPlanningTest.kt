@@ -20,29 +20,30 @@ class LoyaltyTerminalPlanningTest {
             listOf(LoyaltyPersistedTerminalPayment("6", "1", if (unpaid) "REJECTED" else "APPROVED", "200000", "ARS")), false, false), now)
     private val fingerprint = requireNotNull(CartFingerprint.fromWire("a".repeat(64)))
     private val evidenceRevision = requireNotNull(LoyaltyEvidenceRevision.fromWire("1"))
-    private fun evidence(classification: LoyaltyItemClassification = LoyaltyItemClassification.STANDARD): LoyaltyTerminalCheckoutEvidence {
+    private fun evidence(classification: LoyaltyItemClassification = LoyaltyItemClassification.STANDARD,
+                         snapshotRevision: LoyaltyEvidenceRevision = evidenceRevision): LoyaltyTerminalCheckoutEvidence {
         val profile = LoyaltyPriceProfile(1, 10, evidenceRevision, LoyaltyEvidenceCurrency.ARS, minor(200000), minor(200000), minor(0),
             classification, LoyaltyEvidenceKind.MERCHANT_ACCOUNTANT_PROFILE, "profile", UUID(1, 1), Instant.EPOCH)
         val cart = LoyaltyCartLine(1, 10, 1, minor(200000), minor(200000), LoyaltyDiscountState.NONE)
-        val frozen = LoyaltyEarningEvidenceStep.freeze(fingerprint, evidenceRevision,
+        val frozen = LoyaltyEarningEvidenceStep.freeze(fingerprint, snapshotRevision,
             listOf(LoyaltyEarningCandidate(1, cart, profile, evidenceRevision)), minor(0))
-        return LoyaltyTerminalCheckoutEvidence(8, 2, 1, 6, LoyaltyPolicyId.V1, frozen)
+        return LoyaltyTerminalCheckoutEvidence(1, 2, 1, 6, LoyaltyPolicyId.V1, frozen)
     }
     private fun reservation(state: LoyaltyReservationState = LoyaltyReservationState.PAYMENT_PENDING) = requireNotNull(LoyaltyReservationAggregate.create(
         UUID(2, 2), 10, 2, LoyaltyQuoteIdentity.fromWire("1", fingerprint.value), revision(4), revision(if (state == LoyaltyReservationState.PAYMENT_PENDING) 1 else 2), LoyaltyPolicyId.V1,
         state, points(3), requireNotNull(LoyaltyReservationWindow.create(second.minusSeconds(1000))),
         listOf(requireNotNull(LoyaltyReservationAllocation.create(1, 9, points(3)))), second))
-    private fun boundEvidence(): LoyaltyTerminalCheckoutEvidence {
+    private fun boundEvidence(snapshotRevision: LoyaltyEvidenceRevision = evidenceRevision): LoyaltyTerminalCheckoutEvidence {
         val profile = LoyaltyPriceProfile(1, 10, evidenceRevision, LoyaltyEvidenceCurrency.ARS, minor(200300), minor(200300), minor(0),
             LoyaltyItemClassification.STANDARD, LoyaltyEvidenceKind.MERCHANT_ACCOUNTANT_PROFILE, "profile", UUID(1, 1), Instant.EPOCH)
         val cart = LoyaltyCartLine(1, 10, 1, minor(200300), minor(200300), LoyaltyDiscountState.NONE)
         val frozen = (LoyaltyEvidenceAdmissionStep.admit(cart, profile, evidenceRevision, LoyaltyEvidencePurpose.REDEMPTION)
             as LoyaltyEvidenceAdmission.Available).snapshot
-        val quote = (LoyaltyQuoteEvidenceStep.freeze(fingerprint, evidenceRevision, listOf(frozen), points(3), points(3))
+        val quote = (LoyaltyQuoteEvidenceStep.freeze(fingerprint, snapshotRevision, listOf(frozen), points(3), points(3))
             as LoyaltyEvidenceAdmission.Available).snapshot
         val final = (LoyaltyFinalEvidenceStep.bind(quote, fingerprint, listOf(LoyaltyOrderItemCorrelation(1, frozen)), minor(0))
             as LoyaltyEvidenceAdmission.Available).snapshot
-        return LoyaltyTerminalCheckoutEvidence(8, 2, 1, 6, LoyaltyPolicyId.V1, LoyaltyEarningEvidence.Available(final),
+        return LoyaltyTerminalCheckoutEvidence(1, 2, 1, 6, LoyaltyPolicyId.V1, LoyaltyEarningEvidence.Available(final),
             LoyaltyTerminalCheckoutOrigin.Bound(UUID(2, 2), quote))
     }
     private fun lot() = requireNotNull(LoyaltyLot.create(9, second.minusSeconds(31_536_000), points(3), points(0), points(3), points(0), points(0), points(0)))
@@ -215,5 +216,50 @@ class LoyaltyTerminalPlanningTest {
         assertFalse(unchanged.transitionRequired)
         assertEquals(2L, unchanged.reservationRevision.value)
         assertEquals(4L, unchanged.walletRevision.value)
+    }
+    @Test fun `D3 available initial snapshot revision zero retains positive profile revision and earns`() {
+        val zero = requireNotNull(LoyaltyEvidenceRevision.fromWire("0"))
+        val checkout = evidence(snapshotRevision = zero).copy(snapshotOrderId = 1)
+        val snapshot = (checkout.evidence as LoyaltyEarningEvidence.Available).snapshot
+        assertEquals(0L, snapshot.revision.value)
+        assertEquals(1L, snapshot.lines.single().evidence.source.revision.value)
+        val plan = LoyaltyEarningOutcomePlanner.plan(authority(), checkout, points(0), now) as LoyaltyEarningPlan.Final
+        assertSame(LoyaltyEarningOutcomeKind.CREDITED, plan.kind)
+        assertEquals(1L, plan.snapshotOrderId)
+        assertEquals(2L, plan.grossPoints!!.value)
+    }
+    @Test fun `D3 unavailable initial snapshot revision zero is a final unavailable earning outcome`() {
+        val zero = requireNotNull(LoyaltyEvidenceRevision.fromWire("0"))
+        val checkout = evidence().copy(snapshotOrderId = 1, evidence = LoyaltyEarningEvidence.Unavailable(
+            LoyaltyUnavailableEarningSnapshot.create(fingerprint, zero, LoyaltyEvidenceUnavailableReason.MISSING_PROFILE)))
+        val plan = LoyaltyEarningOutcomePlanner.plan(authority(), checkout, points(0), now) as LoyaltyEarningPlan.Final
+        assertSame(LoyaltyEarningOutcomeKind.CHECKOUT_EVIDENCE_UNAVAILABLE, plan.kind)
+        assertEquals(1L, plan.snapshotOrderId)
+        assertNull(plan.grossPoints)
+    }
+    @Test fun `D3 bound quote and final snapshot revision zero can commit exact held redemption`() {
+        val zero = requireNotNull(LoyaltyEvidenceRevision.fromWire("0"))
+        val result = settle(authority(), checkout = boundEvidence(zero).copy(snapshotOrderId = 1)) as LoyaltyTerminalSettlement.Settled
+        assertSame(LoyaltyReservationState.COMMITTED, result.state)
+        assertEquals(3L, result.lots.single().redeemed.value)
+        assertEquals(1L, result.earning!!.snapshotOrderId)
+    }
+    @Test fun `order snapshot identity must equal its actual order key for every earning shape`() {
+        val available = evidence().copy(snapshotOrderId = 1)
+        val unavailable = available.copy(evidence = LoyaltyEarningEvidence.Unavailable(
+            LoyaltyUnavailableEarningSnapshot.create(fingerprint, evidenceRevision, LoyaltyEvidenceUnavailableReason.MISSING_PROFILE)))
+        for (checkout in listOf(available, unavailable)) {
+            val valid = LoyaltyEarningOutcomePlanner.plan(authority(), checkout, points(0), now) as LoyaltyEarningPlan.Final
+            assertEquals(1L, valid.snapshotOrderId)
+            assertTrue(LoyaltyEarningOutcomePlanner.plan(authority(), checkout.copy(snapshotOrderId = 8), points(0), now)
+                is LoyaltyEarningPlan.Reconciliation)
+        }
+    }
+    @Test fun `zero snapshot revision does not admit invalid revision wire or unknown unavailable reason`() {
+        listOf(null, "-1", "01", "UNKNOWN", "future").forEach { assertNull(LoyaltyEvidenceRevision.fromWire(it)) }
+        val zero = requireNotNull(LoyaltyEvidenceRevision.fromWire("0"))
+        val unknown = evidence().copy(snapshotOrderId = 1, evidence = LoyaltyEarningEvidence.Unavailable(
+            LoyaltyUnavailableEarningSnapshot.create(fingerprint, zero, LoyaltyEvidenceUnavailableReason.fromWire("future"))))
+        assertTrue(LoyaltyEarningOutcomePlanner.plan(authority(), unknown, points(0), now) is LoyaltyEarningPlan.Reconciliation)
     }
 }
