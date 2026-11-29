@@ -8,7 +8,7 @@ PR #488 fusionó en `6538b39` la implementación PCC-015E1B que sella el dominio
 
 ## En contrato e implementación — 2026-11-30, PCC-015E20 / PCC-015E2
 
-PCC-015E20 y PCC-015E2 están `in_progress`. El corte agrega únicamente la proyección dormante V50 para órdenes sin redención vinculada, con snapshot canónico, recibos, reconciliación fail-closed y pruebas de instalación/upgrade. No cierra retrospectivamente E1/E1A/E1B, no activa proveedor, ruta, worker o scheduler, y no concede capacidades de escritura al runtime.
+PCC-015E20 y PCC-015E2 están `in_progress`. El corte agrega únicamente la proyección dormante V50 para órdenes sin redención vinculada, con snapshot canónico, recibos, reconciliación fail-closed y pruebas de instalación/upgrade. El candidato anterior al rebase completó RED→GREEN, 24 tests focalizados y la regresión backend de 1.086 tests sin fallos ni errores; esa evidencia debe repetirse sobre el nuevo SHA exacto antes de cerrar. No cierra retrospectivamente E1/E1A/E1B, no activa proveedor, ruta, worker o scheduler, y no concede capacidades de escritura al runtime. V50 conserva V48/V49 byte por byte, reutiliza `SYSTEM/TERMINAL_SETTLE/ORDER`, distingue autoridad financiera de incidentes sólo de stock y mantiene writer/adapter dormantes hasta que E3 instale las guardas `accredit` y `terminateUnpaid`.
 
 ## Master vigente — 2026-11-28, cierre PCC-015D3
 
