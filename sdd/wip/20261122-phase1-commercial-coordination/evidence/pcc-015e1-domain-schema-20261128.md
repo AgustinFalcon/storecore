@@ -35,3 +35,9 @@ E1 implements closed pure accreditation authority, earning-outcome and terminal-
 Two GPT-6.1 Sol medium pre-PR lanes reviewed architecture/domain and database/security/concurrency. The first architecture pass found two P2 issues—distinct-payment coherence and bound-evidence correlation—which were fixed RED-first. A follow-up fail-closed review found the unavailable-bound fallback and it was also fixed RED-first. The final pre-PR lanes returned APPROVE with no P0-P3.
 
 PCC-015E1 remains in progress until the PR head receives two fresh exact-head approvals, all hosted checks pass, the PR is merged and post-merge evidence is recorded. E2 must add canonical hash recomputation and coherent V41 issuance/recovery persistence before any runtime writer. E3 owns atomic bound settlement, V44 terminal closures and the payment-attempt fence. No external activation or homologation is claimed.
+
+## Hosted schema-version assertion correction — 2026-11-29
+
+PR #480's backend gate correctly installed V48 but exposed sixteen stale historical assertions across fourteen migration suites that still named V47 as the current terminal schema. The assertions were advanced to V48; the intentional tests that first migrate to V47 and then prove the V47-to-V48 upgrade remain unchanged. No migration, production source, runtime privilege or domain behavior changed in this correction.
+
+The fourteen affected suites were rerun locally against PostgreSQL 16 through Testcontainers: 124 tests, zero failures, errors or skips. `git diff --check` is clean. PCC-015E1 remains in progress until this correction receives two exact-head approvals, hosted CI is green and post-merge evidence is recorded.
