@@ -2,25 +2,22 @@
 
 ## Exact scope
 
-PCC-015E0 drafted the payment-accreditation, verified-unpaid fencing, terminal revision, earning-outcome and RED contracts in #477. That draft is not an approved close. #477 changed only SDD files. It activated no migration, bean, route, runtime grant, provider call, scheduler, worker hook, deployment or homologation.
+PCC-015E0 closes the corrected payment-accreditation, verified-unpaid fencing, terminal revision, earning-outcome and RED contracts through PR #485. The earlier #477 draft and its manual-equivalent readings did not satisfy the review gate; #485 supersedes that evidence. This contract cut activates no migration, bean, route, runtime grant, provider call, scheduler, worker hook, deployment or homologation.
 
 ## Pull request evidence
 
-- PR: `#477` — `https://github.com/AgustinFalcon/storecore/pull/477`
-- Reviewed head: `0141dd3ee7496fb46cc1726c997ee9ae63caf496`
-- Reviewed base: `4b64746e83fc7d5c9249552560ed7af8a4d2734c`
-- Merge commit: `ef8828dec4b3de2ad4811336dd2172c1f70ea232`
-- Merged at: `2026-11-28T22:43:47Z`
-- PR CI run: `46195198189`, seven of seven required jobs successful.
-- Post-merge master CI run: `46198103613`, seven of seven required jobs successful.
-- Review evidence comment: `https://github.com/AgustinFalcon/storecore/pull/477#issuecomment-7247344819`
+- PR: `#485` — `https://github.com/AgustinFalcon/storecore/pull/485`
+- Reviewed head: `4595e5ed9269d4e3743ab8233acc99c9d0f9ad90`
+- Merge commit: `8e12f0f14edf1b5372703b14dd81d7fd7f026814`
+- Merged at: `2026-11-29T02:31:59Z`
+- PR CI run: `46213545690`, seven of seven required jobs successful.
+- Post-merge master CI run: `46216238174`, seven of seven required jobs successful.
+- Review evidence comment: `https://github.com/AgustinFalcon/storecore/pull/485#issuecomment-7249126310`
 
 ## Independent exact-head reviews
 
-The two lanes cited below were manual equivalents. Bugbot and the Security runner were unavailable, and the lanes disclosed that. They are not GPT-6.1 Sol reviews and they are not grok-4.7 reviews. They do not satisfy the real-review gate. Real reviews of master `4e0eaf0` are `sdd/reviews/20261128-sol-pr477-architecture.md` and `sdd/reviews/20261128-sol-pr477-security.md`. Both returned CHANGES_REQUIRED. PCC-015E0 is `in_progress` until a later head has two real approvals with no P0–P3.
-
-Before that manual reading, the contract corrected three items: the current-payment status matrix, legitimate D3 unavailable evidence, and the prohibition on an earning outcome for VERIFIED_UNPAID. The real review of `4e0eaf0` found further gaps, which the follow-up contract correction addresses. This file does not record an approval.
+Two independent GPT-6.1 Sol medium reviewers inspected exact head `4595e5ed9269d4e3743ab8233acc99c9d0f9ad90` and returned `APPROVE` with no P0-P3 findings. They validated the corrected closed authority matrix, contradiction rules, reversal withholding, bound-unavailable rejection, V48 preservation and the exact dormant settlement-function contract. The linked PR comment records both verdicts and their exact reviewed head.
 
 ## Honest remaining work
 
-PCC-015E remains in progress. PR #480 later merged a non-operative V48 E1 foundation, but that foundation predates the corrected contract and requires PCC-015E1A alignment; E1-E4, PCC-015F, PCC-016, PCC-017 and PCC-018 remain open. This file records the #477 merge and its CI runs. It does not prove a reviewed contract. PCC-015E0 stays `in_progress`. It does not claim that accreditation projection, terminal settlement, corrections, UI, external activation or homologation are complete.
+PCC-015E0 is `completed`. PCC-015E remains in progress. PR #480 merged a non-operative V48 E1 foundation that predates the corrected contract and therefore still requires PCC-015E1A forward alignment; E1-E4, PCC-015F, PCC-016, PCC-017 and PCC-018 remain open. This closeout proves the corrected contract only. It does not claim that accreditation projection, terminal settlement, corrections, UI, external activation or homologation are complete.

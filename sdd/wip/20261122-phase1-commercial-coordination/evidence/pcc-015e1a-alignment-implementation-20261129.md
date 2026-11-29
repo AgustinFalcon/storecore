@@ -31,4 +31,4 @@ This cut aligns the merged, non-operative E1/V48 foundation with the corrected P
 
 ## Remaining gates
 
-PCC-015E1A remains `in_progress`. It requires the final local combined regression, two independent exact-head GPT-6.1 Sol medium approvals, exact-head hosted Verify 7/7, merge, and post-merge Verify. PCC-015E2 must not start or invoke projection before this cut is merged and reviewed; no projection may run before E3 installs the `accredit` and `terminateUnpaid` guards.
+PCC-015E1A remains `in_progress`. The final local combined regression is green; it still requires two independent exact-head GPT-6.1 Sol medium approvals, exact-head hosted Verify 7/7, merge, and post-merge Verify. PCC-015E2 must not start or invoke projection before this cut is merged and reviewed; no projection may run before E3 installs the `accredit` and `terminateUnpaid` guards.
