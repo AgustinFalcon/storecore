@@ -101,6 +101,7 @@ class LoyaltyPersistenceDomainTest {
                 LoyaltyCommandOperation.CANCEL_RESERVATION -> realm == LoyaltyRealm.CUSTOMER && aggregate == LoyaltyAggregateType.RESERVATION
                 LoyaltyCommandOperation.EXPIRE_RESERVATION -> realm == LoyaltyRealm.SYSTEM && aggregate == LoyaltyAggregateType.RESERVATION
                 LoyaltyCommandOperation.APPEND_PRICE_PROFILE -> realm == LoyaltyRealm.USER && aggregate == LoyaltyAggregateType.CATALOG_VARIANT
+                LoyaltyCommandOperation.TERMINAL_SETTLE -> realm == LoyaltyRealm.SYSTEM && aggregate == LoyaltyAggregateType.ORDER
                 LoyaltyCommandOperation.UNKNOWN -> false
             }
             assertEquals(valid, value != null, "$realm $op $aggregate")
@@ -141,5 +142,21 @@ class LoyaltyPersistenceDomainTest {
                 LoyaltyFingerprint.canonical(listOf(raw))
             }
         }
+    }
+    @Test fun `terminal settlement wire admits only system order with canonical positive decimal identity`() {
+        val operation = LoyaltyCommandOperation.fromWire("TERMINAL_SETTLE")
+        val aggregate = LoyaltyAggregateType.fromWire("ORDER")
+        assertNotEquals(LoyaltyCommandOperation.UNKNOWN, operation)
+        assertNotEquals(LoyaltyAggregateType.UNKNOWN, aggregate)
+        val hash = LoyaltyFingerprint.canonical(listOf("terminal"))
+        for (realm in LoyaltyRealm.entries) for (target in LoyaltyAggregateType.entries) {
+            val ref = if (target == LoyaltyAggregateType.RESERVATION) UUID(1, 1).toString() else "1"
+            assertEquals(realm == LoyaltyRealm.SYSTEM && target == aggregate,
+                LoyaltyCommandBinding.create(UUID(1, 2), realm, 2, operation, target, ref, hash) != null)
+        }
+        for (invalid in listOf("0", "-1", "01", "+1", "1 ", "1.0", "9223372036854775808", UUID(1, 1).toString())) {
+            assertNull(LoyaltyCommandBinding.create(UUID(1, 2), LoyaltyRealm.SYSTEM, 2, operation, aggregate, invalid, hash))
+        }
+        assertNotNull(LoyaltyCommandBinding.create(UUID(1, 2), LoyaltyRealm.SYSTEM, 2, operation, aggregate, Long.MAX_VALUE.toString(), hash))
     }
 }

@@ -262,4 +262,15 @@ class LoyaltyTerminalPlanningTest {
             LoyaltyUnavailableEarningSnapshot.create(fingerprint, zero, LoyaltyEvidenceUnavailableReason.fromWire("future"))))
         assertTrue(LoyaltyEarningOutcomePlanner.plan(authority(), unknown, points(0), now) is LoyaltyEarningPlan.Reconciliation)
     }
+    @Test fun `bound unavailable snapshot reconciles in earning planner before settlement`() {
+        val bound = boundEvidence()
+        val unavailable = bound.copy(evidence = LoyaltyEarningEvidence.Unavailable(
+            LoyaltyUnavailableEarningSnapshot.create(fingerprint, evidenceRevision, LoyaltyEvidenceUnavailableReason.MISSING_PROFILE)))
+        val earning = LoyaltyEarningOutcomePlanner.plan(authority(), unavailable, points(0), now) as LoyaltyEarningPlan.Reconciliation
+        assertSame(LoyaltyEarningReconciliationReason.INVALID_BOUND_EVIDENCE, earning.reason)
+        val settlement = settle(authority(), checkout = unavailable) as LoyaltyTerminalSettlement.Reconciliation
+        assertSame(LoyaltyEarningReconciliationReason.INVALID_BOUND_EVIDENCE,
+            (settlement.cause as LoyaltyTerminalReconciliationCause.Earning).reason)
+        assertEquals(4L, settlement.walletRevision.value)
+    }
 }

@@ -20,7 +20,7 @@ data class LoyaltyPersistedTerminalInput(val orderId: String?, val customerId: S
 /** The only persisted-input translator for the pure E1 authority; this installs no reader, bean or runtime port. */
 object LoyaltyTerminalAuthorityTranslator {
     fun fromWire(input: LoyaltyPersistedTerminalInput, observedAt: Instant): LoyaltyTerminalAuthority {
-        fun corrupt() = LoyaltyTerminalAuthority.Unavailable(LoyaltyTerminalAuthorityReason.CORRUPT_EVIDENCE)
+        fun corrupt() = LoyaltyTerminalAuthority.Unknown
         val orderId = id(input.orderId) ?: return corrupt()
         val customerId = id(input.customerId) ?: return corrupt()
         val total = LoyaltyMinorUnits.fromWire(input.totalMinor) ?: return corrupt()

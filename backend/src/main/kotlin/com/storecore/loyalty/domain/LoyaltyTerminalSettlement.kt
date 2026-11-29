@@ -86,7 +86,6 @@ object LoyaltyTerminalSettlementPlanner {
         }
         when (authority) {
             is LoyaltyTerminalAuthority.Pending -> return reconcile(LoyaltyTerminalReconciliationCause.Authority(authority.reason))
-            is LoyaltyTerminalAuthority.Unavailable -> return reconcile(LoyaltyTerminalReconciliationCause.Authority(authority.reason))
             else -> Unit
         }
         val witness = when (authority) {

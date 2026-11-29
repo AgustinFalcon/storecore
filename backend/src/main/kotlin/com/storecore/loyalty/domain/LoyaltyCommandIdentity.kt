@@ -22,7 +22,7 @@ enum class LoyaltyRealm {
     companion object { fun fromWire(raw: String?): LoyaltyRealm = persistenceClosed(raw, UNKNOWN) }
 }
 enum class LoyaltyCommandOperation {
-    ADMIN_ADJUSTMENT, MATERIALIZE_EXPIRY, CREATE_RESERVATION, CANCEL_RESERVATION, EXPIRE_RESERVATION, APPEND_PRICE_PROFILE, UNKNOWN;
+    ADMIN_ADJUSTMENT, MATERIALIZE_EXPIRY, CREATE_RESERVATION, CANCEL_RESERVATION, EXPIRE_RESERVATION, APPEND_PRICE_PROFILE, TERMINAL_SETTLE, UNKNOWN;
     val wire: String get() = name
     fun admits(realm: LoyaltyRealm, aggregate: LoyaltyAggregateType): Boolean = when (this) {
         ADMIN_ADJUSTMENT -> realm == LoyaltyRealm.USER && aggregate == LoyaltyAggregateType.WALLET
@@ -31,15 +31,16 @@ enum class LoyaltyCommandOperation {
         CANCEL_RESERVATION -> realm == LoyaltyRealm.CUSTOMER && aggregate == LoyaltyAggregateType.RESERVATION
         EXPIRE_RESERVATION -> realm == LoyaltyRealm.SYSTEM && aggregate == LoyaltyAggregateType.RESERVATION
         APPEND_PRICE_PROFILE -> realm == LoyaltyRealm.USER && aggregate == LoyaltyAggregateType.CATALOG_VARIANT
+        TERMINAL_SETTLE -> realm == LoyaltyRealm.SYSTEM && aggregate == LoyaltyAggregateType.ORDER
         UNKNOWN -> false
     }
     companion object { fun fromWire(raw: String?): LoyaltyCommandOperation = persistenceClosed(raw, UNKNOWN) }
 }
 enum class LoyaltyAggregateType {
-    WALLET, RESERVATION, CATALOG_VARIANT, UNKNOWN;
+    WALLET, RESERVATION, CATALOG_VARIANT, ORDER, UNKNOWN;
     val wire: String get() = name
     fun accepts(ref: String): Boolean = when (this) {
-        WALLET, CATALOG_VARIANT -> ref.matches(Regex("[1-9][0-9]*")) && ref.toLongOrNull() != null
+        WALLET, CATALOG_VARIANT, ORDER -> ref.matches(Regex("[1-9][0-9]*")) && ref.toLongOrNull() != null
         RESERVATION -> runCatching { UUID.fromString(ref) }.getOrNull()?.let { it != UUID(0, 0) && it.toString() == ref } == true
         UNKNOWN -> false
     }

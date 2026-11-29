@@ -54,7 +54,6 @@ sealed interface LoyaltyTerminalAuthority {
     class Accredited internal constructor(val witness: LoyaltyTerminalWitness) : LoyaltyTerminalAuthority
     class VerifiedUnpaid internal constructor(val witness: LoyaltyTerminalWitness) : LoyaltyTerminalAuthority
     class Pending(val reason: LoyaltyTerminalAuthorityReason) : LoyaltyTerminalAuthority
-    class Unavailable(val reason: LoyaltyTerminalAuthorityReason) : LoyaltyTerminalAuthority
     data object Unknown : LoyaltyTerminalAuthority
 }
 
@@ -64,51 +63,51 @@ internal object LoyaltyTerminalAuthorityPolicy {
                applications: List<LoyaltyTerminalApplication>, inboxes: List<LoyaltyTerminalInbox>,
                attempts: List<LoyaltyTerminalAttempt>, payments: List<LoyaltyTerminalPayment>,
                unresolvedIncident: Boolean, fundedReversal: Boolean, observedAt: Instant): LoyaltyTerminalAuthority {
-        fun unavailable(reason: LoyaltyTerminalAuthorityReason) = LoyaltyTerminalAuthority.Unavailable(reason)
         if (applications.any { it.transition == LoyaltyCommercialTransition.UNKNOWN } ||
             inboxes.any { it.disposition == LoyaltyAuthorityInboxDisposition.UNKNOWN } ||
             attempts.any { it.state == CheckoutAttemptState.UNKNOWN } || payments.any { it.status == PaymentStatus.UNKNOWN })
             return LoyaltyTerminalAuthority.Unknown
         if (listOf(applications.map { it.id }, inboxes.map { it.id }, attempts.map { it.id }, payments.map { it.id })
-                .any { ids -> ids.toSet().size != ids.size }) return unavailable(LoyaltyTerminalAuthorityReason.CORRUPT_EVIDENCE)
+                .any { ids -> ids.toSet().size != ids.size }) return LoyaltyTerminalAuthority.Unknown
         if (currency != LoyaltyEvidenceCurrency.ARS || attempts.any { it.currency != currency || it.amount != total } ||
             payments.any { it.currency != currency || it.amount != total } || applications.any { it.currency != currency })
-            return unavailable(LoyaltyTerminalAuthorityReason.MONEY_MISMATCH)
-        if (unresolvedIncident) return unavailable(LoyaltyTerminalAuthorityReason.UNRESOLVED_INCIDENT)
-        if (fundedReversal) return unavailable(LoyaltyTerminalAuthorityReason.FUNDED_REVERSAL)
+            return LoyaltyTerminalAuthority.Unknown
+        if (unresolvedIncident) return LoyaltyTerminalAuthority.Unknown
+        if (fundedReversal) return LoyaltyTerminalAuthority.Unknown
         if (attempts.any { it.orderId != orderId } || payments.any { it.orderId != orderId } || applications.any { it.orderId != orderId })
-            return unavailable(LoyaltyTerminalAuthorityReason.CORRELATION_MISMATCH)
-        if (applications.any { it.appliedAt > observedAt }) return unavailable(LoyaltyTerminalAuthorityReason.FUTURE_APPLICATION)
+            return LoyaltyTerminalAuthority.Unknown
+        if (applications.any { it.appliedAt > observedAt }) return LoyaltyTerminalAuthority.Unknown
         val byAttempt = attempts.associateBy { it.id }
         val byPayment = payments.associateBy { it.id }
         val byInbox = inboxes.associateBy { it.id }
         if (attempts.any { it.paymentId !in byPayment } || payments.any { payment -> attempts.none { it.paymentId == payment.id } })
-            return unavailable(LoyaltyTerminalAuthorityReason.CORRELATION_MISMATCH)
+            return LoyaltyTerminalAuthority.Unknown
         for (application in applications) {
-            val attempt = byAttempt[application.attemptId] ?: return unavailable(LoyaltyTerminalAuthorityReason.CORRELATION_MISMATCH)
-            val inbox = byInbox[application.inboxId] ?: return unavailable(LoyaltyTerminalAuthorityReason.CORRELATION_MISMATCH)
+            val attempt = byAttempt[application.attemptId] ?: return LoyaltyTerminalAuthority.Unknown
+            val inbox = byInbox[application.inboxId] ?: return LoyaltyTerminalAuthority.Unknown
             if (inbox.disposition != LoyaltyAuthorityInboxDisposition.PROCESSABLE ||
                 inbox.providerOrderId != application.providerOrderId || inbox.queryProviderOrderId != application.providerOrderId ||
                 attempt.providerOrderId != application.providerOrderId)
-                return unavailable(LoyaltyTerminalAuthorityReason.CORRELATION_MISMATCH)
+                return LoyaltyTerminalAuthority.Unknown
         }
         val credits = applications.filter { it.transition == LoyaltyCommercialTransition.PAYMENT_ACCREDITED }
-        if (credits.size > 1) return unavailable(LoyaltyTerminalAuthorityReason.DUPLICATE_ACCREDITATION)
+        if (credits.size > 1) return LoyaltyTerminalAuthority.Unknown
+        if (credits.isNotEmpty() && applications.any { it.transition.isUnpaid }) return LoyaltyTerminalAuthority.Unknown
         val creditedAttempt = credits.singleOrNull()?.attemptId
         // Payment identity alone cannot discharge another attempt's authority obligation.
         if (payments.any { payment -> payment.status in setOf(PaymentStatus.APPROVED, PaymentStatus.REFUNDED, PaymentStatus.CHARGED_BACK) &&
                 attempts.none { it.id == creditedAttempt && it.paymentId == payment.id } })
-            return unavailable(LoyaltyTerminalAuthorityReason.CONTRADICTORY_PAYMENT)
+            return LoyaltyTerminalAuthority.Unknown
         if (applications.isEmpty()) return LoyaltyTerminalAuthority.Pending(LoyaltyTerminalAuthorityReason.NO_APPLICATION)
         val applicationsByPayment = applications.groupBy { byAttempt.getValue(it.attemptId).paymentId }
         for (payment in payments) {
             val history = applicationsByPayment[payment.id]
-                ?: return unavailable(LoyaltyTerminalAuthorityReason.COMPETING_ATTEMPT)
-            // Accreditation owns the shared payment's current state; earlier retries retain their own zero-paid proof.
+                ?: return LoyaltyTerminalAuthority.Unknown
+            // The selected immutable application must explain the current payment state.
             val currentSource = history.singleOrNull { it.transition == LoyaltyCommercialTransition.PAYMENT_ACCREDITED }
                 ?: history.maxWith(compareBy<LoyaltyTerminalApplication> { it.appliedAt }.thenBy { it.id })
             if (payment.status != currentSource.transition.currentPaymentStatus)
-                return unavailable(LoyaltyTerminalAuthorityReason.CONTRADICTORY_PAYMENT)
+                return LoyaltyTerminalAuthority.Unknown
         }
         fun unpaidProven(attempt: LoyaltyTerminalAttempt): Boolean {
             val application = applications.singleOrNull { it.attemptId == attempt.id } ?: return false
@@ -119,12 +118,12 @@ internal object LoyaltyTerminalAuthorityPolicy {
         val sourceAttempt = byAttempt.getValue(source.attemptId)
         if (credits.isNotEmpty()) {
             if (source.confirmed != total || sourceAttempt.state != CheckoutAttemptState.ACCREDITED)
-                return unavailable(LoyaltyTerminalAuthorityReason.CONTRADICTORY_PAYMENT)
+                return LoyaltyTerminalAuthority.Unknown
             if (applications.count { it.attemptId == source.attemptId } != 1 || attempts.any { it.id != source.attemptId && !unpaidProven(it) })
-                return unavailable(LoyaltyTerminalAuthorityReason.COMPETING_ATTEMPT)
+                return LoyaltyTerminalAuthority.Unknown
         } else if (attempts.isEmpty() || attempts.any { !unpaidProven(it) } ||
             payments.any { it.status != PaymentStatus.REJECTED && it.status != PaymentStatus.CANCELLED })
-            return unavailable(LoyaltyTerminalAuthorityReason.COMPETING_ATTEMPT)
+            return LoyaltyTerminalAuthority.Unknown
         val witness = LoyaltyTerminalWitness(source.id, source.inboxId, source.attemptId, sourceAttempt.paymentId,
             orderId, customerId, source.providerOrderId, source.transition, total, source.appliedAt, attempts.map { it.id })
         return if (credits.isNotEmpty()) LoyaltyTerminalAuthority.Accredited(witness) else LoyaltyTerminalAuthority.VerifiedUnpaid(witness)
