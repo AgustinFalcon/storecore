@@ -2,7 +2,7 @@
 
 ## Exact scope
 
-PCC-015E0 closed the payment-accreditation, verified-unpaid fencing, terminal revision, earning-outcome and RED contracts. It changed only SDD files. It activated no migration, bean, route, runtime grant, provider call, scheduler, worker hook, deployment or homologation.
+PCC-015E0 drafted the payment-accreditation, verified-unpaid fencing, terminal revision, earning-outcome and RED contracts in #477. That draft is not an approved close. #477 changed only SDD files. It activated no migration, bean, route, runtime grant, provider call, scheduler, worker hook, deployment or homologation.
 
 ## Pull request evidence
 
@@ -23,4 +23,4 @@ Before that manual reading, the contract corrected three items: the current-paym
 
 ## Honest remaining work
 
-PCC-015E remains in progress. E1-E4, PCC-015F, PCC-016, PCC-017 and PCC-018 remain open. This closeout proves a reviewed contract only; it does not claim that accreditation projection, terminal settlement, corrections, UI, external activation or homologation are complete.
+PCC-015E remains in progress. E1-E4, PCC-015F, PCC-016, PCC-017 and PCC-018 remain open. This file records the #477 merge and its CI runs. It does not prove a reviewed contract. PCC-015E0 stays `in_progress`. It does not claim that accreditation projection, terminal settlement, corrections, UI, external activation or homologation are complete.
