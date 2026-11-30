@@ -7,8 +7,8 @@ PR #493 (`ef6bdba`) already closed the dormant PCC-015E1 / PCC-015E1A / PCC-015E
 | Slice | PR | Merge commit | Head merged | Hosted CI |
 | --- | --- | --- | --- | --- |
 | PCC-015E1 (domain and non-operative schema) | #480 | `9c9516a` | `e60f4e2` | PR run `46205657252` `cancelled`; not a 7/7 PR run. Fixed by #482. |
-| Test-only V47 fix for E1 | #482 | `62f441b` | — | Master run `46210914672` 7/7 |
-| PCC-015E1A (alignment, V49 forward) | #486 | `943164b` | — | PR run `46218885137` 7/7; master run `46221611420` 7/7 |
+| Test-only V47 fix for E1 | #482 | `62f441b` | `330e95d` | Master run `46210914672` 7/7 |
+| PCC-015E1A (alignment, V49 forward) | #486 | `943164b` | `6d665647` | PR run `46218885137` 7/7; master run `46221611420` 7/7 |
 | PCC-015E1B (Pending seal) | #488 | `6538b39` | `87df04a` | PR run `46457632871` 7/7; master run `46464284412` 7/7 |
 | E1/E1A review-receipt and evidence correction (docs) | #487 | `fb2c9eb` | `1176e51` | PR run `46462182668` 7/7; master run `46469090873` 7/7 |
 

@@ -13,11 +13,11 @@ VERDICT: CHANGES_REQUIRED
 - subagent: `bc-8702d67c-8aa8-5587-a1bd-d951dd750b76`
 - checkout: isolated detached worktree at the exact head, removed afterwards
 
-This head is superseded. The finding was fixed in `f52d29c` and `819b8d0`.
+This head is superseded. `f52d29c` attempted to rewrite the sentence while retaining the disputed safety clause (and `819b8d0` did not modify that file); the P2 finding was fully fixed in `1176e51`.
 
 ## Findings
 
-- P2 `evidence/pcc-015e1a-alignment-implementation-20261129.md:37` said `accredit` and `terminateUnpaid` were safe only while nothing called them. The scheduled `MpOrderApplicationWorker` calls both when `storecore.integrations.mp-orders.adapter` is `OFFICIAL` or `FAKE` (`MpOrdersAdapterEnabledCondition`). The sentence was rewritten to name that condition, and E3 keeps ownership of the fence and sibling guards.
+- P2 `evidence/pcc-015e1a-alignment-implementation-20261129.md:37` said `accredit` and `terminateUnpaid` were safe only while nothing called them. The scheduled `MpOrderApplicationWorker` calls both when `storecore.integrations.mp-orders.adapter` is `OFFICIAL` or `FAKE` (`MpOrdersAdapterEnabledCondition`). The false safety clause was removed in `1176e51`, and E3 keeps ownership of the fence and sibling guards.
 - No P0, P1 or P3 findings.
 
 ## Validations actually run
