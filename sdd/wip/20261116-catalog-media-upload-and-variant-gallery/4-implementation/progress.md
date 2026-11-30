@@ -1,5 +1,20 @@
 # Progreso
 
+## 2026-11-30 — persist reviews PR #470, 003B-4C sigue abierto
+
+- Merge #470 `67c66c7fb800906dea09e7ad6df2fcd76508e325` sobre candidato
+  `704c1f6baf931abd0c01fbb4ffd7063251d20790` (base
+  `943164bbb12424cee41f79d8054d671e5804abf7`). Verify exact-head
+  `46454504531` terminó 7/7, incluido `media-broker-pid1`. Dos reviews
+  independientes grok-4.7-medium-fast (sustituto autorizado de
+  gpt-5.6-sol-medium) aprobaron sin P0–P3:
+  `sdd/reviews/20261130-sol-pr470-architecture.md` y
+  `sdd/reviews/20261130-sol-pr470-security.md`.
+- El broker atesta `ReadyAttestation::Ready` desde cuota 100% y deny-list
+  inet; la factory sigue `Unavailable`. No se marca `003B-4C`. Siguen
+  abiertos `003B-4B-3`, `003B-4B-4`, `003B-4C`, `003B-4`, TASK-005 e
+  issue #7. No hay HTTP de media.
+
 ## 2026-11-28 — arranque 4C ReadyAttestation::Ready
 
 - `ReadyAttestation` agrega el caso `Ready`. `from_wire("READY")` es

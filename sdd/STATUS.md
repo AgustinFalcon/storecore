@@ -17,19 +17,22 @@ tras cuota de gpt-5.6-sol-medium) aprobaron sin P0–P3. El scheduler productivo
 y el kill switch siguen en TASK-007. No hay HTTP de media. `003B-4C` y
 `media-broker` no cambian. TASK-005, TASK-006 y #7 siguen abiertos.
 
-## En implementación — 2026-11-28, 4C sigue abierto
+## Master vigente — 2026-11-30, 4C atestación Ready PR #470
 
-Siguiente corte: factory `Ready` (broker ya atesta `ReadyAttestation::Ready`).
-El reinicio tras `Allocated`, `InputSealed`, `Starting`, `Running`,
-`Terminating`, `Terminal` y `Quarantined`, inventario Active esperado e
-inesperado, mmap, FD, terminales sin ACK, cuota global, RLIMIT,
-`CPUQuotaPerSecUSec` y `RestrictAddressFamilies` quedan atestados.
-`ProtectHome` queda atestado ausente. Este corte evalúa
-`ReadyAttestation::Ready` cuando PID 1 aplica cuota 100% y deny-list
-inet. Un token de familias que no es un nombre `AF_*` cerrado queda
-`Unavailable`. Este documento no cierra `003B-4C`: la factory sigue
-`Unavailable`. `003B-4B-3`, `003B-4B-4`, `003B-4C`, `003B-4`, TASK-005 y
-#7 siguen abiertos. Este corte no agrega HTTP de media.
+`master 67c66c7fb800906dea09e7ad6df2fcd76508e325` integra PR #470. Su
+candidato exacto `704c1f6baf931abd0c01fbb4ffd7063251d20790` (base
+`943164bbb12424cee41f79d8054d671e5804abf7`) pasó Verify `46454504531` 7/7,
+incluido `media-broker-pid1`. Dos reviews independientes grok-4.7-medium-fast
+(sustituto autorizado de gpt-5.6-sol-medium) aprobaron sin P0–P3:
+`sdd/reviews/20261130-sol-pr470-architecture.md` y
+`sdd/reviews/20261130-sol-pr470-security.md`. El broker evalúa
+`ReadyAttestation::Ready` sólo cuando PID 1 aplica `CPUQuotaPerSecUSec`
+al 100% y `RestrictAddressFamilies` niega `AF_INET` y `AF_INET6`; un token
+de familias fuera de los nombres `AF_*` cerrados queda `Unavailable`.
+`from_wire("READY")` es `Ready`. Siguiente corte: factory `Ready`. Este
+corte no cierra `003B-4C`: la factory sigue `Unavailable`. `003B-4B-3`,
+`003B-4B-4`, `003B-4C`, `003B-4`, TASK-005 y #7 siguen abiertos. No hay HTTP
+de media. Las casillas del test plan de #470 no verificadas siguen sin marcar.
 
 ## Master vigente — 2026-11-28, rescate de reviews PR #440, #442 y #446
 
