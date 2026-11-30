@@ -17,7 +17,7 @@ The move is conditional on post-merge Verify 7/7 on the master head that contain
 | Test-only V47 fix for E1 | #482 | `62f441b` | — | Master run `46210914672` 7/7 |
 | PCC-015E1A (alignment, V49 forward) | #486 | `943164b` | — | PR run `46218885137` 7/7; master run `46221611420` 7/7 |
 | PCC-015E1B (Pending seal) | #488 | `6538b39` | `87df04a` | PR run `46457632871` 7/7; master run `46464284412` 7/7 |
-| E1/E1A closeout (docs) | #487 | `fb2c9eb` | `1176e51` | PR run `46462182668` 7/7; master run `46469090873` 7/7 |
+| E1/E1A review-receipt and evidence correction (docs; did not set tasks to completed) | #487 | `fb2c9eb` | `1176e51` | PR run `46462182668` 7/7; master run `46469090873` 7/7 |
 
 PR #480 merged before its Verify finished. Its PR run was `cancelled`, so no 7/7 existed on that head. The E1 evidence records this as history.
 
