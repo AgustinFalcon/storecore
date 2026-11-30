@@ -1,5 +1,29 @@
 # Progreso
 
+## 2026-11-30 — persist reviews PR #490, MEDIA-NORMALIZE-004 sigue abierto
+
+- Merge #490 `9d8c8fb2da1a4aedd252fe4f9c0c32f5500b93d6` sobre candidato
+  `416e7b2a57cc8d310901017defbc01d4015ed11c` (base
+  `3a808637983ee21df30c3d727bcc2a7c7e81a67e`). Verify exact-head
+  `46512910436` terminó 7/7, incluido `media-broker-pid1`. Dos reviews
+  independientes grok-4.7-medium-fast (sustituto autorizado de
+  gpt-5.6-sol-medium) aprobaron sin P0–P3:
+  `sdd/reviews/20261130-sol-pr490-architecture.md` y
+  `sdd/reviews/20261130-sol-pr490-security.md`.
+- Las reviews del head anterior `0c33f939` (Verify `46499165849` 7/7) pidieron
+  cambios: un P2/P3 por el caso de padding WebP impar que nunca emitía un pad
+  no nulo y un P3 por llamar exhaustivo a un barrido de truncado muestreado.
+  El fixture de padding impar se corrigió en `872f3a78`, la redacción del
+  barrido de truncado en `416e7b2a` y `e0a869b9` sólo restituyó el conteo de
+  78. La review de arquitectura de ese
+  head quedó preservada en
+  `sdd/reviews/20261130-sol-pr490-architecture-0c33f939-superseded.md`
+  (`CHANGES_REQUIRED`, superada); la de seguridad no se persistió y sus
+  hallazgos están resumidos aquí. Ninguna cuenta como aprobación.
+- Sólo pruebas. No se marca `MEDIA-NORMALIZE-004`: falta la evidencia Linux
+  real de `003B-4C`. Siguen abiertos `003B-4B-3`, `003B-4B-4`, `003B-4C`,
+  `003B-4`, TASK-005 e issue #7. No hay HTTP de media.
+
 ## 2026-11-30 — MEDIA-NORMALIZE-004 corpus adversarial en validación
 
 - `MediaAdversarialCorpusTest` (`backend/media-worker`, 78 pruebas) fija el
