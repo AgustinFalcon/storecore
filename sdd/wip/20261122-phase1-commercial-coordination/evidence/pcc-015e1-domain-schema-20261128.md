@@ -32,12 +32,21 @@ E1 implements closed pure accreditation authority, earning-outcome and terminal-
 
 ## Review history and remaining gates
 
-Two GPT-6.1 Sol medium pre-PR lanes reviewed architecture/domain and database/security/concurrency. The first architecture pass found two P2 issues—distinct-payment coherence and bound-evidence correlation—which were fixed RED-first. A follow-up fail-closed review found the unavailable-bound fallback and it was also fixed RED-first. The final pre-PR lanes returned APPROVE with no P0-P3.
+Two GPT-6.1 Sol medium pre-PR lanes reviewed architecture/domain and database/security/concurrency. The first architecture pass found two P2 issues—distinct-payment coherence and bound-evidence correlation—which were fixed RED-first. A follow-up fail-closed review found the unavailable-bound fallback and it was also fixed RED-first. The final pre-PR lanes returned APPROVE with no P0-P3. The PR #480 comments that repeat those approvals say the specialized runners were unavailable and the lanes were strict manual equivalents. Neither the pre-PR lanes nor those comments count as real reviews; see `sdd/reviews/20261130-pr480-review-provenance.md`.
 
-PCC-015E1 remains in progress until the PR head receives two fresh exact-head approvals, all hosted checks pass, the PR is merged and post-merge evidence is recorded. E2 must add canonical hash recomputation and coherent V41 issuance/recovery persistence before any runtime writer. E3 owns atomic bound settlement, V44 terminal closures and the payment-attempt fence. No external activation or homologation is claimed.
+PCC-015E1 merged in PR #480 (`9c9516a`) and remains in progress. E2 must add canonical hash recomputation and coherent V41 issuance/recovery persistence before any runtime writer. E3 owns atomic bound settlement, V44 terminal closures, the `loyalty_unpaid_retry_fences` insert and the `accredit` / `terminateUnpaid` guards. The V48 text above predates PCC-015E1A: the fence table, the `SYSTEM/TERMINAL_SETTLE/ORDER` command arm and the dormant `loyalty_terminal_settle` function were added by PR #486 as forward-only V49 (`943164b`), and V48 stayed immutable (SHA-256 `37561499DC9CDBD93A7622B5935B3D800B3E922496A4319602A8C592AC2950E2`). No external activation or homologation is claimed.
 
 ## Hosted schema-version assertion correction — 2026-11-29
 
 PR #480's backend gate correctly installed V48 but exposed sixteen stale historical assertions across fourteen migration suites that still named V47 as the current terminal schema. The assertions were advanced to V48; the intentional tests that first migrate to V47 and then prove the V47-to-V48 upgrade remain unchanged. No migration, production source, runtime privilege or domain behavior changed in this correction.
 
 The fourteen affected suites were rerun locally against PostgreSQL 16 through Testcontainers: 124 tests, zero failures, errors or skips. `git diff --check` is clean. PCC-015E1 remains in progress until this correction receives two exact-head approvals, hosted CI is green and post-merge evidence is recorded.
+
+## Hosted and real-review evidence — 2026-11-30
+
+- PR #480 merged `e60f4e2` as `9c9516a` at 2026-11-29T00:25:03Z before its Verify finished. The PR run `46205657252` ended `cancelled`: `backend` failed at 00:31:08Z on the stale V47 assertions and `media-broker-pid1` was cancelled. The test-only fix is PR #482 (`62f441b`). Post-merge run `46206277545` on `9c9516a` was `cancelled`. There was no 7/7 on the merged E1 head.
+- Master is green after the fix: `46210914672` on `62f441b`, `46216238174` on `8e12f0f` and `46221611420` on `943164b`, each 7/7. `943164b` includes V48 and the V49 alignment.
+- First real, non-manual reviews of the merged E1 code: two runs of `grok-4.7-medium` (reported as "Grok 4.7"), medium effort, on master `943164b` with base `4e0eaf0`. Security/database/concurrency: APPROVED, no findings (`sdd/reviews/20261130-grok-master943164b-e1-e1a-security.md`). Architecture/domain/SDD: CHANGES_REQUIRED, one P2 (this file and the E0 contract evidence were stale) and two P3 (STATUS; the `Pending` constructor and unemitted reasons) (`sdd/reviews/20261130-grok-master943164b-e1-e1a-architecture.md`).
+- Provenance of the #480 PR-time review claims: `sdd/reviews/20261130-pr480-review-provenance.md`.
+
+PCC-015E1 stays `in_progress`. It closes only after PCC-015E1B (the `Pending` and reason cleanup) merges with its own exact-head gate and the E1/E1A closeout is recorded.

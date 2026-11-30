@@ -16,7 +16,7 @@ PCC-015E0 closes the corrected payment-accreditation, verified-unpaid fencing, t
 
 ## Independent exact-head reviews
 
-Two independent GPT-6.1 Sol medium reviewers inspected exact head `4595e5ed9269d4e3743ab8233acc99c9d0f9ad90` and returned `APPROVE` with no P0-P3 findings. They validated the corrected closed authority matrix, contradiction rules, reversal withholding, bound-unavailable rejection, V48 preservation and the exact dormant settlement-function contract. The linked PR comment records both verdicts and their exact reviewed head.
+Two independent GPT-6.1 Sol medium reviewers inspected exact head `4595e5ed9269d4e3743ab8233acc99c9d0f9ad90` and returned `APPROVE` with no P0-P3 findings. They validated the corrected closed authority matrix, contradiction rules, reversal withholding, bound-unavailable rejection, V48 preservation and the exact dormant settlement-function contract. The linked PR comment records both verdicts and their exact reviewed head. That comment cannot be verified as a real review and has no `sdd/reviews` receipt, so it is provenance only (`sdd/reviews/20261130-pr485-review-provenance.md`). The contract text was later read by two real `grok-4.7-medium` runs on master `943164b`, which raised no finding against the contract decisions (`sdd/reviews/20261130-grok-master943164b-e1-e1a-architecture.md` and `...-security.md`).
 
 ## Honest remaining work
 

@@ -29,7 +29,7 @@ Both lanes agreed that the reporting gross classifier is insufficient for spenda
 3. E3 — bound atomic commit/release, REDEEM evidence, terminal history, the fence insert, and the `accredit` / `terminateUnpaid` guards. E2 does not run until those guards exist.
 4. E4 — bounded SYSTEM candidate/recheck ports plus crash, race, replay and least-privilege proof.
 
-PR #480 already merged a non-operative V48 E1 foundation against the earlier draft. That merge is preserved, but it does not satisfy this corrected contract. PCC-015E1 and the explicit E1A alignment task remain open until closed types and tests are corrected and a forward migration adds the dormant authority/fence scaffolding without changing V48.
+PR #480 merged a non-operative V48 E1 foundation against the earlier draft and is preserved as history. PR #486 (PCC-015E1A, `943164b`) aligned the closed types and tests with this contract and added forward-only V49 without changing V48: the `SYSTEM/TERMINAL_SETTLE/ORDER` command arm, the immutable `loyalty_unpaid_retry_fences` table and the dormant `loyalty_terminal_settle(UUID,BIGINT)` function with `EXECUTE` granted to nobody. E3 still owns the fence insert and the `accredit` / `terminateUnpaid` guards. PCC-015E1 and PCC-015E1A stay `in_progress` until PCC-015E1B (sealing `Pending` and dropping the reasons the policy never emits) merges and the E1/E1A closeout is recorded. See `evidence/pcc-015e1-domain-schema-20261128.md` and `evidence/pcc-015e1a-alignment-implementation-20261129.md`.
 
 ## Required gates per cut
 
