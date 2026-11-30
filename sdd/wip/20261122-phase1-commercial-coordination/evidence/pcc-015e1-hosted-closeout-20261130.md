@@ -13,7 +13,7 @@ PCC-015E1, PCC-015E1A and PCC-015E1B are complete only for their deliberately do
 
 ## Independent retrospective reviews
 
-Two real independent GPT-6.1 Sol medium lanes reviewed the cumulative E1/E1A/E1B content on master `fe7b31e809df6eb35a7263f2131f7745591735c4` and approved with no P0-P3:
+Two real independent Codex subagent lanes, launched by the coordinator with GPT-6.1 Sol and medium effort requested, reviewed the cumulative E1/E1A/E1B content on master `fe7b31e809df6eb35a7263f2131f7745591735c4` and approved with no P0-P3. The runtime did not expose a reviewer-reported model/effort identifier, so the receipts preserve requested and reported identity separately:
 
 - architecture/domain/SDD: `sdd/reviews/20261130-sol-master-fe7b31e-e1-architecture.md`; focused validation 54/54 passed;
 - security/database/concurrency: `sdd/reviews/20261130-sol-master-fe7b31e-e1-security.md`; static exact-object review.
