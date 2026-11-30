@@ -381,6 +381,73 @@ class MpOrdersCheckoutIntegrationTest(
     }
 
     @Test
+    fun `accredit after a prior unpaid application leaves payment order stock and attempt untouched`() {
+        val orderId = checkout("SKU-GUARD-UNPAID-${UUID.randomUUID()}")
+        val providerOrderId = "ORD-GUARD-UNPAID-${UUID.randomUUID()}"
+        bindRemote(orderId, providerOrderId)
+        insertSeededApplication(orderId, providerOrderId, "PAYMENT_REJECTED")
+        val attemptState = jdbc.queryForObject("SELECT state FROM mp_checkout_attempts WHERE order_id=?", String::class.java, orderId)
+        val reservationStatus = reservationStatus(orderId)
+        notify(providerOrderId, "evt-guard-unpaid", "req-guard-unpaid")
+        assertEquals(0, worker.process())
+        assertEquals("PENDING", jdbc.queryForObject("SELECT status FROM payments WHERE order_id=?", String::class.java, orderId))
+        assertEquals("PENDING_PAYMENT", jdbc.queryForObject("SELECT status FROM orders WHERE id=?", String::class.java, orderId))
+        assertEquals(attemptState, jdbc.queryForObject("SELECT state FROM mp_checkout_attempts WHERE order_id=?", String::class.java, orderId))
+        assertEquals(reservationStatus, reservationStatus(orderId))
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM mp_order_commercial_applications WHERE order_id=? AND transition='PAYMENT_ACCREDITED'", Int::class.java, orderId))
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM mp_verified_business_events e JOIN mp_order_commercial_applications a ON a.id=e.application_id WHERE a.order_id=?", Int::class.java, orderId))
+        assertEquals("QUARANTINED", processingStatus(providerOrderId))
+        assertEquals("ORDER_COMMERCIAL_CONFLICT", processingError(providerOrderId))
+    }
+
+    @Test
+    fun `terminal unpaid after prior accreditation leaves attempt payment and order untouched`() {
+        val orderId = checkout("SKU-GUARD-CANCEL-${UUID.randomUUID()}")
+        val providerOrderId = "ORD-GUARD-CANCEL-${UUID.randomUUID()}"
+        bindRemote(orderId, providerOrderId)
+        notify(providerOrderId, "evt-guard-accredit", "req-guard-accredit")
+        assertEquals(1, worker.process())
+        bindRemote(orderId, providerOrderId, status = "canceled", detail = "by_collector")
+        notify(providerOrderId, "evt-guard-cancel", "req-guard-cancel")
+        assertEquals(0, worker.process())
+        assertEquals("ACCREDITED", jdbc.queryForObject("SELECT state FROM mp_checkout_attempts WHERE order_id=?", String::class.java, orderId))
+        assertEquals("APPROVED", jdbc.queryForObject("SELECT status FROM payments WHERE order_id=?", String::class.java, orderId))
+        assertEquals("PAID", jdbc.queryForObject("SELECT status FROM orders WHERE id=?", String::class.java, orderId))
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM mp_order_commercial_applications WHERE order_id=? AND transition IN ('PAYMENT_REJECTED','PAYMENT_CANCELLED')", Int::class.java, orderId))
+        assertEquals("QUARANTINED", processingStatus(providerOrderId))
+        assertEquals("ORDER_COMMERCIAL_CONFLICT", processingError(providerOrderId))
+    }
+
+    private fun insertSeededApplication(orderId: Long, providerOrderId: String, transition: String) {
+        val attemptId = jdbc.queryForObject("SELECT id FROM mp_checkout_attempts WHERE order_id=?", Long::class.java, orderId)!!
+        val seedQueryId = "seed-${UUID.randomUUID()}"
+        val inbox = jdbc.queryForObject(
+            """INSERT INTO mp_order_notification_inbox(raw_topic,query_data_id,provider_order_id_candidate,x_request_id,
+               signature_version,signature_result,envelope_redacted,disposition)
+               VALUES ('order',?,?,?,'v1','ACCEPTED','{}','QUARANTINED') RETURNING id""",
+            Long::class.java, seedQueryId, seedQueryId, "req-${UUID.randomUUID()}",
+        )!!
+        jdbc.update(
+            """INSERT INTO mp_order_commercial_applications(inbox_id,attempt_id,order_id,provider_order_id,transition,confirmed_amount,confirmed_currency)
+               VALUES (?,?,?,?,?,0.00,'ARS')""",
+            inbox, attemptId, orderId, providerOrderId, transition,
+        )
+    }
+
+    private fun reservationStatus(orderId: Long) = jdbc.queryForObject(
+        "SELECT status FROM inventory_reservations WHERE reservation_saga_key=(SELECT (checkout_snapshot->>'reservationSagaKey')::uuid FROM orders WHERE id=?)",
+        String::class.java, orderId,
+    )
+    private fun processingStatus(providerOrderId: String) = jdbc.queryForObject(
+        "SELECT p.status FROM mp_order_notification_processing p JOIN mp_order_notification_inbox i ON i.id=p.inbox_id WHERE i.query_data_id=? ORDER BY i.id DESC LIMIT 1",
+        String::class.java, providerOrderId,
+    )
+    private fun processingError(providerOrderId: String) = jdbc.queryForObject(
+        "SELECT p.last_error FROM mp_order_notification_processing p JOIN mp_order_notification_inbox i ON i.id=p.inbox_id WHERE i.query_data_id=? ORDER BY i.id DESC LIMIT 1",
+        String::class.java, providerOrderId,
+    )
+
+    @Test
     fun `invalid signature and unknown topic never persist processable inbox`() {
         val unsignedId = "ORD-X-${UUID.randomUUID()}"
         val unsigned = notify(unsignedId, "evt-x", "req-x", signature = "NOPE")
