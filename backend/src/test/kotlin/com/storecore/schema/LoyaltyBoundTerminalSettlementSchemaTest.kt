@@ -46,6 +46,7 @@ class LoyaltyBoundTerminalSettlementSchemaTest {
             assertEquals("51", migration().migrate().targetSchemaVersion?.toString())
             assertEquals(history, db.queryForList("SELECT version,script,checksum FROM flyway_schema_history WHERE version::int<=50 ORDER BY installed_rank"))
             residualOneFence(db)
+            fenceWaitsForOrderLock(db)
             residualTwoAttemptGuard(db)
             residualThreeReversal(db)
             residualFourSearchPath(db)
@@ -101,6 +102,28 @@ class LoyaltyBoundTerminalSettlementSchemaTest {
 
         fence(db, control, unpaid)
         assertEquals(1, db.queryForObject("SELECT count(*) FROM loyalty_unpaid_retry_fences WHERE order_id=?", Int::class.java, control.order))
+    }
+
+    private fun fenceWaitsForOrderLock(db: JdbcTemplate) {
+        val locked = bound(db)
+        db.dataSource!!.connection.use { holder ->
+            holder.autoCommit = false
+            holder.createStatement().use { it.execute("SELECT id FROM orders WHERE id=${locked.order} FOR SHARE") }
+            try {
+                db.dataSource!!.connection.use { waiter ->
+                    waiter.autoCommit = false
+                    waiter.createStatement().use { statement ->
+                        statement.execute("SET LOCAL lock_timeout='300ms'")
+                        assertEquals("55P03", assertThrows(SQLException::class.java) {
+                            statement.execute("INSERT INTO loyalty_unpaid_retry_fences(order_id,reservation_id,application_id) VALUES (${locked.order},'${locked.reservation}',1)")
+                        }.sqlState)
+                    }
+                    waiter.rollback()
+                }
+            } finally {
+                holder.rollback()
+            }
+        }
     }
 
     private fun residualTwoAttemptGuard(db: JdbcTemplate) {

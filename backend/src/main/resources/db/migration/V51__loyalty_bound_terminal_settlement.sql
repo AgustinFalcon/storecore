@@ -208,8 +208,9 @@ END $$;
 
 -- Residual 1: a fence proves complete unpaid authority, not merely correlated rows.
 CREATE OR REPLACE FUNCTION public.loyalty_validate_unpaid_retry_fence() RETURNS TRIGGER LANGUAGE plpgsql
- SET search_path=pg_catalog,pg_temp AS $$
+ SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 BEGIN
+ PERFORM 1 FROM public.orders o WHERE o.id=NEW.order_id FOR UPDATE;
  IF NOT EXISTS (
   SELECT 1 FROM public.loyalty_checkout_bindings b
   JOIN public.loyalty_reservations r ON r.id=b.reservation_id
