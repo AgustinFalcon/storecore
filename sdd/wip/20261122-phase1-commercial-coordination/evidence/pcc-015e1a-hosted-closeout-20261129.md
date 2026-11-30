@@ -1,4 +1,4 @@
-# PCC-015E1 / E1A hosted closeout — 2026-11-29
+# PCC-015E1 / E1A hosted evidence; closeout pending — corrected 2026-11-30
 
 ## Scope and evidence
 
@@ -8,10 +8,10 @@ PCC-015E1A aligned the merged non-operative V48 foundation with the corrected E0
 - Reviewed head: `6d665647687a5442fa5fec91eddc2f6b934f6df4`
 - Merge: `943164bbb12424cee41f79d8054d671e5804abf7`
 - Merged at: `2026-11-29T03:42:56Z`
-- Review evidence: `https://github.com/AgustinFalcon/storecore/pull/486#issuecomment-7249853105`
+- Historical PR review comment: `https://github.com/AgustinFalcon/storecore/pull/486#issuecomment-7249853105` (not independently verifiable as a real review and not counted as approval).
 - PR Verify: `46218885137`, seven of seven jobs successful.
 - Post-merge Verify: `46221611420`, seven of seven jobs successful.
 
-Two independent exact-head GPT-6.1 Sol medium lanes returned APPROVE with no P0-P3. Local affected regression was 270/270 plus ArchitectureBoundaryTest 2/2. V48 SHA-256 remained `37561499DC9CDBD93A7622B5935B3D800B3E922496A4319602A8C592AC2950E2`.
+Local affected regression was 270/270 plus ArchitectureBoundaryTest 2/2. V48 SHA-256 remained `37561499DC9CDBD93A7622B5935B3D800B3E922496A4319602A8C592AC2950E2`. The first independently verifiable reviews ran later on merged master `943164b`: security/database/concurrency approved, while architecture required the PCC-015E1B domain seal. Their receipts are `sdd/reviews/20261130-grok-master943164b-e1-e1a-security.md` and `sdd/reviews/20261130-grok-master943164b-e1-e1a-architecture.md`.
 
-PCC-015E1 and PCC-015E1A are `completed`. This closeout proves only the closed domain/alignment and dormant V49 foundation. It does not prove an earning writer, bound settlement, correction, route, worker, activation, deployment or homologation.
+PR #488 merged the PCC-015E1B implementation as `6538b39` and passed Verify 7/7, but its two real exact-head reviews and documentary closeout are not yet present. PCC-015E1, PCC-015E1A and PCC-015E1B therefore remain `in_progress`. This evidence proves the hosted V49 gates only; it does not prove closure, an earning writer, bound settlement, correction, route, worker, activation, deployment or homologation.
