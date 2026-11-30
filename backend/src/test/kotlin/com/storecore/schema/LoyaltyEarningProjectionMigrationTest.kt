@@ -413,20 +413,24 @@ class LoyaltyEarningProjectionMigrationTest {
     }
 
     private fun providerIdentityAdmission(db: JdbcTemplate) {
-        val provider = "\u00a0"
-        val order = historicalOutcome(db, scaffold = false, providerOrderId = provider)
-
-        val result = project(db, UUID.randomUUID(), order, application(db, order))
-        assertEquals("AUTHORITY_UNAVAILABLE", result["receipt"]["snapshot"]["reconciliation"].asText())
-        assertNoProjection(db, order)
-        assertEquals(
-            0,
-            db.queryForObject(
-                "SELECT count(*) FROM loyalty_wallets WHERE customer_id=(SELECT customer_id FROM orders WHERE id=?)",
-                Int::class.java,
-                order
+        listOf("\u00a0", "\u00a0remote\u00a0", "😀".repeat(65)).forEach { provider ->
+            val order = historicalOutcome(db, scaffold = false, providerOrderId = provider)
+            val result = project(db, UUID.randomUUID(), order, application(db, order))
+            assertEquals(
+                "AUTHORITY_UNAVAILABLE",
+                result["receipt"]["snapshot"]["reconciliation"].asText(),
+                "provider identity must match the closed Kotlin boundary"
             )
-        )
+            assertNoProjection(db, order)
+            assertEquals(
+                0,
+                db.queryForObject(
+                    "SELECT count(*) FROM loyalty_wallets WHERE customer_id=(SELECT customer_id FROM orders WHERE id=?)",
+                    Int::class.java,
+                    order
+                )
+            )
+        }
     }
 
     private fun assertNoProjection(db:JdbcTemplate,order:Long) {

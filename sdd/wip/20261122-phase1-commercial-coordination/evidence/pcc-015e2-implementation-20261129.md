@@ -54,6 +54,16 @@ Repeating the narrow command produced GREEN: 3 tests, 0 failures, 0 errors, 0 sk
 
 The final `mvn -B test` process completed after the correction. Its console session detached during context compaction, so no synthetic Maven footer is claimed. The 187 new Surefire XML reports written from 2026-11-29 19:39:51 through 20:10:24 aggregate to exactly 1,086 tests, 0 failures, 0 errors and 9 skipped. No Java process from that run remained afterward; Testcontainers was managed by Ryuk.
 
+The next fresh exact-head review of `2625a3aaed472e4d60779b22717ec0d5d0e25610` found a narrower residual of the same P2 before publication. SQL rejected an all-NBSP provider but still differed from Kotlin for Unicode whitespace at the edges and for non-BMP length: `NBSP + remote + NBSP` survives the historic ASCII `btrim`, and PostgreSQL `char_length` counts 65 emoji codepoints where Kotlin `String.length` counts 130 UTF-16 units. Both independent reviewers requested the correction and reported no other P0-P3 findings.
+
+Tests were extended first to cover the all-whitespace, Unicode-edge and 65-emoji provider identities. With production unchanged, the narrow migration command produced the intended RED on clean, V48 and V49: 3 tests, 3 assertion failures, 0 errors, total 02:23; each observed a credited snapshot instead of `AUTHORITY_UNAVAILABLE`. V50 now counts supplementary codepoints as two UTF-16 units, rejects the explicit Kotlin whitespace set at either edge, and continues rejecting ISO controls anywhere. No function, privilege, invoker or runtime surface was added.
+
+Final reruns on 2026-11-30:
+
+- narrow migration GREEN: 3 tests, 0 failures, 0 errors, 0 skipped, `BUILD SUCCESS`, total 02:29;
+- complete focused E2 GREEN: 24 tests, 0 failures, 0 errors, 0 skipped, `BUILD SUCCESS`, total 02:34;
+- complete backend regression: 1,086 tests, 0 failures, 0 errors, 9 skipped, `BUILD SUCCESS`, total 20:49.
+
 ## Remaining gates
 
 The task remains open until two fresh exact-head reviews, hosted Verify, merge and post-merge Verify. Projection invocation remains forbidden until E3 guards and a later explicit activation cut.

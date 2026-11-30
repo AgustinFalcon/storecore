@@ -281,13 +281,21 @@ BEGIN
    OR attempt.id IS NULL OR payment.id IS NULL OR inbox.id IS NULL OR attempt.state<>'ACCREDITED' OR payment.status<>'APPROVED'
    OR attempt.amount<>ord.total OR payment.amount<>ord.total OR attempt.currency<>'ARS' OR payment.currency<>'ARS'
    -- Match LoyaltyTerminalAuthorityTranslation.provider at the persisted boundary:
-   -- PostgreSQL TEXT is valid UTF-8; reject controls, overlong values and all-whitespace identities.
-   OR application.provider_order_id IS NULL OR char_length(application.provider_order_id) NOT BETWEEN 1 AND 128
+   -- PostgreSQL TEXT is valid UTF-8. Kotlin String.length counts UTF-16 code units,
+   -- and trim()/isNotBlank() reject this explicit Character whitespace set at the edges.
+   OR application.provider_order_id IS NULL
+   OR (SELECT coalesce(sum(CASE WHEN ascii(c.ch)>65535 THEN 2 ELSE 1 END),0)
+       FROM regexp_split_to_table(application.provider_order_id,'') c(ch)) NOT BETWEEN 1 AND 128
    OR EXISTS(SELECT 1 FROM regexp_split_to_table(application.provider_order_id,'') c(ch)
     WHERE ascii(c.ch) BETWEEN 0 AND 31 OR ascii(c.ch) BETWEEN 127 AND 159)
-   OR NOT EXISTS(SELECT 1 FROM regexp_split_to_table(application.provider_order_id,'') c(ch)
-    WHERE ascii(c.ch) NOT BETWEEN 9 AND 13 AND ascii(c.ch) NOT BETWEEN 28 AND 32
-     AND ascii(c.ch) NOT BETWEEN 8192 AND 8202 AND ascii(c.ch) NOT IN (160,5760,8232,8233,8239,8287,12288))
+   OR ascii(NULLIF(left(application.provider_order_id,1),'')) BETWEEN 9 AND 13
+   OR ascii(NULLIF(left(application.provider_order_id,1),'')) BETWEEN 28 AND 32
+   OR ascii(NULLIF(left(application.provider_order_id,1),'')) BETWEEN 8192 AND 8202
+   OR ascii(NULLIF(left(application.provider_order_id,1),'')) IN (160,5760,8232,8233,8239,8287,12288)
+   OR ascii(NULLIF(right(application.provider_order_id,1),'')) BETWEEN 9 AND 13
+   OR ascii(NULLIF(right(application.provider_order_id,1),'')) BETWEEN 28 AND 32
+   OR ascii(NULLIF(right(application.provider_order_id,1),'')) BETWEEN 8192 AND 8202
+   OR ascii(NULLIF(right(application.provider_order_id,1),'')) IN (160,5760,8232,8233,8239,8287,12288)
    OR attempt.provider_order_id IS DISTINCT FROM application.provider_order_id
    OR inbox.provider_order_id_candidate IS DISTINCT FROM application.provider_order_id OR inbox.query_data_id IS DISTINCT FROM application.provider_order_id
    OR inbox.disposition IS DISTINCT FROM 'PROCESSABLE'
