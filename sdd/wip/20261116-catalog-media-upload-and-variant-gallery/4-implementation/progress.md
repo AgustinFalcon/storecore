@@ -1,5 +1,27 @@
 # Progreso
 
+## 2026-11-30 — MEDIA-NORMALIZE-004 corpus adversarial en validación
+
+- `MediaAdversarialCorpusTest` (`backend/media-worker`, 78 pruebas) fija el
+  motivo cerrado de rechazo exacto para PNG, JPEG y WebP hostiles: CRC y
+  framing rotos, IHDR/SOF imposibles, APNG/ANIM/ANMF/MPF, bombas de
+  dimensiones (`INVALID_DIMENSIONS`, `PIXEL_LIMIT_EXCEEDED`), de metadata y
+  de segmentos, padding WebP no nulo, polyglots PNG/JPEG/WebP+ZIP/HTML
+  (`TRAILING_DATA`) y formatos ajenos (GIF, BMP, TIFF, SVG, HTML, PDF, ZIP,
+  ELF).
+- También prueba que metadata activa (`<script>`) no sobrevive a la
+  normalización, que cualquier prefijo propio de un contenedor legal se
+  rechaza, que 360 mutaciones de byte con semilla fija nunca salen del
+  espacio de resultados cerrado ni producen una salida que no vuelva a pasar
+  el preflight estricto, y que el digest/tamaño del request se verifica antes
+  de parsear.
+- Validación local: `mvn -B verify` en `backend/media-worker` terminó con 114
+  tests y el IT empaquetado en verde. Es un corte de sólo pruebas: sin cambios
+  en engine, preflight, broker, factory ni HTTP.
+- No se marca `MEDIA-NORMALIZE-004`: faltan CI exact-head, dos reviews
+  independientes y la evidencia Linux real de `003B-4C`. Siguen abiertos
+  `003B-4B-3`, `003B-4B-4`, `003B-4C`, `003B-4`, TASK-005 e issue #7.
+
 ## 2026-11-30 — persist reviews PR #470, 003B-4C sigue abierto
 
 - Merge #470 `67c66c7fb800906dea09e7ad6df2fcd76508e325` sobre candidato
