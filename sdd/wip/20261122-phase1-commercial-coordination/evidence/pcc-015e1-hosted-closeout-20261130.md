@@ -5,7 +5,7 @@
 - PCC-015E1: `in_progress` -> `completed`.
 - PCC-015E1A: `in_progress` -> `completed`.
 - PCC-015E1B: `pending` -> `completed`, evidence `evidence/pcc-015e1b-domain-seal-20261130.md`.
-- PCC-015E, PCC-015E2, PCC-015E3 and PCC-015E4 are unchanged: `in_progress`, `pending`, `pending`, `pending`. This closeout plans none of them.
+- PCC-015E and PCC-015E2 are `in_progress`, and PCC-015E3 and PCC-015E4 are `pending`. PCC-015E2 is `in_progress` on master through PCC-015E20/E2 (PR #491), which this closeout does not modify. This closeout plans none of them.
 
 The move is conditional on post-merge Verify 7/7 on the master head that contains all three slices. That head is `fb2c9eb`, and its run `46469090873` finished 7/7 green.
 
