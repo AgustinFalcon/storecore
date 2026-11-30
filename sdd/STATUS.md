@@ -6,9 +6,9 @@ PCC-015E0 está `completed`. E1/E1A/E1B también quedan `completed` exclusivamen
 
 E3 sigue siendo obligatorio antes de cualquier activación: debe instalar las guardas de `accredit`/`terminateUnpaid`, exclusión por fence, settlement bound atómico, conservación REDEEM/release, historia terminal, reconciliación de contradicciones y pruebas de carreras/privilegios. Este cierre no agrega writer operativo, scheduler, ruta, grant, activación externa ni homologación.
 
-## En contrato e implementación — 2026-11-30, PCC-015E20 / PCC-015E2
+## Cerrado — 2026-11-30, PCC-015E20 / PCC-015E2 dormantes
 
-PCC-015E20 y PCC-015E2 están `in_progress` hasta registrar su propio cierre post-merge. PR #491 fusionó la proyección dormante V50 como `fe7b31e`, después de 24 pruebas focalizadas, regresión backend de 1.089 tests, dos revisiones independientes aprobadas y PR Verify 7/7. El Verify post-merge es un gate separado. El corte no activa proveedor, ruta, worker o scheduler y no concede escritura al runtime. V50 conserva V48/V49 byte por byte, reutiliza `SYSTEM/TERMINAL_SETTLE/ORDER`, distingue autoridad financiera de incidentes sólo de stock y mantiene writer/adapter dormantes hasta que E3 instale las guardas `accredit` y `terminateUnpaid`.
+PCC-015E20 y PCC-015E2 quedan `completed` exclusivamente para la proyección V50 dormante. PR #491 fusionó el head revisado `332d8be` como `fe7b31e` con árbol idéntico; 24 pruebas focalizadas y la regresión backend de 1.089 tests pasaron, dos revisiones independientes aprobaron sin P0-P3, y los Verify `46475659525` (PR) y `46481306901` (post-merge) terminaron 7/7. Los recibos y límites están en `evidence/pcc-015e2-hosted-closeout-20261130.md`. El corte no activa proveedor, ruta, worker o scheduler y no concede escritura al runtime. V50 conserva V48/V49, reutiliza `SYSTEM/TERMINAL_SETTLE/ORDER`, distingue autoridad financiera de incidentes sólo de stock y mantiene writer/adapter dormantes hasta que E3 instale las guardas `accredit` y `terminateUnpaid` y un gate posterior active la capacidad.
 
 ## Master vigente — 2026-11-28, cierre PCC-015D3
 
