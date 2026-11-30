@@ -1,4 +1,4 @@
-VERDICT: NOT_A_REVIEW (provenance record; no PR-time review of #486 counts, the real run is the cumulative one at `943164b`)
+RECORD: PROVENANCE (not a review verdict; no PR-time review of #486 counts, the real run is the cumulative one at `943164b`)
 
 ## Evidence identity
 

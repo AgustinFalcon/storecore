@@ -40,7 +40,7 @@ PCC-015E1 merged in PR #480 (`9c9516a`) and remains in progress. E2 must add can
 
 PR #480's backend gate correctly installed V48 but exposed sixteen stale historical assertions across fourteen migration suites that still named V47 as the current terminal schema. The assertions were advanced to V48; the intentional tests that first migrate to V47 and then prove the V47-to-V48 upgrade remain unchanged. No migration, production source, runtime privilege or domain behavior changed in this correction.
 
-The fourteen affected suites were rerun locally against PostgreSQL 16 through Testcontainers: 124 tests, zero failures, errors or skips. `git diff --check` is clean. PCC-015E1 remains in progress until this correction receives two exact-head approvals, hosted CI is green and post-merge evidence is recorded.
+The fourteen affected suites were rerun locally against PostgreSQL 16 through Testcontainers: 124 tests, zero failures, errors or skips. `git diff --check` is clean. The correction merged as #482 (`62f441b`); master run `46210914672` on `62f441b` was 7/7. This correction does not close PCC-015E1, which stays in progress (see the 2026-11-30 section below).
 
 ## Hosted and real-review evidence — 2026-11-30
 
