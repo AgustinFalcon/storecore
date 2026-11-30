@@ -13,7 +13,7 @@ VERDICT: APPROVED
 - subagent: `bc-5d64e3e9-779d-58d4-8823-d82c41736745`
 - checkout: isolated detached worktree at the exact head, removed afterwards
 
-This head is superseded. The same head received `CHANGES_REQUIRED` from the security lane (`20261130-grok-pr487-f596ec5-security.md`), so the approval does not count alone. The residuals noted below were addressed across `819b8d0` and `1176e51`, and merged head `1176e51` received `APPROVED` on both lanes.
+This head is superseded. The same head received `CHANGES_REQUIRED` from the security lane (`20261130-grok-pr487-f596ec5-security.md`), so the approval does not count alone. Both residuals noted below were fixed in `819b8d0`, and merged head `1176e51` received `APPROVED` on both lanes.
 
 ## Findings
 

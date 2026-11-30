@@ -13,7 +13,7 @@ VERDICT: CHANGES_REQUIRED
 - subagent: `bc-16dd3c28-18be-57f9-bc17-c6cb508885ab`
 - checkout: isolated detached worktree at the exact head, removed afterwards
 
-This head is superseded. Its findings were fixed in `f596ec5`, `819b8d0` and `1176e51`.
+This head is superseded. The six architecture findings were fixed in `f596ec5`, and the leftover tense and grants residuals were fixed in `819b8d0`; merged head `1176e51` received `APPROVED` on both lanes.
 
 ## Findings
 
