@@ -38,4 +38,4 @@ This cut aligns the merged, non-operative E1/V48 foundation with the corrected P
 
 ## Remaining gates
 
-PCC-015E1A remains `in_progress`. Its hosted gates and the security review are green, but the architecture review's P3 on `Pending` and the unemitted reasons is open. PCC-015E1B delivers that cleanup with its own RED-first tests, Verify 7/7 and two real exact-head reviews. PCC-015E2 must not start or invoke projection before PCC-015E1B is merged and the E1/E1A closeout is recorded; no projection may run before E3 installs the `accredit` and `terminateUnpaid` guards.
+PCC-015E1A is `completed`. Its architecture P3 on `Pending` and the unemitted reasons was delivered by PCC-015E1B (PR #488, `6538b39`, RED-first tests, Verify 7/7 and two real exact-head reviews). The E1/E1A closeout is recorded in `evidence/pcc-015e1-hosted-closeout-20261130.md`. PCC-015E2 may not invoke projection before its own GO, and no projection may run before E3 installs the `accredit` and `terminateUnpaid` guards.

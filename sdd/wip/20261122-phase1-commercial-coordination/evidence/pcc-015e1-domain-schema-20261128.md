@@ -49,4 +49,4 @@ The fourteen affected suites were rerun locally against PostgreSQL 16 through Te
 - First real, non-manual reviews of the merged E1 code: two runs of `grok-4.7-medium` (reported as "Grok 4.7"), medium effort, on master `943164b` with base `4e0eaf0`. Security/database/concurrency: APPROVED, no findings (`sdd/reviews/20261130-grok-master943164b-e1-e1a-security.md`). Architecture/domain/SDD: CHANGES_REQUIRED, one P2 (this file and the E0 contract evidence were stale) and two P3 (STATUS; the `Pending` constructor and unemitted reasons) (`sdd/reviews/20261130-grok-master943164b-e1-e1a-architecture.md`).
 - Provenance of the #480 PR-time review claims: `sdd/reviews/20261130-pr480-review-provenance.md`.
 
-PCC-015E1 stays `in_progress`. It closes only after PCC-015E1B (the `Pending` and reason cleanup) merges with its own exact-head gate and the E1/E1A closeout is recorded.
+PCC-015E1 is `completed`. PCC-015E1B (the `Pending` and reason cleanup, PR #488, `6538b39`) merged with its own exact-head gate, and the E1/E1A closeout is recorded in `evidence/pcc-015e1-hosted-closeout-20261130.md`.
