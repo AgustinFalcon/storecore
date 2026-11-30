@@ -17,7 +17,8 @@ PCC-015D3 queda `completed` con evidencia en `evidence/pcc-015d3-hosted-closeout
 ## En implementación — 2026-11-30, MEDIA-NORMALIZE-004 corpus adversarial candidato
 
 Candidato local: `MediaAdversarialCorpusTest` en `backend/media-worker` agrega
-un corpus adversarial determinista (PNG/JPEG/WebP hostiles, formatos ajenos,
+un corpus adversarial determinista (PNG/JPEG/WebP hostiles con padding
+impar WebP no nulo, formatos ajenos,
 polyglots con ZIP/HTML, bombas de dimensiones/píxeles/metadata/segmentos,
 barrido de truncado y mutación con semilla fija). Es sólo pruebas: no cambia
 el engine, el preflight, el broker ni la factory. La evidencia hospedada
