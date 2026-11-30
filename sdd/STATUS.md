@@ -1,5 +1,9 @@
 # Estado canónico del SDD — StoreCore
 
+## En contrato — 2026-11-30, PCC-015E30
+
+E3 permanece NO-GO para implementación hasta aprobar PCC-015E30. El corte congela request/replay versionado y distinto de E2, snapshot terminal cerrado, casos de reconciliación, bijección REDEEM y conservación, orden global de locks, guardas de todo el ciclo de pago y seguridad de funciones `SECURITY DEFINER`. E31-E35 permanecen pendientes; V49 sigue como stub `0A000` sin grants y V50 sigue dormante. No se agrega bean, invocador, ruta, scheduler, provider call, activación ni homologación. Evidencia: `evidence/pcc-015e30-contract-20261130.md`.
+
 ## Cerrado — 2026-11-30, PCC-015E1/E1A/E1B dormantes
 
 PCC-015E0 está `completed`. E1/E1A/E1B también quedan `completed` exclusivamente para su alcance dormante: política pura cerrada, V48/V49 forward sin privilegios runtime y sello final de `Pending`/razones. La historia no se reescribe: #480 se fusionó antes de terminar su Verify y sus aserciones históricas obsoletas fueron reparadas por #482; #486 (`943164b`) tuvo PR y post-merge Verify 7/7; #488 (`6538b39`) tuvo PR Verify `46457632871` y post-merge Verify `46464284412`, ambos 7/7. Dos revisiones retrospectivas independientes de subagentes Codex, lanzadas por el coordinador con GPT-6.1 Sol y esfuerzo medio solicitados, aprobaron el contenido acumulado sobre master `fe7b31e` sin P0-P3; el runtime no expuso al reviewer un identificador de modelo/effort reportado y no se inventa uno. Sus recibos son `sdd/reviews/20261130-sol-master-fe7b31e-e1-architecture.md` y `...-security.md`. El cierre canónico vive en `evidence/pcc-015e1-hosted-closeout-20261130.md`.
