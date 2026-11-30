@@ -418,6 +418,36 @@ class MpOrdersCheckoutIntegrationTest(
         assertEquals("ORDER_COMMERCIAL_CONFLICT", processingError(providerOrderId))
     }
 
+    @Test
+    fun `unknown persisted commercial history quarantines every terminal effect without domain mutation`() {
+        val effects = listOf(
+            Triple("processed", "accredited", null),
+            Triple("failed", "rejected", BigDecimal.ZERO),
+            Triple("canceled", "by_collector", BigDecimal.ZERO),
+        )
+        effects.forEachIndexed { index, (status, detail, paid) ->
+            val orderId = checkout("SKU-GUARD-UNKNOWN-$index-${UUID.randomUUID()}")
+            val providerOrderId = "ORD-GUARD-UNKNOWN-$index-${UUID.randomUUID()}"
+            bindRemote(orderId, providerOrderId, status, detail, paid)
+            insertSeededApplication(orderId, providerOrderId, "PAYMENT_MYSTERY")
+            notify(providerOrderId, "evt-guard-unknown-$index", "req-guard-unknown-$index")
+            val before = commercialState(orderId)
+            val loyaltyBefore = loyaltyState()
+
+            assertEquals(0, worker.process(), "$status/$detail must not apply")
+            assertEquals("QUARANTINED", processingStatus(providerOrderId))
+            assertEquals("ORDER_COMMERCIAL_CONFLICT", processingError(providerOrderId))
+            val attemptsAfterQuarantine = processingAttemptCount(providerOrderId)
+            assertEquals(before, commercialState(orderId), "$status/$detail changed commercial state")
+            assertEquals(loyaltyBefore, loyaltyState(), "$status/$detail changed loyalty state")
+
+            assertEquals(0, worker.process(), "$status/$detail quarantine must be terminal")
+            assertEquals(attemptsAfterQuarantine, processingAttemptCount(providerOrderId))
+            assertEquals(before, commercialState(orderId))
+            assertEquals(loyaltyBefore, loyaltyState())
+        }
+    }
+
     private fun insertSeededApplication(orderId: Long, providerOrderId: String, transition: String) {
         val attemptId = jdbc.queryForObject("SELECT id FROM mp_checkout_attempts WHERE order_id=?", Long::class.java, orderId)!!
         val seedQueryId = "seed-${UUID.randomUUID()}"
@@ -446,6 +476,34 @@ class MpOrdersCheckoutIntegrationTest(
         "SELECT p.last_error FROM mp_order_notification_processing p JOIN mp_order_notification_inbox i ON i.id=p.inbox_id WHERE i.query_data_id=? ORDER BY i.id DESC LIMIT 1",
         String::class.java, providerOrderId,
     )
+    private fun processingAttemptCount(providerOrderId: String) = jdbc.queryForObject(
+        "SELECT p.attempt_count FROM mp_order_notification_processing p JOIN mp_order_notification_inbox i ON i.id=p.inbox_id WHERE i.query_data_id=? ORDER BY i.id DESC LIMIT 1",
+        Int::class.java, providerOrderId,
+    )
+
+    private fun commercialState(orderId: Long): Map<String, Any> = mapOf(
+        "payment" to jdbc.queryForList("SELECT * FROM payments WHERE order_id=? ORDER BY id", orderId),
+        "order" to jdbc.queryForList("SELECT * FROM orders WHERE id=?", orderId),
+        "attempt" to jdbc.queryForList("SELECT * FROM mp_checkout_attempts WHERE order_id=? ORDER BY id", orderId),
+        "balance" to jdbc.queryForList("SELECT b.* FROM inventory_balances b JOIN order_items i ON i.variant_id=b.variant_id WHERE i.order_id=? ORDER BY b.variant_id", orderId),
+        "reservation" to jdbc.queryForList("SELECT r.* FROM inventory_reservations r WHERE r.reservation_saga_key=(SELECT (checkout_snapshot->>'reservationSagaKey')::uuid FROM orders WHERE id=?) ORDER BY r.id", orderId),
+        "ledger" to jdbc.queryForList("SELECT l.* FROM inventory_ledger l JOIN order_items i ON i.variant_id=l.variant_id WHERE i.order_id=? ORDER BY l.id", orderId),
+        "providerTransaction" to jdbc.queryForList("SELECT t.* FROM mp_order_payment_transactions t JOIN mp_checkout_attempts a ON a.id=t.attempt_id WHERE a.order_id=? ORDER BY t.id", orderId),
+        "application" to jdbc.queryForList("SELECT * FROM mp_order_commercial_applications WHERE order_id=? ORDER BY id", orderId),
+        "businessEvent" to jdbc.queryForList("SELECT e.* FROM mp_verified_business_events e JOIN mp_order_commercial_applications a ON a.id=e.application_id WHERE a.order_id=? ORDER BY e.id", orderId),
+        "outbox" to jdbc.queryForList("SELECT o.* FROM mp_order_outbox o JOIN mp_verified_business_events e ON e.id=o.business_event_id JOIN mp_order_commercial_applications a ON a.id=e.application_id WHERE a.order_id=? ORDER BY o.id", orderId),
+        "outboxDelivery" to jdbc.queryForList("SELECT d.* FROM mp_order_outbox_delivery d JOIN mp_order_outbox o ON o.id=d.outbox_id JOIN mp_verified_business_events e ON e.id=o.business_event_id JOIN mp_order_commercial_applications a ON a.id=e.application_id WHERE a.order_id=? ORDER BY d.outbox_id", orderId),
+        "incident" to jdbc.queryForList("SELECT * FROM mp_order_incidents WHERE order_id=? ORDER BY id", orderId),
+        "reversal" to jdbc.queryForList("SELECT r.* FROM mp_order_reversal_cases r JOIN mp_checkout_attempts a ON a.id=r.attempt_id WHERE a.order_id=? ORDER BY r.id", orderId),
+    )
+
+    private fun loyaltyState(): Map<String, List<Map<String, Any>>> =
+        jdbc.queryForList(
+            "SELECT table_name FROM information_schema.tables WHERE table_schema='public' AND table_name LIKE 'loyalty_%' ORDER BY table_name",
+            String::class.java,
+        ).associateWith { table ->
+            jdbc.queryForList("SELECT * FROM public.\"$table\"")
+        }
 
     @Test
     fun `invalid signature and unknown topic never persist processable inbox`() {

@@ -5,7 +5,6 @@ import com.storecore.commerce.domain.MpOrderCommercialConflictPolicy
 import com.storecore.commerce.domain.OrderCommercialConflict
 import com.storecore.commerce.domain.OrderCommercialHistory
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 
 class MpOrderCommercialConflictPolicyTest {
@@ -54,8 +53,42 @@ class MpOrderCommercialConflictPolicyTest {
     }
 
     @Test
-    fun `unknown wire transitions fail closed instead of being ignored`() {
-        assertThrows(IllegalStateException::class.java) { CommercialTransition.fromWire("PAYMENT_MYSTERY") }
+    fun `wire translator maps only exact known values and closes every other value as unknown`() {
+        for (value in listOf(null, "", " ", "PAYMENT_MYSTERY", "payment_rejected")) {
+            assertEquals(CommercialTransition.UNKNOWN, CommercialTransition.fromWire(value), "wire value=$value")
+        }
         assertEquals(CommercialTransition.PAYMENT_REJECTED, CommercialTransition.fromWire("PAYMENT_REJECTED"))
+    }
+
+    @Test
+    fun `unknown history blocks accreditation regardless of other facts`() {
+        for (known in CommercialTransition.entries - CommercialTransition.UNKNOWN) {
+            assertEquals(
+                OrderCommercialConflict.UnknownHistory,
+                MpOrderCommercialConflictPolicy.forAccredit(
+                    OrderCommercialHistory(false, setOf(CommercialTransition.UNKNOWN, known)),
+                ),
+            )
+        }
+        assertEquals(
+            OrderCommercialConflict.UnknownHistory,
+            MpOrderCommercialConflictPolicy.forAccredit(OrderCommercialHistory(false, setOf(CommercialTransition.UNKNOWN))),
+        )
+    }
+
+    @Test
+    fun `unknown history blocks terminal unpaid regardless of other facts`() {
+        for (known in CommercialTransition.entries - CommercialTransition.UNKNOWN) {
+            assertEquals(
+                OrderCommercialConflict.UnknownHistory,
+                MpOrderCommercialConflictPolicy.forTerminateUnpaid(
+                    OrderCommercialHistory(false, setOf(CommercialTransition.UNKNOWN, known)),
+                ),
+            )
+        }
+        assertEquals(
+            OrderCommercialConflict.UnknownHistory,
+            MpOrderCommercialConflictPolicy.forTerminateUnpaid(OrderCommercialHistory(false, setOf(CommercialTransition.UNKNOWN))),
+        )
     }
 }
