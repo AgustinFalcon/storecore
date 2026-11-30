@@ -23,7 +23,7 @@ PR #480 merged before its Verify finished. Its PR run was `cancelled`, so no 7/7
 
 ## Real review receipts
 
-Every receipt is a real `grok-4.7-medium` run through a Cursor subagent. Each file in `sdd/reviews/` starts with `VERDICT:` and carries the identity block (provider, model, effort, head SHA, base SHA, subagent id).
+Every receipt is a real `grok-4.7-medium` run through a Cursor subagent. Each receipt added by this closeout (`sdd/reviews/20261130-grok-pr487-*` and `20261130-grok-pr488-*`) starts with `VERDICT:` and carries the identity block (provider, model, effort, head SHA, base SHA, subagent id). The older review-provenance records (`20261130-pr480-review-provenance.md`, `pr485`, `pr486`) are not counted as real reviews and keep their own `RECORD: PROVENANCE` format.
 
 Reviews of the E1/E1A state on master `943164b`:
 
