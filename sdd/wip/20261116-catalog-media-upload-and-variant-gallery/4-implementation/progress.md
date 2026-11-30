@@ -1,5 +1,23 @@
 # Progreso
 
+## 2026-11-30 — plan TASK-005 slices A/B/C y recibos de #499
+
+- Merge #499 `cd03d5df4ab297329233eb55d35610dacc1a0290` sobre head
+  `653c69d8ccdf85b96cdd1c4d965a4f7036ebee40` (Verify `46526675944` 7/7). Las
+  dos reviews de `15afa581` pidieron cambios (P3: atribución de commits en
+  STATUS/progress); se corrigió en `653c69d8` y ambas re-reviews aprobaron sin
+  P0–P3. Este corte reemplaza los recibos `CHANGES_REQUIRED` de `15afa581`
+  por los aprobatorios de `653c69d8` en
+  `sdd/reviews/20261130-sol-pr499-{architecture,security}.md` y conserva los
+  anteriores como `...-15afa581-superseded.md`; no cuentan como aprobación.
+- Se agrega `3-tasks/task-005-slices-abc.md` con el plan de los slices A
+  (attestation efectiva Rust pura), B (`ClaimOutput`/`AckOutput`) y C
+  (esqueleto de daemon), derivado de una auditoría de sólo lectura que
+  encontró que el broker Rust no tiene `main`, bind de socket ni manejo de
+  claim/ACK y que la attestation de producción sólo evalúa cuota CPU y
+  familias de direcciones. Sólo documentación: ninguna casilla cambia y
+  `Ready`, la factory y HTTP siguen cerrados.
+
 ## 2026-11-30 — persist reviews PR #490, MEDIA-NORMALIZE-004 sigue abierto
 
 - Merge #490 `9d8c8fb2da1a4aedd252fe4f9c0c32f5500b93d6` sobre candidato

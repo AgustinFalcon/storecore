@@ -188,5 +188,9 @@ cerrarse.
 grok-4.7-medium-fast APPROVED). Sigue `[ ]`: falta la evidencia Linux real de
 `003B-4C`.
 
+El plan de slices A/B/C del broker (`3-tasks/task-005-slices-abc.md`) es sólo
+documentación; su aprobación cuenta como GO únicamente para esos tres slices y
+no cierra ningún subcorte de `003B-4`, TASK-005 ni #7.
+
 No existe GO live para Cloudinary, credenciales, HTTP upload, deploy ni
 homologación externa hasta cerrar sus gates separados.
