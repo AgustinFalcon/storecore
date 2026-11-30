@@ -182,5 +182,10 @@ bloqueada; no devuelve `Ready` ni cierra el agregado. Siguen abiertos
 propios deben cerrarse antes de que `003B-4`, TASK-005 o #7 puedan
 cerrarse.
 
+`MEDIA-NORMALIZE-004` tiene un corpus adversarial candidato
+(`MediaAdversarialCorpusTest`, sólo pruebas en `backend/media-worker`). Sigue
+`[ ]`: faltan CI exact-head, dos reviews independientes y la evidencia Linux
+real de `003B-4C`.
+
 No existe GO live para Cloudinary, credenciales, HTTP upload, deploy ni
 homologación externa hasta cerrar sus gates separados.
