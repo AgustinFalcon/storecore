@@ -1,6 +1,6 @@
-# PR #498 — security/database/concurrency review
+VERDICT: APPROVED
 
-VERDICT: **APPROVED**
+# PR #498 — security/database/concurrency review
 
 ## Evidence identity
 

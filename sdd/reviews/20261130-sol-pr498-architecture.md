@@ -1,6 +1,6 @@
-# PR #498 — architecture/domain/SDD review
+VERDICT: APPROVED
 
-VERDICT: **APPROVED**
+# PR #498 — architecture/domain/SDD review
 
 ## Evidence identity
 
