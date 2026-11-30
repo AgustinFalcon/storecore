@@ -64,6 +64,10 @@ Final reruns on 2026-11-30:
 - complete focused E2 GREEN: 24 tests, 0 failures, 0 errors, 0 skipped, `BUILD SUCCESS`, total 02:34;
 - complete backend regression: 1,086 tests, 0 failures, 0 errors, 9 skipped, `BUILD SUCCESS`, total 20:49.
 
-## Remaining gates
+## Rebase and final hosted gates — 2026-11-30
 
-The task remains open until two fresh exact-head reviews, hosted Verify, merge and post-merge Verify. Projection invocation remains forbidden until E3 guards and a later explicit activation cut.
+The candidate was rebased onto master `fb2c9eb2e105faf89acf126c0770927583cf0d15`. On the rebased code, the migration narrow gate passed 3/3 in 02:53, the complete focused gate passed 24/24 in 02:47, and the complete backend regression passed 1,089 tests with zero failures/errors and nine skips in 20:22. Final commit `332d8be46ee52a484347b12a61e1451dbdf966a8` only corrected E1 review provenance; it did not change E2 code.
+
+Two independent exact-head reviews approved with no P0-P3. PR #491 Verify `46475659525` passed 7/7. The PR merged as `fe7b31e809df6eb35a7263f2131f7745591735c4` with the same tree, and post-merge Verify `46481306901` passed 7/7. Receipts and the precise validation boundary are in `pcc-015e2-hosted-closeout-20261130.md`.
+
+PCC-015E2 is complete only for this dormant scope. Projection invocation remains forbidden until E3 guards and a later explicit activation cut.
