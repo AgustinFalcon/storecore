@@ -26,6 +26,8 @@ The first rebase pass found one P2 stale baseline after PR #500. The final revie
 
 The second mandatory rebase followed documentation-only PR #499. It changes no PCC runtime or contract, preserves the media closeout/STATUS evidence, and the exact second-rebase head above was independently approved with no P0-P3.
 
+E31 readiness then found two P2 ambiguities plus one wording ambiguity. Exact substantive head `381fdfce39c8a05c8918c4bdbeba26f3f9172999` on base `cd03d5df4ab297329233eb55d35610dacc1a0290` was independently approved after freezing physical payment identity, rejection receipt/case invariants, replay/transport separation, and the distinction between denied actor/admission and an admitted financially uncertain `NO_APPLICATION` result.
+
 PR #497 is recorded as partial E34 delivery. In the worker, order/attempt locks precede classification; both known accreditation/unpaid contradictions return before payment, order, attempt, stock, provider-transaction or commercial-event effects. Quarantine changes only notification processing; these branches perform zero loyalty DML.
 
 ## Validation and limits

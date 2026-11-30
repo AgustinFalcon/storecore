@@ -26,6 +26,8 @@ The first rebase pass found one P2 stale baseline after PR #500. The final revie
 
 The second mandatory rebase followed documentation-only PR #499. Its media closeout and STATUS entry remain intact; the PCC content is equivalent to the previously approved candidate. The exact second-rebase head above was independently approved with no P0-P3.
 
+E31 readiness then found two P2 ambiguities plus one wording ambiguity. Exact substantive head `381fdfce39c8a05c8918c4bdbeba26f3f9172999` on base `cd03d5df4ab297329233eb55d35610dacc1a0290` was independently approved after freezing the physical local-payment tuple, the closed applied/rejected terminal receipt envelope, the no-case stale SETTLEMENT representation, and the distinction between actor/admission denial and valid `NO_APPLICATION` financial uncertainty.
+
 The documents honestly record PR #497's partial known-transition guards. Its throwing UNKNOWN translator and the remaining remote-call, race and role work remain pending. E30 is `in_progress`; E34 and E3 remain pending. Historical Grok receipts do not substitute the required independent Sol reviews.
 
 ## Validation and limits
