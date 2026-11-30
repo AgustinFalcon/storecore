@@ -4,6 +4,10 @@ import com.fasterxml.jackson.databind.ObjectMapper
 import com.storecore.commerce.application.port.output.InventoryConsumePort
 import com.storecore.commerce.application.port.output.OfficialOrderQueryPort
 import com.storecore.commerce.domain.CommercialEffect
+import com.storecore.commerce.domain.CommercialTransition
+import com.storecore.commerce.domain.MpOrderCommercialConflictPolicy
+import com.storecore.commerce.domain.OrderCommercialConflict
+import com.storecore.commerce.domain.OrderCommercialHistory
 import com.storecore.commerce.domain.OrderStatus
 import com.storecore.commerce.domain.PaymentStatus
 import com.storecore.commerce.domain.PaymentCurrency
@@ -137,6 +141,10 @@ class MpOrderApplicationWorker(
 
     private fun accredit(inboxId: Long, attempt: AttemptRow, official: OfficialOrderResource): Boolean {
         jdbc.query("SELECT id FROM orders WHERE id=? FOR UPDATE", { rs, _ -> rs.getLong(1) }, attempt.orderId)
+        if (MpOrderCommercialConflictPolicy.forAccredit(commercialHistory(attempt.orderId)) != OrderCommercialConflict.None) {
+            quarantine(inboxId, ORDER_COMMERCIAL_CONFLICT)
+            return false
+        }
         val already = jdbc.query(
             "SELECT 1 FROM mp_order_commercial_applications WHERE order_id=? AND transition='PAYMENT_ACCREDITED'",
             { _, _ -> 1 },
@@ -251,6 +259,10 @@ class MpOrderApplicationWorker(
     }
 
     private fun terminateUnpaid(inboxId: Long, attempt: AttemptRow, official: OfficialOrderResource, effect: CommercialEffect): Boolean {
+        if (MpOrderCommercialConflictPolicy.forTerminateUnpaid(commercialHistory(attempt.orderId)) != OrderCommercialConflict.None) {
+            quarantine(inboxId, ORDER_COMMERCIAL_CONFLICT)
+            return false
+        }
         val paymentStatus = if (effect == CommercialEffect.REJECT) PaymentStatus.REJECTED else PaymentStatus.CANCELLED
         jdbc.update("UPDATE payments SET status=?,updated_at=now() WHERE id=? AND order_id=? AND status='PENDING'", paymentStatus.name, attempt.paymentId, attempt.orderId)
         jdbc.update("UPDATE orders SET status='CANCELLED',updated_at=now() WHERE id=? AND status='PENDING_PAYMENT'", attempt.orderId)
@@ -267,6 +279,20 @@ class MpOrderApplicationWorker(
         if (applicationId != null) emitVerified(applicationId, official, "PAYMENT_$paymentStatus")
         markProcessed(inboxId)
         return true
+    }
+
+    private fun commercialHistory(orderId: Long): OrderCommercialHistory {
+        val fenced = jdbc.queryForObject(
+            "SELECT EXISTS (SELECT 1 FROM loyalty_unpaid_retry_fences WHERE order_id=?)",
+            Boolean::class.java,
+            orderId,
+        ) == true
+        val transitions = jdbc.query(
+            "SELECT DISTINCT transition FROM mp_order_commercial_applications WHERE order_id=?",
+            { rs, _ -> CommercialTransition.fromWire(rs.getString(1)) },
+            orderId,
+        ).toSet()
+        return OrderCommercialHistory(fenced, transitions)
     }
 
     private fun reverse(inboxId: Long, attempt: AttemptRow, official: OfficialOrderResource, effect: CommercialEffect): Boolean {
@@ -376,5 +402,6 @@ class MpOrderApplicationWorker(
 
     private companion object {
         const val WORKER = "mp-orders-worker"
+        const val ORDER_COMMERCIAL_CONFLICT = "ORDER_COMMERCIAL_CONFLICT"
     }
 }
