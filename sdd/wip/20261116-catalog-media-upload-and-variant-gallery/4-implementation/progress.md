@@ -17,6 +17,12 @@
   claim/ACK y que la attestation de producción sólo evalúa cuota CPU y
   familias de direcciones. Sólo documentación: ninguna casilla cambia y
   `Ready`, la factory y HTTP siguen cerrados.
+- Las dos primeras reviews del plan (head `a9aaae36`, Verify `46532814565`
+  7/7) pidieron cambios: el slice B exigía dueño root al `output.bin` que
+  escribe el worker, no definía el estado tras claim/ACK ni la razón de
+  admisión para ACK perdido, y no ataba verificación y lectura a un único
+  descriptor ni exigía boot-id; el slice A omitía familia de sockets y
+  namespaces. Se corrigió el plan y se re-gatea el nuevo head.
 
 ## 2026-11-30 — persist reviews PR #490, MEDIA-NORMALIZE-004 sigue abierto
 

@@ -37,38 +37,78 @@ siguiente (o en un PR docs final), como en #470/#489/#490.
 
 Alcance: un tipo cerrado `EffectiveAttestation` (`Attested | Unavailable |
 Unknown`) y un parser de propiedades D-Bus de la unidad y de contenidos de
-archivos cgroup v2 que cubra UID/GID, `NoNewPrivileges`, `KillMode`, swap,
-`memory.max`, `memory.oom.group`, `pids.max`, CPU, RLIMIT y digest de runtime
-contra el valor aprobado. Ausencia, `Unknown`, valor más laxo, parseo
-ambiguo o archivo ilegible produce `Unavailable`. Lee cgroup desde una raíz
-inyectable.
+archivos cgroup v2 que cubra UID/GID, `NoNewPrivileges`, namespaces
+(`PrivateNetwork`, `PrivateTmp`, `PrivateDevices`), familia de sockets
+(`RestrictAddressFamilies`, con la misma lectura cerrada que ya usa
+`ready.rs`), `KillMode`, swap, `memory.max`, `memory.oom.group`, `pids.max`,
+CPU, RLIMIT y digest de runtime contra el valor aprobado. Ausencia,
+`Unknown`, valor más laxo, parseo ambiguo o archivo ilegible produce
+`Unavailable`. Lee cgroup desde una raíz inyectable.
+
+`Attested` es sólo el resultado de esta matriz de propiedades. No cubre
+mount/quota ni estado terminal, no es `ReadyAttestation::Ready` y no se cablea
+en este slice: `ready.rs`, la factory y la capability no cambian.
 
 RED primero (fallan antes de implementar): una matriz de pruebas con
 fixtures tmp-dir por propiedad (válido, ausente, `max` donde se exige valor,
-más laxo, no numérico, desbordado, `Unknown` de la dependencia) y una prueba
-de que ninguna propiedad ausente puede producir `Attested`.
+más laxo, no numérico, desbordado, `Unknown` de la dependencia), una prueba
+de que ninguna propiedad ausente puede producir `Attested` y casos explícitos
+de familia de sockets y namespaces ausentes o más laxos que resultan
+`Unavailable`.
 
-Fuera: no se cablea `ready.rs`, la factory ni la capability; la lógica de
-`assert_worker_cgroup_v2` de los helpers `#[ignore]` puede reutilizarse pero
-su cobertura PID 1 no cambia de forma que debilite el job `media-broker-pid1`.
+Fuera: la lógica de `assert_worker_cgroup_v2` de los helpers `#[ignore]`
+puede reutilizarse pero su cobertura PID 1 no cambia de forma que debilite el
+job `media-broker-pid1`.
 
 ### Slice B — `ClaimOutput`/`AckOutput` en el broker (fakes de systemd)
 
-Alcance: handlers Rust con CAS de revisión y matriz por estado: sólo un job
-`Terminal` puede ser reclamado; el claim hace `fstat` por `NOFOLLOW` de
-`output.bin` y `result.bin` (owner root, modo exacto, tamaño y digest) y
-rechaza un archivo sustituido o truncado; el ACK sólo es válido tras un claim
-del mismo principal y revisión, y un ACK perdido o inválido deja el job
-retenido y cierra admisión. Sin cleanup real de mounts en este slice: sólo la
-transición y la retención.
+Alcance: handlers Rust con CAS de revisión y matriz por estado, sin nuevas
+variantes de `JobState` (el conjunto está congelado por el ADR; `Terminal`
+sólo transiciona a `Quarantined`). Un claim exitoso y su ACK dejan el job en
+`Terminal`; el claim y el ACK se registran junto a ese estado (journal), no
+como un estado nuevo.
 
-RED primero: claim de job no `Terminal` rechazado; output reemplazado por
-otro inode, con otro owner o modo, truncado o de otro digest rechazado y el
-job en cuarentena; ACK duplicado, con revisión vieja o de otro principal
-rechazado; ACK perdido cierra admisión; ningún camino borra evidencia sin ACK.
+- Sólo un job `Terminal` puede reclamarse. El claim y el ACK exigen el mismo
+  principal y boot-id además de la revisión; un boot-id distinto se rechaza
+  igual que una revisión vieja (el CAS de `store.rs` ya lo hace y los handlers
+  deben conservarlo).
+- Verificación del artefacto sin TOCTOU: rutas derivadas sólo por el broker
+  desde el job; un único `open` con `O_NOFOLLOW`, luego `fstat` y lectura/digest
+  sobre ese mismo descriptor. Se rechazan symlink, directorio, device, fifo y
+  todo archivo no regular, `nlink != 1`, tamaño sobre el límite o distinto del
+  declarado, y digest distinto. El dueño esperado de `output.bin` y `result.bin`
+  es el UID del worker ya ligado al job (los escribe el worker, como prueba el
+  harness PID 1), nunca root ni un valor del cliente.
+- El contrato con el cliente Kotlin (`MediaBrokerArtifactProof`) exige dueño
+  root y modo `0444`. Por eso el claim no entrega el archivo del worker: tras
+  verificar el descriptor único, copia con límite a un inode nuevo
+  `CREATE_EXCL` del broker, `0444` root-owned, vuelve a medir, y la prueba que
+  devuelve describe esa copia (dueño 0, modo `0444`, tamaño y digest). El
+  directorio exacto de la copia lo fija 4B-4; este slice lo modela con un
+  almacén fake inyectable.
+- Una discrepancia en el claim (archivo sustituido, truncado, de otro dueño,
+  modo o digest) pone el job en `Quarantined` **y** cierra la admisión global
+  (`quarantine_and_latch`), no sólo el job.
+- ACK: sólo es válido tras un claim del mismo principal, boot-id y revisión. Un
+  ACK duplicado, viejo o de otro principal se rechaza sin cerrar admisión. Un ACK
+  perdido (evidencia de cliente muerto, modelada por una función explícita de
+  reconciliación sin TTL en este slice) retiene el job y cierra admisión con un
+  `AdmissionBlock` nuevo y exclusivo (`AckLost`), distinto de
+  `ReconciliationMismatch`.
+- Sin cleanup real de mounts: sólo la transición, el registro y la retención.
+
+RED primero: claim de job no `Terminal` rechazado; boot-id distinto rechazado;
+output reemplazado por otro inode, symlink, hardlink, no regular, con otro
+dueño o modo, truncado o de otro digest rechazado, job en cuarentena y
+admisión cerrada; un caso que reemplaza la entrada de directorio después del
+primer `fstat` y antes de la lectura y debe fallar por usar el mismo
+descriptor; la prueba devuelta describe una copia root `0444` y nunca el
+archivo del worker; ACK duplicado, con revisión vieja, boot-id o principal
+distinto rechazado sin cerrar admisión; ACK perdido cierra admisión con
+`AckLost`; ningún camino borra evidencia sin ACK.
 
 Fuera: PID 1, D-Bus real, cleanup/unmount tras ACK, TTL, enumeración de
-unidades, wiring Kotlin.
+unidades, wiring Kotlin, ubicación definitiva de la copia (4B-4).
 
 ### Slice C — esqueleto de daemon
 
