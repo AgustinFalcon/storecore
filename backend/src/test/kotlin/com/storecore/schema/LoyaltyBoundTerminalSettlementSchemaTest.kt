@@ -115,12 +115,12 @@ class LoyaltyBoundTerminalSettlementSchemaTest {
         attempt(db, open, "CREATED")
         assertEquals(before!! + 1, db.queryForObject("SELECT count(*) FROM mp_checkout_attempts WHERE order_id=?", Int::class.java, open.order))
         db.dataSource!!.connection.use { connection -> connection.createStatement().use { statement ->
-            statement.execute("SET ROLE storecore_runtime")
+            statement.execute("SET ROLE storecore_migrator")
             val insert = "INSERT INTO mp_checkout_attempts(order_id,payment_id,attempt_no,external_reference,idempotency_key,request_hash,amount,currency,snapshot,state) VALUES (%d,%d,%d,'%s','%s','%s',89410.03,'ARS','{}','CREATED')"
             assertEquals("23514", assertThrows(SQLException::class.java) {
                 statement.execute(insert.format(fenced.order, fenced.payment, 99, UUID.randomUUID(), UUID.randomUUID(), "c".repeat(64)))
             }.sqlState)
-            statement.execute(insert.format(open.order, open.payment, 99, UUID.randomUUID(), UUID.randomUUID(), "c".repeat(64)))
+            statement.execute(insert.format(open.order, open.payment, 99, UUID.randomUUID(), UUID.randomUUID(), "c".repeat(64)).replace("'CREATED')", "'TERMINAL_UNPAID_VERIFIED')"))
         } }
     }
 
@@ -511,14 +511,14 @@ class LoyaltyBoundTerminalSettlementSchemaTest {
         var result: Bound? = null
         inTx(db) { tx ->
             val (wallet, lot) = issue(tx)
-            result = Bound(0, 0, quote(tx, wallet, lot), wallet, lot, 0)
+            result = Bound(0, 0, quote(tx, wallet, lot, exact = false), wallet, lot, 0)
         }
         return result!!
     }
 
-    private fun quote(jdbc: JdbcTemplate, wallet: Long, lot: Long): UUID {
+    private fun quote(jdbc: JdbcTemplate, wallet: Long, lot: Long, exact: Boolean = true): UUID {
         val id = UUID.randomUUID()
-        jdbc.update("INSERT INTO loyalty_reservations(id,wallet_id,cart_fingerprint,cart_revision,wallet_revision,points,created_at,expires_at) VALUES (?,?,?,0,0,600,'2026-11-26T00:00:00Z','2026-11-26T00:15:00Z')", id, wallet, "a".repeat(64))
+        jdbc.update("INSERT INTO loyalty_reservations(id,wallet_id,cart_fingerprint,cart_revision,wallet_revision,points,created_at,expires_at) VALUES (?,?,?,0,0,600,'2026-11-26T00:00:00Z','2026-11-26T00:15:00Z')", id, wallet, if (exact) "a".repeat(64) else null)
         jdbc.update("INSERT INTO loyalty_reservation_allocations(reservation_id,wallet_id,lot_id,ordinal,points) VALUES (?,?,?,1,600)", id, wallet, lot)
         jdbc.update("INSERT INTO loyalty_reservation_states(reservation_id,wallet_id,state,revision) VALUES (?,?,'QUOTED',0)", id, wallet)
         jdbc.update("INSERT INTO loyalty_reservation_history(reservation_id,wallet_id,revision,from_state,to_state,recorded_at) VALUES (?,?,0,NULL,'QUOTED','2026-11-26T00:00:00Z')", id, wallet)

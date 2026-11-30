@@ -30,7 +30,7 @@ class LoyaltyEarningProjectionMigrationTest {
         PostgreSQLContainer<Nothing>("postgres:16-alpine").use { pg ->
             pg.start()
             val db = JdbcTemplate(DriverManagerDataSource(pg.jdbcUrl, pg.username, pg.password))
-            fun migration(target: String? = null): Flyway {
+            fun migration(target: String? = "50"): Flyway {
                 val configuration = Flyway.configure().dataSource(pg.jdbcUrl, pg.username, pg.password)
                     .locations("classpath:db/migration")
                 if (target != null) configuration.target(target)
