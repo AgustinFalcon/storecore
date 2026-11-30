@@ -20,10 +20,7 @@ enum class LoyaltyAuthorityInboxDisposition {
     PROCESSABLE, QUARANTINED, UNKNOWN;
     companion object { fun fromWire(raw: String?) = entries.firstOrNull { it.name == raw } ?: UNKNOWN }
 }
-enum class LoyaltyTerminalAuthorityReason {
-    NO_APPLICATION, CORRUPT_EVIDENCE, CORRELATION_MISMATCH, MONEY_MISMATCH, FUTURE_APPLICATION,
-    DUPLICATE_ACCREDITATION, COMPETING_ATTEMPT, FUNDED_REVERSAL, UNRESOLVED_INCIDENT, CONTRADICTORY_PAYMENT,
-}
+enum class LoyaltyTerminalAuthorityReason { NO_APPLICATION }
 
 internal data class LoyaltyTerminalApplication(val id: Long, val inboxId: Long, val attemptId: Long, val orderId: Long,
     val providerOrderId: String, val transition: LoyaltyCommercialTransition, val confirmed: LoyaltyMinorUnits,
@@ -53,7 +50,7 @@ class LoyaltyTerminalWitness internal constructor(
 sealed interface LoyaltyTerminalAuthority {
     class Accredited internal constructor(val witness: LoyaltyTerminalWitness) : LoyaltyTerminalAuthority
     class VerifiedUnpaid internal constructor(val witness: LoyaltyTerminalWitness) : LoyaltyTerminalAuthority
-    class Pending(val reason: LoyaltyTerminalAuthorityReason) : LoyaltyTerminalAuthority
+    class Pending internal constructor(val reason: LoyaltyTerminalAuthorityReason) : LoyaltyTerminalAuthority
     data object Unknown : LoyaltyTerminalAuthority
 }
 
