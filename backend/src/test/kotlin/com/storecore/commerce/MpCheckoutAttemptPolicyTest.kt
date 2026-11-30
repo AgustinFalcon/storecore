@@ -12,18 +12,59 @@ import java.util.UUID
 class MpCheckoutAttemptPolicyTest {
     @Test
     fun `start decision is closed and fails safely`() {
-        assertEquals(CheckoutAttemptStartDecision.CreateNew, MpCheckoutAttemptPolicy.start(null, false))
-        assertEquals(CheckoutAttemptStartDecision.RetryCreate, MpCheckoutAttemptPolicy.start(CheckoutAttemptState.CREATED, false))
-        assertEquals(CheckoutAttemptStartDecision.RetryCreate, MpCheckoutAttemptPolicy.start(CheckoutAttemptState.POSTING, false))
-        assertEquals(CheckoutAttemptStartDecision.RequireRecovery, MpCheckoutAttemptPolicy.start(CheckoutAttemptState.RECOVERY_REQUIRED, false))
-        assertEquals(CheckoutAttemptStartDecision.ReturnExistingUrl, MpCheckoutAttemptPolicy.start(CheckoutAttemptState.READY_FOR_REDIRECT, true))
-        assertEquals(CheckoutAttemptStartDecision.Blocked, MpCheckoutAttemptPolicy.start(CheckoutAttemptState.READY_FOR_REDIRECT, false))
-        assertEquals(CheckoutAttemptStartDecision.Blocked, MpCheckoutAttemptPolicy.start(CheckoutAttemptState.UNKNOWN, true))
-        assertEquals(CheckoutAttemptStartDecision.CreateNew, MpCheckoutAttemptPolicy.start(CheckoutAttemptState.TERMINAL_UNPAID_VERIFIED, false))
+        assertEquals(CheckoutAttemptStartDecision.CreateNew, MpCheckoutAttemptPolicy.start(null, false, unpaidRetryFenced = false))
+        assertEquals(CheckoutAttemptStartDecision.RetryCreate, MpCheckoutAttemptPolicy.start(CheckoutAttemptState.CREATED, false, unpaidRetryFenced = false))
+        assertEquals(CheckoutAttemptStartDecision.RetryCreate, MpCheckoutAttemptPolicy.start(CheckoutAttemptState.POSTING, false, unpaidRetryFenced = false))
+        assertEquals(CheckoutAttemptStartDecision.RequireRecovery, MpCheckoutAttemptPolicy.start(CheckoutAttemptState.RECOVERY_REQUIRED, false, unpaidRetryFenced = false))
+        assertEquals(CheckoutAttemptStartDecision.ReturnExistingUrl, MpCheckoutAttemptPolicy.start(CheckoutAttemptState.READY_FOR_REDIRECT, true, unpaidRetryFenced = false))
+        assertEquals(CheckoutAttemptStartDecision.Blocked, MpCheckoutAttemptPolicy.start(CheckoutAttemptState.READY_FOR_REDIRECT, false, unpaidRetryFenced = false))
+        assertEquals(CheckoutAttemptStartDecision.Blocked, MpCheckoutAttemptPolicy.start(CheckoutAttemptState.UNKNOWN, true, unpaidRetryFenced = false))
+        assertEquals(CheckoutAttemptStartDecision.CreateNew, MpCheckoutAttemptPolicy.start(CheckoutAttemptState.TERMINAL_UNPAID_VERIFIED, false, unpaidRetryFenced = false))
         assertTrue(CheckoutAttemptState.READY_FOR_REDIRECT.allowsRedirect)
         assertTrue(CheckoutAttemptState.AWAITING_RESULT.allowsRedirect)
         assertEquals(false, CheckoutAttemptState.QUARANTINED.allowsRedirect)
         assertEquals(false, CheckoutAttemptState.UNKNOWN.allowsRedirect)
+    }
+
+    @Test
+    fun `fenced order never starts replays or retries any attempt state`() {
+        CheckoutAttemptState.entries.forEach { state ->
+            listOf(true, false).forEach { allowlisted ->
+                assertEquals(
+                    CheckoutAttemptStartDecision.Blocked,
+                    MpCheckoutAttemptPolicy.start(state, allowlisted, unpaidRetryFenced = true),
+                    "$state allowlisted=$allowlisted",
+                )
+            }
+        }
+        assertEquals(CheckoutAttemptStartDecision.Blocked, MpCheckoutAttemptPolicy.start(null, false, unpaidRetryFenced = true))
+    }
+
+    @Test
+    fun `fenced order blocks a new proposal even after verified unpaid attempts`() {
+        val unpaid = snapshot(1, CheckoutAttemptState.TERMINAL_UNPAID_VERIFIED)
+        assertEquals(
+            ProposeAttemptDecision.Blocked(AttemptBlockReason.UNPAID_RETRY_FENCED),
+            MpCheckoutAttemptPolicy.propose(input(attemptNo = 2, existing = listOf(unpaid), unpaidRetryFenced = true)),
+        )
+        assertEquals(
+            ProposeAttemptDecision.Blocked(AttemptBlockReason.UNPAID_RETRY_FENCED),
+            MpCheckoutAttemptPolicy.propose(input(attemptNo = 1, unpaidRetryFenced = true)),
+        )
+        val retryKey = UUID.fromString("0c0ad1de-6b0b-4b0b-8a3d-5d1f6a8c1b11")
+        assertTrue(MpCheckoutAttemptPolicy.propose(input(attemptNo = 2, existing = listOf(unpaid), idempotencyKey = retryKey)) is ProposeAttemptDecision.Create)
+        assertEquals(
+            ProposeAttemptDecision.Blocked(AttemptBlockReason.UNPAID_RETRY_FENCED),
+            MpCheckoutAttemptPolicy.propose(input(attemptNo = 2, existing = listOf(unpaid), idempotencyKey = retryKey, unpaidRetryFenced = true)),
+        )
+    }
+
+    @Test
+    fun `fenced order forbids remote binding in every attempt state`() {
+        CheckoutAttemptState.entries.forEach { state ->
+            assertEquals(false, MpCheckoutAttemptPolicy.allowsRemoteBinding(state, unpaidRetryFenced = true), state.name)
+            assertEquals(state.allowsRemoteBinding, MpCheckoutAttemptPolicy.allowsRemoteBinding(state, unpaidRetryFenced = false), state.name)
+        }
     }
 
     @Test
@@ -235,7 +276,8 @@ class MpCheckoutAttemptPolicyTest {
         existing: List<CheckoutAttemptSnapshot> = emptyList(),
         financialAccredited: Boolean = false,
         idempotencyKey: UUID = key,
-    ) = ProposeAttemptInput(orderId, attemptNo, idempotencyKey, existing, financialAccredited)
+        unpaidRetryFenced: Boolean = false,
+    ) = ProposeAttemptInput(orderId, attemptNo, idempotencyKey, existing, financialAccredited, unpaidRetryFenced)
 
     private fun snapshot(attemptNo: Int, state: CheckoutAttemptState) = CheckoutAttemptSnapshot(
         orderId, attemptNo, MpCheckoutAttemptPolicy.externalReference(orderId, attemptNo), key, state,

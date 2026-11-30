@@ -678,6 +678,102 @@ class MpOrdersCheckoutIntegrationTest(
     }
 
     @Test
+    fun `fenced order refuses prepare and start without a new attempt or provider call`() {
+        val orderId = checkout("SKU-FENCE-${UUID.randomUUID()}")
+        val before = attemptRows(orderId)
+        val creates = Fakes.createRequests.size
+        insertUnpaidRetryFence(orderId)
+
+        val refusal = org.junit.jupiter.api.Assertions.assertThrows(com.storecore.commerce.application.CommerceValidation::class.java) {
+            attempts.prepare(orderId, UUID.randomUUID())
+        }
+        assertEquals("UNPAID_RETRY_FENCED", refusal.message)
+        assertEquals(null, attempts.startForLocalOrder(orderId))
+        assertEquals(before, attemptRows(orderId))
+        assertEquals(creates, Fakes.createRequests.size, "a fenced order must never reach the provider create port")
+    }
+
+    @Test
+    fun `fenced order cannot post bind or recover an in flight attempt`() {
+        val orderId = checkout("SKU-FENCE-INFLIGHT-${UUID.randomUUID()}")
+        val attemptId = jdbc.queryForObject("SELECT id FROM mp_checkout_attempts WHERE order_id=? ORDER BY attempt_no DESC LIMIT 1", Long::class.java, orderId)!!
+        val before = attemptRows(orderId)
+        val creates = Fakes.createRequests.size
+        val reference = jdbc.queryForObject("SELECT external_reference FROM mp_checkout_attempts WHERE id=?", String::class.java, attemptId)!!
+        val providerOrderId = "ORD-FENCED-${UUID.randomUUID()}"
+        insertUnpaidRetryFence(orderId)
+        Fakes.createResult.set(CreationObservation.VerifiedSuccess(providerOrderId, "https://www.mercadopago.com.ar/checkout/$providerOrderId"))
+        Fakes.searchResult.set(com.storecore.commerce.application.port.output.OfficialOrderSearchResult(listOf(candidate(providerOrderId, reference)), 1, true))
+        try {
+            val posted = attempts.postAndBind(attemptId)
+            assertEquals(null, posted["checkoutUrl"])
+            assertEquals(before.single().state, posted["state"])
+            val recovered = attempts.recover(attemptId)
+            assertEquals(null, recovered["checkoutUrl"])
+            assertEquals(before.single().state, recovered["state"])
+        } finally {
+            Fakes.createResult.set(null)
+            Fakes.searchResult.set(com.storecore.commerce.application.port.output.OfficialOrderSearchResult(emptyList(), 1, true))
+        }
+
+        assertEquals(before, attemptRows(orderId))
+        assertEquals(null, jdbc.queryForObject("SELECT provider_order_id FROM mp_checkout_attempts WHERE id=?", String::class.java, attemptId))
+        assertEquals(creates, Fakes.createRequests.size, "a fenced order must never reach the provider create port")
+    }
+
+    @Test
+    fun `fence inserted after a ready checkout stops url replay and rebind`() {
+        val sku = "SKU-FENCE-READY-${UUID.randomUUID()}"
+        val providerOrderId = "ORD-READY-${UUID.randomUUID()}"
+        val checkoutUrl = "https://www.mercadopago.com.ar/checkout/$providerOrderId"
+        Fakes.createResult.set(CreationObservation.VerifiedSuccess(providerOrderId, checkoutUrl))
+        val orderId = try { checkout(sku) } finally { Fakes.createResult.set(null) }
+        val attemptId = jdbc.queryForObject("SELECT id FROM mp_checkout_attempts WHERE order_id=?", Long::class.java, orderId)!!
+        assertEquals(checkoutUrl, attempts.startForLocalOrder(orderId))
+        val before = attemptRows(orderId)
+        val creates = Fakes.createRequests.size
+        insertUnpaidRetryFence(orderId)
+
+        assertEquals(null, attempts.startForLocalOrder(orderId), "a fenced order must not replay a checkout URL")
+        Fakes.createResult.set(CreationObservation.VerifiedSuccess(providerOrderId, checkoutUrl))
+        try {
+            assertEquals(null, attempts.postAndBind(attemptId)["checkoutUrl"])
+        } finally {
+            Fakes.createResult.set(null)
+        }
+        assertEquals(before, attemptRows(orderId))
+        assertEquals(creates, Fakes.createRequests.size)
+    }
+
+    private data class AttemptRow(val id: Long, val attemptNo: Int, val state: String, val providerOrderId: String?, val checkoutUrl: String?)
+
+    private fun attemptRows(orderId: Long): List<AttemptRow> = jdbc.query(
+        "SELECT id,attempt_no,state,provider_order_id,checkout_url FROM mp_checkout_attempts WHERE order_id=? ORDER BY attempt_no",
+        { rs, _ -> AttemptRow(rs.getLong("id"), rs.getInt("attempt_no"), rs.getString("state"), rs.getString("provider_order_id"), rs.getString("checkout_url")) },
+        orderId,
+    )
+
+    /**
+     * V49 only lets a fence exist after a rejected or cancelled application of a bound discounted order; that closed
+     * path is wired in E3-T3. These tests exercise the read side of the fence, so the row is seeded with replication
+     * triggers off on one dedicated connection.
+     */
+    private fun insertUnpaidRetryFence(orderId: Long) {
+        jdbc.dataSource!!.connection.use { connection ->
+            connection.createStatement().use { statement ->
+                statement.execute("SET session_replication_role = replica")
+                try {
+                    statement.executeUpdate(
+                        "INSERT INTO loyalty_unpaid_retry_fences(order_id,reservation_id,application_id) VALUES ($orderId,'${UUID.randomUUID()}',${900_000_000_000L + orderId})",
+                    )
+                } finally {
+                    statement.execute("SET session_replication_role = DEFAULT")
+                }
+            }
+        }
+    }
+
+    @Test
     fun `start already in flight cannot return a url after provider conflict quarantine`() {
         val sku = "SKU-INFLIGHT-${UUID.randomUUID()}"
         Fakes.throwOnCreate.set(true)
