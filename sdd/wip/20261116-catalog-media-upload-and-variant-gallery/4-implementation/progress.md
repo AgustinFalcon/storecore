@@ -13,7 +13,9 @@
 - Las reviews del head anterior `0c33f939` (Verify `46499165849` 7/7) pidieron
   cambios: un P2/P3 por el caso de padding WebP impar que nunca emitía un pad
   no nulo y un P3 por llamar exhaustivo a un barrido de truncado muestreado.
-  Se corrigieron en `e0a869b9` y `416e7b2a`. La review de arquitectura de ese
+  El fixture de padding impar se corrigió en `872f3a78`, la redacción del
+  barrido de truncado en `416e7b2a` y `e0a869b9` sólo restituyó el conteo de
+  78. La review de arquitectura de ese
   head quedó preservada en
   `sdd/reviews/20261130-sol-pr490-architecture-0c33f939-superseded.md`
   (`CHANGES_REQUIRED`, superada); la de seguridad no se persistió y sus

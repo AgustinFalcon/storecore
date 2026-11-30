@@ -25,7 +25,8 @@ sin P0–P3: `sdd/reviews/20261130-sol-pr490-architecture.md` y
 `sdd/reviews/20261130-sol-pr490-security.md`. Las reviews del head anterior
 `0c33f939` pidieron cambios (el caso de padding WebP impar no emitía un pad no
 nulo y el barrido de truncado se describía como exhaustivo siendo una muestra);
-ambos se corrigieron antes de este candidato.
+el fixture de padding impar se corrigió en `872f3a78` y la redacción del
+barrido de truncado en `416e7b2a`; `e0a869b9` sólo restituyó el conteo de 78.
 `MediaAdversarialCorpusTest` (78 pruebas, sólo pruebas en
 `backend/media-worker`) fija el motivo cerrado de rechazo de PNG/JPEG/WebP
 hostiles, polyglots, formatos ajenos y bombas. No cambia el engine, el
