@@ -38,4 +38,4 @@ This cut aligns the merged, non-operative E1/V48 foundation with the corrected P
 
 ## Remaining gates
 
-PCC-015E1A remains `in_progress`. Its hosted gates and the security review are green, but the architecture review's P3 on `Pending` and the unemitted reasons required PCC-015E1B. PR #488 merged that implementation as `6538b39` with Verify 7/7, but no two real exact-head reviews are verifiable for its head; E1/E1A/E1B stay open until those reviews and the documentary closeout exist. PCC-015E2 may be reviewed only as dormant implementation; no projection may run before E3 installs the `accredit` and `terminateUnpaid` guards.
+PCC-015E1A is closed retrospectively for its dormant scope. PR #488 merged the required E1B seal as `6538b39`; its PR and post-merge Verify were 7/7, and two independent cumulative reviews approved master `fe7b31e` with no P0-P3. The durable record is `pcc-015e1-hosted-closeout-20261130.md`. No projection may run before E3 installs the `accredit` and `terminateUnpaid` guards and a later activation gate grants the capability.
