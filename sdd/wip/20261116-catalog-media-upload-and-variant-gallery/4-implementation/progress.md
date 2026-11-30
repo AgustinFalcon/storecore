@@ -2,7 +2,7 @@
 
 ## 2026-11-30 — MEDIA-NORMALIZE-004 corpus adversarial en validación
 
-- `MediaAdversarialCorpusTest` (`backend/media-worker`, 78 pruebas) fija el
+- `MediaAdversarialCorpusTest` (`backend/media-worker`, 79 pruebas) fija el
   motivo cerrado de rechazo exacto para PNG, JPEG y WebP hostiles: CRC y
   framing rotos, IHDR/SOF imposibles, APNG/ANIM/ANMF/MPF, bombas de
   dimensiones (`INVALID_DIMENSIONS`, `PIXEL_LIMIT_EXCEEDED`), de metadata y

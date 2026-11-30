@@ -242,7 +242,7 @@ class MediaAdversarialCorpusTest {
             Case("RIFF size 2^32-1", vp8l.copyOf().also { Webp.putLe32(it, 4, 0xffff_ffffL) }, corrupt),
             Case("file followed by a ZIP", vp8l + zipBytes(), MediaNormalizationRejectReason.TRAILING_DATA),
             Case("odd chunk with non-zero padding", Webp.riff(
-                Webp.chunk("VP8L", Webp.vp8lHeader(320, 320) + byteArrayOf(0), padding = 0x41),
+                Webp.chunk("VP8L", Webp.vp8lHeader(320, 320), padding = 0x41),
             ), corrupt),
             Case("unknown chunk", Webp.riff(Webp.chunk("VP8L", Webp.vp8lHeader(320, 320)) + Webp.chunk("JUNK", ByteArray(4))), corrupt),
             Case("VP8X reserved flag set", Webp.riff(Webp.chunk("VP8X", Webp.vp8x(flags = 0x01, 320, 320)) + Webp.chunk("VP8L", Webp.vp8lHeader(320, 320))), corrupt),
