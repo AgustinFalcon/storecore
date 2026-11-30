@@ -10,8 +10,9 @@
   (`TRAILING_DATA`) y formatos ajenos (GIF, BMP, TIFF, SVG, HTML, PDF, ZIP,
   ELF).
 - También prueba que metadata activa (`<script>`) no sobrevive a la
-  normalización, que cualquier prefijo propio de un contenedor legal se
-  rechaza, que 360 mutaciones de byte con semilla fija nunca salen del
+  normalización, que un muestreo de prefijos propios de un contenedor legal
+  (paso 211 más los últimos 64 largos) se rechaza, que 360 mutaciones de
+  byte con semilla fija nunca salen del
   espacio de resultados cerrado ni producen una salida que no vuelva a pasar
   el preflight estricto, y que el digest/tamaño del request se verifica antes
   de parsear.

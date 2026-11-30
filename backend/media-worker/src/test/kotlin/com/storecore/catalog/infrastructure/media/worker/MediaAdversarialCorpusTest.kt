@@ -85,7 +85,7 @@ class MediaAdversarialCorpusTest {
     }
 
     @Test
-    fun `every proper prefix of a legal container is rejected`() {
+    fun `sampled proper prefixes of a legal container are rejected`() {
         val inputs = mapOf(
             "png" to MediaWorkerTestFixtures.golden("input-alpha.png"),
             "jpeg" to MediaWorkerTestFixtures.golden("input-jpeg.jpg"),
