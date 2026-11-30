@@ -59,6 +59,7 @@ class LoyaltyEarningProjectionMigrationTest {
             reconciliationClosure(db)
             writerRollback(db)
             canonicalAndUnicodeParity(db)
+            providerIdentityAdmission(db)
             shadowing(db)
             exclusionCases(db)
             financialIncidentAdmission(db)
@@ -410,6 +411,24 @@ class LoyaltyEarningProjectionMigrationTest {
             connection.rollback()
         }
     }
+
+    private fun providerIdentityAdmission(db: JdbcTemplate) {
+        val provider = "\u00a0"
+        val order = historicalOutcome(db, scaffold = false, providerOrderId = provider)
+
+        val result = project(db, UUID.randomUUID(), order, application(db, order))
+        assertEquals("AUTHORITY_UNAVAILABLE", result["receipt"]["snapshot"]["reconciliation"].asText())
+        assertNoProjection(db, order)
+        assertEquals(
+            0,
+            db.queryForObject(
+                "SELECT count(*) FROM loyalty_wallets WHERE customer_id=(SELECT customer_id FROM orders WHERE id=?)",
+                Int::class.java,
+                order
+            )
+        )
+    }
+
     private fun assertNoProjection(db:JdbcTemplate,order:Long) {
         assertEquals(0,db.queryForObject("SELECT count(*) FROM loyalty_earning_projections WHERE order_id=?",Int::class.java,order))
         assertEquals(0,db.queryForObject("SELECT count(*) FROM loyalty_source_applications WHERE source_type='PAYMENT_ACCREDITATION' AND source_id=?",Int::class.java,order.toString()))
@@ -556,7 +575,7 @@ class LoyaltyEarningProjectionMigrationTest {
     }
 
     private fun historicalOutcome(db: JdbcTemplate, zero: Boolean = false, commitAuthority: Boolean = true, operational: Boolean = false, scaffold:Boolean=true, unavailable:Boolean=false,
-                                  sourceReference:String="recovery", existingCustomer:Long?=null): Long {
+                                  sourceReference:String="recovery", existingCustomer:Long?=null, providerOrderId:String?=null): Long {
         val earning = if (zero) 0L else 100000L
         val classification = if (zero) "OUTLET" else "STANDARD"
         val customer=existingCustomer ?: db.queryForObject("INSERT INTO customers(email,password_hash,first_name,last_name) VALUES (?,'\$argon2id\$fixture','Recovery','Customer') RETURNING id",Long::class.java,"${UUID.randomUUID()}@example.test")!!
@@ -579,7 +598,7 @@ class LoyaltyEarningProjectionMigrationTest {
                 tx.update("INSERT INTO loyalty_order_snapshots(order_id,payment_id,cart_fingerprint,policy_version,availability,net_subtotal_minor,shipping_minor,total_minor,discount_minor,final_earning_minor,recorded_at) VALUES (?,?,?,'loyalty-policy-v1','AVAILABLE',100000,0,100000,0,?,'2026-11-28T00:00:00Z')",order,payment,"b".repeat(64),earning)
                 tx.update("INSERT INTO loyalty_order_lines(order_id,order_item_id,cart_item_id,variant_id,profile_id,profile_revision,quantity,original_unit_minor,effective_unit_minor,gross_minor,merchandise_minor,excluded_tax_minor,eligible_minor,allocated_discount_minor,payable_minor,final_earning_minor,classification,existing_discount_state) VALUES (?,?,1,?,?,1,1,100000,100000,100000,100000,0,?,0,100000,?,?,'NONE')",order,item,variant,profile,earning,earning,classification)
             }
-            val provider=UUID.randomUUID().toString()
+            val provider=providerOrderId ?: UUID.randomUUID().toString()
             val attempt=tx.queryForObject("INSERT INTO mp_checkout_attempts(order_id,payment_id,attempt_no,external_reference,idempotency_key,request_hash,amount,currency,snapshot,provider_order_id,state) VALUES (?,?,1,?,?,?,1000,'ARS','{}',?,'ACCREDITED') RETURNING id",Long::class.java,order,payment,UUID.randomUUID().toString(),UUID.randomUUID(),"c".repeat(64),provider)!!
             val inbox=tx.queryForObject("INSERT INTO mp_order_notification_inbox(raw_topic,query_data_id,provider_order_id_candidate,x_request_id,signature_version,signature_result,envelope_redacted,disposition) VALUES ('order',?,?,?,'v1','ACCEPTED','{}','PROCESSABLE') RETURNING id",Long::class.java,provider,provider,UUID.randomUUID().toString())!!
             val application=tx.queryForObject("INSERT INTO mp_order_commercial_applications(inbox_id,attempt_id,order_id,provider_order_id,transition,confirmed_amount,confirmed_currency,applied_at) VALUES (?,?,?,?,'PAYMENT_ACCREDITED',1000,'ARS','2026-11-28T00:00:00.500Z') RETURNING id",Long::class.java,inbox,attempt,order,provider)!!

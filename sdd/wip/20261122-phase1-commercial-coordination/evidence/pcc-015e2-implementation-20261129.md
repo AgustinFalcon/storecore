@@ -40,6 +40,20 @@ V50 was then corrected to allow the recognized stock-only incident, block unreso
 
 The definitive full backend regression ran after every correction with `mvn -B test`: `BUILD SUCCESS`, 1,086 tests, 0 failures, 0 errors, 9 skipped, total 33:21. Expected rollback-fixture stack traces were asserted by their tests and did not produce Maven errors.
 
+## Exact-head review correction and final rerun
+
+Two fresh exact-head GPT-6.1 Sol reviewers independently inspected candidate `e5eb0f6d98e7d6fe35d394dc93503f0000865e72` and agreed on one additional P2 before publication: V50 compared the provider identity across application, attempt and inbox but did not reject an identity made only of Unicode whitespace. The closed Kotlin translator rejects the same evidence as `Unknown`, so SQL could otherwise issue points from authority that the domain classifies as corrupt.
+
+The first attempted regression was discarded as evidence because its fixture tried to mutate the immutable notification inbox and failed during setup. The corrected fixture creates the application, attempt and inbox with U+00A0 from the start. With production unchanged, the narrow command
+
+`mvn -B '-Dtest=LoyaltyEarningProjectionMigrationTest' test`
+
+then produced the intended RED on clean, V48 and V49 paths: 3 tests, 3 assertion failures, 0 errors; each expected `AUTHORITY_UNAVAILABLE` but observed the credited snapshot with no reconciliation value. V50 was corrected at its single persisted boundary to match the closed Kotlin translator: PostgreSQL `TEXT` supplies valid UTF-8, while the writer now rejects control characters, more than 128 characters and identities containing only the explicit Kotlin whitespace codepoint set. Equality correlation remains unchanged.
+
+Repeating the narrow command produced GREEN: 3 tests, 0 failures, 0 errors, 0 skipped, total 02:40. The complete focused E2 gate then produced GREEN: 24 tests, 0 failures, 0 errors, 0 skipped, total 02:46.
+
+The final `mvn -B test` process completed after the correction. Its console session detached during context compaction, so no synthetic Maven footer is claimed. The 187 new Surefire XML reports written from 2026-11-29 19:39:51 through 20:10:24 aggregate to exactly 1,086 tests, 0 failures, 0 errors and 9 skipped. No Java process from that run remained afterward; Testcontainers was managed by Ryuk.
+
 ## Remaining gates
 
 The task remains open until two fresh exact-head reviews, hosted Verify, merge and post-merge Verify. Projection invocation remains forbidden until E3 guards and a later explicit activation cut.
