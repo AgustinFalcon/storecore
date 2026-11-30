@@ -37,7 +37,7 @@ BEGIN
     AND ((NEW.kind='ISSUE' AND l.ledger_id=e.id AND NEW.points=l.issued)
      OR (NEW.kind='REVERSE' AND e.movement='MANUAL_ADJUSTMENT' AND e.direction='DEBIT')
      OR (NEW.kind='EXPIRE' AND e.movement='EXPIRE' AND NEW.recorded_at>=l.expires_at)
-     OR (NEW.kind='REDEEM' AND e.movement='REDEEM' AND NEW.recorded_at<l.expires_at))) THEN
+     OR (NEW.kind='REDEEM' AND e.movement='REDEEM'))) THEN
    RAISE EXCEPTION 'loyalty allocation evidence mismatch' USING ERRCODE='23514'; END IF;
  ELSIF TG_TABLE_NAME='loyalty_audit' THEN
   IF NOT EXISTS(SELECT 1 FROM public.loyalty_command_bindings b JOIN public.loyalty_command_receipts r ON r.command_id=b.command_id

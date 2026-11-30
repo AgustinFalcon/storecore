@@ -226,6 +226,18 @@ class LoyaltyBoundTerminalSettlementSchemaTest {
             val ledger = tx.queryForObject("INSERT INTO loyalty_ledger(wallet_id,source_application_id,movement,points,recorded_at) VALUES (?,?,'EXPIRE',600,'2027-12-01T00:00:00Z') RETURNING id", Long::class.java, onExpiry.wallet, source)!!
             assertSqlState("23514") { tx.update("INSERT INTO loyalty_allocation_events(id,wallet_id,lot_id,ledger_id,kind,points,recorded_at) VALUES (?,?,?,?,'REDEEM',600,'2027-12-01T00:00:00Z')", UUID.randomUUID(), onExpiry.wallet, onExpiry.lot, ledger) }
         }
+        val lateSettlement = bound(db)
+        val late = "2027-12-01T00:00:00Z"
+        inTx(db) { tx ->
+            advance(tx, lateSettlement, "COMMITTED", 2, "PAYMENT_PENDING", late)
+            val source = UUID.randomUUID()
+            tx.update("INSERT INTO loyalty_source_applications(id,wallet_id,source_type,source_id,policy_version,points,accepted_at) VALUES (?,?,'REDEMPTION',?,'loyalty-policy-v1',600,?::timestamptz)", source, lateSettlement.wallet, lateSettlement.reservation.toString(), late)
+            val ledger = tx.queryForObject("INSERT INTO loyalty_ledger(wallet_id,source_application_id,movement,points,recorded_at) VALUES (?,?,'REDEEM',600,?::timestamptz) RETURNING id", Long::class.java, lateSettlement.wallet, source, late)!!
+            tx.update("INSERT INTO loyalty_allocation_events(id,wallet_id,lot_id,ledger_id,kind,points,recorded_at) VALUES (?,?,?,?,'REDEEM',600,?::timestamptz)", UUID.randomUUID(), lateSettlement.wallet, lateSettlement.lot, ledger, late)
+            tx.update("UPDATE loyalty_lot_partitions SET held=held-600,redeemed=redeemed+600 WHERE lot_id=?", lateSettlement.lot)
+        }
+        assertEquals("COMMITTED", state(db, lateSettlement))
+
         val projectionOnly = bound(db)
         assertEquals("23514", commitSqlState(db) { tx ->
             tx.update("UPDATE loyalty_lot_partitions SET held=held-600,redeemed=redeemed+600 WHERE lot_id=?", projectionOnly.lot)
