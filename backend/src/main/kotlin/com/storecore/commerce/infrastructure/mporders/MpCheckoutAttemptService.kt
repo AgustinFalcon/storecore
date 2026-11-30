@@ -43,10 +43,12 @@ class MpCheckoutAttemptService(
     private val mapper: ObjectMapper,
 ) {
     fun startForLocalOrder(orderId: Long): String? {
-        val existing = selectLatestAttempt(orderId)
+        val latest = selectLatestAttempt(orderId)
+        val existing = latest.attempt
         val decision = MpCheckoutAttemptPolicy.start(
             existing?.state,
             existing?.checkoutUrl?.let(properties::allowlistedCheckoutUrl) == true,
+            latest.unpaidRetryFenced,
         )
         if (decision == CheckoutAttemptStartDecision.ReturnExistingUrl) return existing?.checkoutUrl
         if (decision == CheckoutAttemptStartDecision.RequireRecovery || decision == CheckoutAttemptStartDecision.Blocked) return null
@@ -64,15 +66,17 @@ class MpCheckoutAttemptService(
         return url?.takeIf { properties.allowlistedCheckoutUrl(it) }
     }
 
-    private fun selectLatestAttempt(orderId: Long): ExistingAttempt? = transactions.execute {
+    private fun selectLatestAttempt(orderId: Long): LatestAttempt = transactions.execute {
         jdbc.query("SELECT id FROM orders WHERE id=? FOR UPDATE", { rs, _ -> rs.getLong(1) }, orderId)
             .singleOrNull() ?: throw CommerceValidation("ORDER_NOT_FOUND")
-        jdbc.query(
+        val fenced = unpaidRetryFenced(orderId)
+        val attempt = jdbc.query(
             "SELECT id,state,checkout_url FROM mp_checkout_attempts WHERE order_id=? ORDER BY attempt_no DESC LIMIT 1",
             { rs, _ -> ExistingAttempt(rs.getLong("id"), CheckoutAttemptState.fromWire(rs.getString("state")), rs.getString("checkout_url")) },
             orderId,
         ).singleOrNull()
-    }
+        LatestAttempt(attempt, fenced)
+    } ?: throw CommerceValidation("ATTEMPT_LOOKUP_FAILED")
 
     fun prepare(orderId: Long, idempotencyKey: UUID): Long {
         if (!commands.configured() && properties.adapterMode != MpOrdersAdapterMode.FAKE) throw CommerceValidation("MP_ORDERS_UNCONFIGURED")
@@ -105,6 +109,7 @@ class MpCheckoutAttemptService(
                     idempotencyKey = idempotencyKey,
                     existingAttempts = existing,
                     financialAccredited = order.paymentStatus == PaymentStatus.APPROVED || order.paymentStatus == PaymentStatus.UNKNOWN,
+                    unpaidRetryFenced = unpaidRetryFenced(orderId),
                 ),
             )
             val snapshot = when (decision) {
@@ -136,10 +141,13 @@ class MpCheckoutAttemptService(
     fun postAndBind(attemptId: Long): Map<String, Any?> {
         val attempt = load(attemptId)
         if (!commands.configured() && properties.adapterMode != MpOrdersAdapterMode.FAKE) throw CommerceValidation("MP_ORDERS_UNCONFIGURED")
-        transactions.execute {
-            lockAttemptOrder(attemptId)
+        val fencedState = transactions.execute {
+            val orderId = lockAttemptOrder(attemptId)
+            if (unpaidRetryFenced(orderId)) return@execute currentState(attemptId)
             jdbc.update("UPDATE mp_checkout_attempts SET state='POSTING',updated_at=now() WHERE id=? AND state IN ('CREATED','POSTING')", attemptId)
+            null
         }
+        if (fencedState != null) return mapOf("state" to fencedState.name, "checkoutUrl" to null)
         val observation = commands.create(
             OfficialOrderCreateRequest(attempt.idempotencyKey, attempt.externalReference, attempt.amount, attempt.currency, attempt.requestHash),
         )
@@ -160,6 +168,11 @@ class MpCheckoutAttemptService(
 
     fun recover(attemptId: Long): Map<String, Any?> {
         val attempt = load(attemptId)
+        val fencedState = transactions.execute {
+            val orderId = lockAttemptOrder(attemptId)
+            if (unpaidRetryFenced(orderId)) currentState(attemptId) else null
+        }
+        if (fencedState != null) return mapOf("state" to fencedState.name, "checkoutUrl" to null)
         val queriedAt = jdbc.queryForObject("SELECT clock_timestamp()", OffsetDateTime::class.java)!!.toInstant()
         val window = SearchWindow(attempt.createdAt.minus(Duration.ofMinutes(5)), queriedAt.plus(Duration.ofMinutes(5)), queriedAt)
         val result = commands.search(
@@ -190,9 +203,9 @@ class MpCheckoutAttemptService(
 
     private fun bind(attemptId: Long, providerOrderId: String, checkoutUrl: String?): Map<String, Any?> {
         return transactions.execute {
-            lockAttemptOrder(attemptId)
+            val fenced = unpaidRetryFenced(lockAttemptOrder(attemptId))
             val current = jdbc.query("SELECT provider_order_id,state,checkout_url FROM mp_checkout_attempts WHERE id=? FOR UPDATE", { rs, _ -> Triple(rs.getString("provider_order_id"), CheckoutAttemptState.fromWire(rs.getString("state")), rs.getString("checkout_url")) }, attemptId).singleOrNull() ?: throw CommerceValidation("ATTEMPT_NOT_FOUND")
-            if (!current.second.allowsRemoteBinding) return@execute mapOf("state" to current.second.name, "providerOrderId" to current.first, "checkoutUrl" to null)
+            if (!MpCheckoutAttemptPolicy.allowsRemoteBinding(current.second, fenced)) return@execute mapOf("state" to current.second.name, "providerOrderId" to current.first, "checkoutUrl" to null)
             when (val decision = MpCheckoutAttemptPolicy.bind(current.first, providerOrderId)) {
                 is BindDecision.Bind, is BindDecision.Replay -> {
                     val url = checkoutUrl ?: jdbc.queryForObject("SELECT checkout_url FROM mp_checkout_attempts WHERE id=?", String::class.java, attemptId)
@@ -264,10 +277,18 @@ class MpCheckoutAttemptService(
             RecoveryDisposition.QUARANTINE -> "QUARANTINED"
         }
 
-    private fun lockAttemptOrder(attemptId: Long) {
+    private fun lockAttemptOrder(attemptId: Long): Long {
         val orderId = jdbc.query("SELECT order_id FROM mp_checkout_attempts WHERE id=?", { rs, _ -> rs.getLong("order_id") }, attemptId).singleOrNull() ?: throw CommerceValidation("ATTEMPT_NOT_FOUND")
         jdbc.query("SELECT id FROM orders WHERE id=? FOR UPDATE", { rs, _ -> rs.getLong("id") }, orderId)
+        return orderId
     }
+
+    /** Must run inside the transaction that already holds the order row lock. */
+    private fun unpaidRetryFenced(orderId: Long): Boolean =
+        jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM loyalty_unpaid_retry_fences WHERE order_id=?)", Boolean::class.java, orderId) == true
+
+    private fun currentState(attemptId: Long): CheckoutAttemptState =
+        CheckoutAttemptState.fromWire(jdbc.queryForObject("SELECT state FROM mp_checkout_attempts WHERE id=?", String::class.java, attemptId))
 
     private fun load(attemptId: Long): StoredAttempt = jdbc.query(
         "SELECT id,order_id,external_reference,idempotency_key,request_hash,amount,currency,created_at FROM mp_checkout_attempts WHERE id=?",
@@ -303,4 +324,6 @@ class MpCheckoutAttemptService(
     )
 
     private data class ExistingAttempt(val id: Long, val state: CheckoutAttemptState, val checkoutUrl: String?)
+
+    private data class LatestAttempt(val attempt: ExistingAttempt?, val unpaidRetryFenced: Boolean)
 }

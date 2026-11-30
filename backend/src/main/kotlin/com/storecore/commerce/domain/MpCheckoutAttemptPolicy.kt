@@ -30,6 +30,7 @@ object MpCheckoutAttemptPolicy {
             return ProposeAttemptDecision.Invalid("snapshot_contains_multiple_active_attempts")
         }
         if (input.financialAccredited) return ProposeAttemptDecision.Blocked(AttemptBlockReason.FINANCIAL_ACCREDITED)
+        if (input.unpaidRetryFenced) return ProposeAttemptDecision.Blocked(AttemptBlockReason.UNPAID_RETRY_FENCED)
         val reference = externalReference(input.orderId, input.attemptNo)
         val sameNumber = input.existingAttempts.firstOrNull { it.attemptNo == input.attemptNo }
         if (sameNumber != null) {
@@ -116,7 +117,12 @@ object MpCheckoutAttemptPolicy {
         }
     }
 
-    fun start(state: CheckoutAttemptState?, hasAllowlistedCheckoutUrl: Boolean): CheckoutAttemptStartDecision {
+    /** A fenced order has a recorded unpaid terminal outcome: no attempt may start, retry, replay a URL or bind. */
+    fun allowsRemoteBinding(state: CheckoutAttemptState, unpaidRetryFenced: Boolean): Boolean =
+        !unpaidRetryFenced && state.allowsRemoteBinding
+
+    fun start(state: CheckoutAttemptState?, hasAllowlistedCheckoutUrl: Boolean, unpaidRetryFenced: Boolean): CheckoutAttemptStartDecision {
+        if (unpaidRetryFenced) return CheckoutAttemptStartDecision.Blocked
         if (state == null) return CheckoutAttemptStartDecision.CreateNew
         if (hasAllowlistedCheckoutUrl && state in setOf(CheckoutAttemptState.READY_FOR_REDIRECT, CheckoutAttemptState.AWAITING_RESULT)) {
             return CheckoutAttemptStartDecision.ReturnExistingUrl
@@ -150,6 +156,8 @@ data class ProposeAttemptInput(
     val existingAttempts: List<CheckoutAttemptSnapshot>,
     /** Financial fact supplied by the caller, including a PAID_STOCK_REVIEW case. */
     val financialAccredited: Boolean,
+    /** Durable fence read under the order lock; supplied explicitly so no caller can omit it. */
+    val unpaidRetryFenced: Boolean,
 )
 
 data class CheckoutAttemptSnapshot(
@@ -179,6 +187,7 @@ enum class CheckoutAttemptState(val blocksAnotherAttempt: Boolean) {
 enum class AttemptBlockReason {
     ACTIVE_ATTEMPT_EXISTS,
     FINANCIAL_ACCREDITED,
+    UNPAID_RETRY_FENCED,
     ATTEMPT_NUMBER_ALREADY_USED,
     ATTEMPT_NUMBER_NOT_INCREASING,
     IDEMPOTENCY_KEY_ALREADY_USED,
