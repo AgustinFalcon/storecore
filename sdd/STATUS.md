@@ -14,18 +14,24 @@ PCC-015E20 y PCC-015E2 quedan `completed` exclusivamente para la proyección V50
 
 PCC-015D3 queda `completed` con evidencia en `evidence/pcc-015d3-hosted-closeout-20261128.md` (PR #475, `4b64746`). La corrección de recibos reales vive en `evidence/pcc-015d3-review-receipts-correction-20261128.md`. Entregó el borde estricto de checkout: `loyaltyReservation` nullable exacto, adopción CSRF 409 por realm y generación, selección Angular cerrada y recuperación durable. PR #471 se mergeó en `4e91ab8` con head `9a6f25a`; las revisiones del head mergeado son manual-equivalent y no cuentan como revisión real. La revisión real de `eebc3bb` tenía un P2 que se corrigió en PR #473 (`caa839a`, Verify 7/7, dos revisiones grok-4.7-medium-fast APPROVED sin P0-P3). `34a78da` tiene revisión dirigida real sin P0-P3. PCC-015E0 se cerró posteriormente mediante el contrato corregido de PR #485; E1/E1A/E1B cerraron después para su alcance dormante en `evidence/pcc-015e1-hosted-closeout-20261130.md`. PCC-015D, PCC-015E, PCC-015F, PCC-016, PCC-017 y PCC-018 siguen abiertos. No hay activación de proveedor, scheduler ni despliegue.
 
-## En implementación — 2026-11-30, MEDIA-NORMALIZE-004 corpus adversarial candidato
+## Master vigente — 2026-11-30, MEDIA-NORMALIZE-004 corpus adversarial PR #490
 
-Candidato local: `MediaAdversarialCorpusTest` en `backend/media-worker` agrega
-un corpus adversarial determinista (PNG/JPEG/WebP hostiles con padding
-impar WebP no nulo, formatos ajenos,
-polyglots con ZIP/HTML, bombas de dimensiones/píxeles/metadata/segmentos,
-barrido de truncado y mutación con semilla fija). Es sólo pruebas: no cambia
-el engine, el preflight, el broker ni la factory. La evidencia hospedada
-exact-head y las dos reviews siguen pendientes, y el GATE de
-`MEDIA-NORMALIZE-004` también exige el harness Linux real de `003B-4C`, por lo
-que `MEDIA-NORMALIZE-004` sigue `[ ]`. `003B-4B-3`, `003B-4B-4`, `003B-4C`,
-`003B-4`, TASK-005 y #7 siguen abiertos. No hay HTTP de media.
+`master 9d8c8fb2da1a4aedd252fe4f9c0c32f5500b93d6` integra PR #490. Su
+candidato exacto `416e7b2a57cc8d310901017defbc01d4015ed11c` (base
+`3a808637983ee21df30c3d727bcc2a7c7e81a67e`) pasó Verify `46512910436` 7/7,
+incluido `media-broker-pid1`. Dos reviews independientes
+grok-4.7-medium-fast (sustituto autorizado de gpt-5.6-sol-medium) aprobaron
+sin P0–P3: `sdd/reviews/20261130-sol-pr490-architecture.md` y
+`sdd/reviews/20261130-sol-pr490-security.md`. Las reviews del head anterior
+`0c33f939` pidieron cambios (el caso de padding WebP impar no emitía un pad no
+nulo y el barrido de truncado se describía como exhaustivo siendo una muestra);
+ambos se corrigieron antes de este candidato.
+`MediaAdversarialCorpusTest` (78 pruebas, sólo pruebas en
+`backend/media-worker`) fija el motivo cerrado de rechazo de PNG/JPEG/WebP
+hostiles, polyglots, formatos ajenos y bombas. No cambia el engine, el
+preflight, el broker ni la factory. `MEDIA-NORMALIZE-004` sigue `[ ]`: su GATE
+también exige el harness Linux real de `003B-4C`. `003B-4B-3`, `003B-4B-4`,
+`003B-4C`, `003B-4`, TASK-005 y #7 siguen abiertos. No hay HTTP de media.
 
 ## En implementación — 2026-11-28, TASK-003 cerrado
 
