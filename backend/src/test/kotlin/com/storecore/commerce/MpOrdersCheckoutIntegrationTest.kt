@@ -803,6 +803,84 @@ class MpOrdersCheckoutIntegrationTest(
         assertEquals(creates, Fakes.createRequests.size)
     }
 
+    @Test
+    fun `quarantined attempt admits no provider create when post loses the precheck race`() {
+        val orderId = checkout("SKU-STALE-CREATE-${UUID.randomUUID()}")
+        val attemptId = latestAttemptId(orderId)
+        jdbc.update("UPDATE mp_checkout_attempts SET state='QUARANTINED' WHERE id=?", attemptId)
+        val before = attemptRows(orderId)
+        val creates = Fakes.createRequests.size
+
+        val posted = attempts.postAndBind(attemptId)
+
+        assertEquals("QUARANTINED", posted["state"])
+        assertEquals(null, posted["checkoutUrl"])
+        assertEquals(creates, Fakes.createRequests.size, "a zero-row create admission must never reach the provider create port")
+        assertEquals(before, attemptRows(orderId))
+    }
+
+    @Test
+    fun `quarantined attempt performs no remote search when recover loses the admission race`() {
+        val orderId = checkout("SKU-STALE-SEARCH-${UUID.randomUUID()}")
+        val attemptId = latestAttemptId(orderId)
+        jdbc.update("UPDATE mp_checkout_attempts SET state='QUARANTINED' WHERE id=?", attemptId)
+        val before = attemptRows(orderId)
+        val searches = Fakes.searchRequests.size
+
+        val recovered = attempts.recover(attemptId)
+
+        assertEquals("QUARANTINED", recovered["state"])
+        assertEquals(searches, Fakes.searchRequests.size, "a zero-row recovery admission must never reach the provider search port")
+        assertEquals(before, attemptRows(orderId))
+    }
+
+    @Test
+    fun `in flight recover search withholds cached url and refuses concurrent create admission`() {
+        val sku = "SKU-INFLIGHT-${UUID.randomUUID()}"
+        val providerOrderId = "ORD-INFLIGHT-${UUID.randomUUID()}"
+        val checkoutUrl = "https://www.mercadopago.com.ar/checkout/$providerOrderId"
+        Fakes.createResult.set(CreationObservation.VerifiedSuccess(providerOrderId, checkoutUrl))
+        val orderId = try { checkout(sku) } finally { Fakes.createResult.set(null) }
+        val attemptId = latestAttemptId(orderId)
+        assertEquals(checkoutUrl, attempts.startForLocalOrder(orderId))
+        val creates = Fakes.createRequests.size
+        val stateDuringSearch = AtomicReference<String?>(null)
+        val urlDuringSearch = AtomicReference<String?>("unset")
+        val postDuringSearch = AtomicReference<Map<String, Any?>?>(null)
+        Fakes.searchHandler.set({ _: OfficialOrderSearchQuery ->
+            stateDuringSearch.set(jdbc.queryForObject("SELECT state FROM mp_checkout_attempts WHERE id=?", String::class.java, attemptId))
+            urlDuringSearch.set(attempts.startForLocalOrder(orderId))
+            postDuringSearch.set(attempts.postAndBind(attemptId))
+            com.storecore.commerce.application.port.output.OfficialOrderSearchResult(emptyList(), 1, true)
+        })
+        try {
+            attempts.recover(attemptId)
+        } finally {
+            Fakes.searchHandler.set(null)
+        }
+
+        assertEquals("RECOVERY_REQUIRED", stateDuringSearch.get(), "recovery must be admitted before the remote search")
+        assertEquals(null, urlDuringSearch.get(), "an in-flight recovery must not republish the cached checkout url")
+        assertEquals(null, postDuringSearch.get()?.get("checkoutUrl"))
+        assertEquals(creates, Fakes.createRequests.size, "an in-flight recovery must refuse create admission")
+    }
+
+    @Test
+    fun `search marker left by a crashed recovery is never retried as create`() {
+        val orderId = checkout("SKU-CRASH-MARKER-${UUID.randomUUID()}")
+        val attemptId = latestAttemptId(orderId)
+        jdbc.update("UPDATE mp_checkout_attempts SET state='RECOVERY_REQUIRED', error_sanitized='RECOVER_SEARCH_IN_FLIGHT' WHERE id=?", attemptId)
+        val creates = Fakes.createRequests.size
+
+        assertEquals(null, attempts.startForLocalOrder(orderId))
+        assertEquals(null, attempts.postAndBind(attemptId)["checkoutUrl"])
+
+        assertEquals(creates, Fakes.createRequests.size, "a crashed search marker must require recovery, not a second provider create")
+    }
+
+    private fun latestAttemptId(orderId: Long): Long =
+        jdbc.queryForObject("SELECT id FROM mp_checkout_attempts WHERE order_id=? ORDER BY attempt_no DESC LIMIT 1", Long::class.java, orderId)!!
+
     private data class AttemptRow(val id: Long, val attemptNo: Int, val state: String, val providerOrderId: String?, val checkoutUrl: String?)
 
     private fun attemptRows(orderId: Long): List<AttemptRow> = jdbc.query(
@@ -1946,7 +2024,11 @@ class MpOrdersCheckoutIntegrationTest(
                 createHandler.get()?.let { return it(request) }
                 return createResult.get() ?: CreationObservation.Timeout
             }
-            override fun search(query: OfficialOrderSearchQuery) = searchResult.get()
+            override fun search(query: OfficialOrderSearchQuery): com.storecore.commerce.application.port.output.OfficialOrderSearchResult {
+                searchRequests += query
+                searchHandler.get()?.let { return it(query) }
+                return searchResult.get()
+            }
         }
 
         companion object {
@@ -1959,6 +2041,8 @@ class MpOrdersCheckoutIntegrationTest(
             val orders = ConcurrentHashMap<String, OfficialOrderResource>()
             val createResult = AtomicReference<CreationObservation?>(null)
             val searchResult = AtomicReference(OfficialOrderSearchResult(emptyList(), 1, true))
+            val searchRequests = CopyOnWriteArrayList<OfficialOrderSearchQuery>()
+            val searchHandler = AtomicReference<((OfficialOrderSearchQuery) -> com.storecore.commerce.application.port.output.OfficialOrderSearchResult)?>(null)
         }
     }
 
