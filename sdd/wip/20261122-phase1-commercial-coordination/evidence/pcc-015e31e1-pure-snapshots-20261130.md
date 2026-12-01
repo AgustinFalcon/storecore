@@ -45,3 +45,23 @@ BUILD SUCCESS: 58 tests, zero failures, errors or skips; 01:37, finished 2026-11
 ## Remaining scope
 
 E31E2 owns exact persisted/JSON field decoding and encoding, UNKNOWN/extra/missing field rejection, codec round trips and SQL parity. No Jackson, JDBC, SQL, Spring registration, adapter, caller, grants or migration changes are part of E31E1. Published V51 remains dormant legacy scaffolding. No push, PR, merge, hosted CI or activation is claimed. This evidence does not mark E31/E3 complete.
+
+## Post-E31D rebase verification (2026-12-01)
+
+After PR #509 merged, this slice was rebased without conflict onto `master` merge
+`9d3197c68015285b7429e384fc493fc143680641`. The rebased implementation head
+before this evidence-only amendment was
+`4ee199599272cf8a031486cc9133f81661a94334`.
+
+Command:
+`mvn -B -f backend/pom.xml "-Dtest=LoyaltyTerminalSnapshotTest,LoyaltyTerminalObservationTranslatorTest,LoyaltyTerminalAuthorityTranslatorTest,LoyaltyTerminalRequestCodecTest,LoyaltyTerminalRequestTest,LoyaltyTerminalObservationTest,LoyaltyTerminalCommandResultTest,LoyaltyTerminalPlanningTest,LoyaltyTerminalAuthoritySealTest,LoyaltyEarningProjectionTest,PriceProfileCommandIdentityTest,ArchitectureBoundaryTest,LoyaltyBoundTerminalContractMigrationTest" test`.
+
+Result: `BUILD SUCCESS`, 88 tests, zero failures/errors/skips, 02:10, finished
+2026-12-01T01:44:57-03:00. This jointly covers E31E1 pure snapshot/case/result
+algebra, E31D complete observation translation, E31C strict request decoding and the
+real PostgreSQL 16 V52 clean and V51-to-V52 migration contract.
+
+Repository hygiene: 11/11 tests passed; scanner PASS over 2,813 tracked files.
+`git diff --check origin/master...HEAD` passed and the worktree was clean before
+this evidence-only amendment. Hosted CI, exact final-head receipts and merge remain
+pending and are not claimed here.
