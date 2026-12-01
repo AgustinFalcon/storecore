@@ -129,3 +129,20 @@ fail-closed. Raw JSON and PostgreSQL representation limits remain explicit.
 Two exact-head reviews of the implementation, hosted verification and honest
 postmerge evidence remain future delivery gates. No push, PR, merge,
 deployment, E2/E3 activation or external integration is claimed.
+
+## Rebase verification after PR #513
+
+Before publication, StoreCore `master` advanced through media-broker PR #513 to
+`b3c1de44e0b9fa2cbd02eaf58d3cbe7f456b7865`. The four E31F commits were
+rebased cleanly onto that exact commit. `git range-diff` reported all four old
+and new commits equivalent (`=`); the concurrent change does not overlap
+loyalty SQL, tests or E31F evidence.
+
+The final affected regression reran on the rebased tree and completed BUILD
+SUCCESS: **134 tests, 0 failures/errors/skips**, **05:00**, finished
+**2026-12-01T05:29:39-03:00**. It again exercised PostgreSQL **16.14**, all
+eight E31F tests, clean and historical upgrades through V53, and the complete
+affected Kotlin/architecture set. Repository hygiene passed **11/11**, the
+scanner passed over **2,851 tracked files**, and `git diff --check` against the
+new base was clean. Exact-head independent re-review and hosted gates remain
+required; E31/E3 remain open.
