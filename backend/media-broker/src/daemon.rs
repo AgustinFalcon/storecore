@@ -955,7 +955,7 @@ mod tests {
             ),
             Err(DaemonError::Store(StoreError::AdmissionClosed))
         );
-        assert!(retry.calls.is_empty());
+        assert_eq!(retry.calls, Vec::<&'static str>::new());
         assert_eq!(
             fixture.daemon.store().record(first.job_id()),
             Ok(terminating)

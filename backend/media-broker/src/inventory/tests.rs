@@ -1127,7 +1127,7 @@ fn terminate_never_stops_an_orphan_worker_cgroup() {
         let cgroups = cgroup_root(&[(&worker_group(1), procs, &[])]);
         let mut adapter = adapter(FakeHost::with(Vec::new()), "", &cgroups);
         assert_eq!(adapter.terminate(job(1)), Err(AdapterError::Unavailable));
-        assert!(adapter.host().stops.is_empty());
+        assert_eq!(adapter.host().stops, Vec::<UnitKind>::new());
     }
 }
 
