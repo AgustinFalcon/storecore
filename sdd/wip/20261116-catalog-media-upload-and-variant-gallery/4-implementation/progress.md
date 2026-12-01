@@ -1,5 +1,29 @@
 # Progreso
 
+## 2026-12-01 — PR #533: cleanup no verificable cierra admisión durable
+
+- La revisión de seguridad del candidato `722b2706` detectó otro P2: ante
+  `AdapterError::Unavailable` o runtime no verificable, el daemon devolvía
+  `CleanupUnverified` sin cerrar admisión. El ADR-001 exige cierre global
+  durable cuando no puede acreditarse el inventario. Recibo:
+  `sdd/reviews/20261201-pr533-unverified-cleanup-changes-required.md`.
+- Se conserva el camino especial de `Absent` (liberación durable) y de
+  `Residual` (cuarentena). Cualquier otra respuesta persiste el latch
+  `ReconciliationUnavailable` antes de devolver `CleanupUnverified`, sin
+  cambiar el registro ni liberar su presupuesto. Si falla el latch, se
+  propaga el error de journal y queda cerrada la instancia en memoria.
+- RED ejecutado: el test previo esperaba erróneamente `Open`; al exigir cierre
+  durable falla por `Open` frente a `Blocked(ReconciliationUnavailable)`.
+  La nueva prueba de fallo de latch también falló por `CleanupUnverified`
+  frente al error de escritura. GREEN focalizado `unverifiable_cleanup`: 3/3
+  PASS, cubriendo `Unavailable`, `Unknown`, otros estados no verificados y
+  reapertura con presupuesto retenido. Formato/Clippy estricto PASS; suite
+  Rust completa como uid/gid 1000 en Docker descartable: 297 PASS, 52 ignored.
+- No se hace push ni se integra el commit remoto sólo de rustdoc comunicado
+  por el coordinador (`e2de761`). La reconciliación de ramas y dos revisiones
+  independientes del SHA final siguen pendientes. No hay aprobación propia,
+  Verify hosted, PID 1 ni cierre de tareas en este registro.
+
 ## 2026-12-01 — PR #533: Released con runtime Unknown recupera cuarentena y presupuesto
 
 - Una segunda revisión del PR completo sobre el candidato `82b40570` detectó

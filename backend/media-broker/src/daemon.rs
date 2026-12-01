@@ -312,7 +312,13 @@ impl<Control: SystemdControl> BrokerDaemon<Control> {
                 }
                 Ok(RuntimeState::Absent)
             }
-            Ok(RuntimeState::Terminal) => {
+            Err(AdapterError::Residual) => {
+                self.store
+                    .quarantine_and_latch(job_id, current.revision(), now_ms)
+                    .map_err(DaemonError::Store)?;
+                Err(DaemonError::CleanupResidual)
+            }
+            _ => {
                 self.store
                     .block_durably(
                         crate::journal::DurableBlockReason::ReconciliationUnavailable,
@@ -321,13 +327,6 @@ impl<Control: SystemdControl> BrokerDaemon<Control> {
                     .map_err(DaemonError::Store)?;
                 Err(DaemonError::CleanupUnverified)
             }
-            Err(AdapterError::Residual) => {
-                self.store
-                    .quarantine_and_latch(job_id, current.revision(), now_ms)
-                    .map_err(DaemonError::Store)?;
-                Err(DaemonError::CleanupResidual)
-            }
-            _ => Err(DaemonError::CleanupUnverified),
         }
     }
 
@@ -1283,7 +1282,7 @@ mod tests {
     }
 
     #[test]
-    fn unverifiable_cleanup_retains_the_evidence_and_the_budget() {
+    fn unverifiable_cleanup_retains_budget_and_closes_admission_durably_after_reopen() {
         for unverified in [
             Err(AdapterError::Unavailable),
             Ok(RuntimeState::Retained),
@@ -1307,7 +1306,83 @@ mod tests {
             assert_eq!(fixture.daemon.store().usage(), usage);
             assert_eq!(
                 fixture.daemon.store().admission_status(),
-                AdmissionStatus::Open
+                AdmissionStatus::Blocked(AdmissionBlock::ReconciliationUnavailable)
+            );
+            assert_eq!(
+                fixture.daemon.store().durable_block(),
+                Some(DurableBlockReason::ReconciliationUnavailable)
+            );
+
+            let preserved = fixture.root.with_extension("reopen");
+            fs::rename(&fixture.root, &preserved).expect("preserve journal");
+            drop(fixture);
+            let mut restored = BrokerStore::open(
+                &preserved.join("journal"),
+                rustix::process::geteuid().as_raw(),
+                BudgetLimits::create(8, 8, 4096, 256, 4096, 256).expect("limits"),
+            )
+            .expect("reopen");
+            assert_eq!(restored.record(terminal.job_id()), Ok(terminal));
+            assert_eq!(restored.usage(), usage);
+            assert_eq!(
+                restored.durable_block(),
+                Some(DurableBlockReason::ReconciliationUnavailable)
+            );
+            let mut unverified = EmptyAdapter;
+            assert_eq!(
+                reconcile(&mut restored, &mut unverified, 40),
+                Err(crate::reconcile::ReconcileError::CleanupUnverified)
+            );
+            assert_eq!(restored.record(terminal.job_id()), Ok(terminal));
+            assert_eq!(restored.usage(), usage);
+            assert_eq!(
+                restored.admission_status(),
+                AdmissionStatus::Blocked(AdmissionBlock::ReconciliationUnavailable)
+            );
+            assert_eq!(
+                restored.allocate([94; 16], principal(), [3; 16], reservation(), 41),
+                Err(StoreError::AdmissionClosed)
+            );
+            drop(restored);
+            fs::remove_dir_all(preserved).expect("remove preserved journal");
+        }
+    }
+
+    #[test]
+    fn unverifiable_cleanup_reports_latch_failure_and_keeps_admission_closed() {
+        for unverified in [Err(AdapterError::Unavailable), Ok(RuntimeState::Unknown)] {
+            let mut fixture = Fixture::new();
+            let terminal = terminal_with(&mut fixture, [95; 16], OutputPhase::Acked);
+            let usage = fixture.daemon.store().usage();
+            fixture.daemon.store().fail_next_latch_before_create();
+            let mut adapter = Scripted::new(Err(AdapterError::Unavailable), unverified);
+            assert_eq!(
+                fixture
+                    .daemon
+                    .cleanup_after_ack(terminal.job_id(), principal(), 30, &mut adapter),
+                Err(DaemonError::Store(StoreError::Journal(
+                    JournalError::WriteFailed
+                )))
+            );
+            assert_eq!(
+                fixture.daemon.store().record(terminal.job_id()),
+                Ok(terminal)
+            );
+            assert_eq!(fixture.daemon.store().usage(), usage);
+            assert_eq!(fixture.daemon.store().durable_block(), None);
+            assert_eq!(
+                fixture.daemon.store().admission_status(),
+                AdmissionStatus::Blocked(AdmissionBlock::JournalFailure)
+            );
+            assert_eq!(
+                fixture.daemon.store_mut().allocate(
+                    [96; 16],
+                    principal(),
+                    [3; 16],
+                    reservation(),
+                    31
+                ),
+                Err(StoreError::AdmissionClosed)
             );
         }
     }
