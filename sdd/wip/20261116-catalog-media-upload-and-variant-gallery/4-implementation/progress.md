@@ -1,5 +1,40 @@
 # Progreso
 
+## 2026-11-30 — TASK-005 slice A: attestation efectiva (Rust puro)
+
+- #501 se integró en `master 1651228ade2f02b4290e2f411ef0f61f9516e3b6` con head
+  `83c5a1a9f10f45af51162940480b8f5e5a0783c1`, Verify `46556357337` 7/7 y dos
+  reviews grok-4.7-medium-fast `APPROVED` sin P0–P3 (quinta ronda). Los recibos
+  aprobatorios quedan en `sdd/reviews/20261130-sol-pr501-{architecture,security}.md`.
+  Las rondas sobre `4e04806a`, `2eb7c5f2` y `883c35a6` se preservan sin editar
+  como `...-<sha>-superseded.md`, junto a la de `a9aaae36` ya versionada. Las
+  aprobaciones de seguridad sobre `2eb7c5f2` y `883c35a6` no contaron porque la
+  review de arquitectura del mismo head pidió cambios.
+- Slice A: `backend/media-broker/src/attestation.rs`. `EffectiveAttestation::evaluate`
+  recibe las propiedades D-Bus de la unidad (`PropertyReading::{Value, Unknown,
+  Unreadable}`), la raíz cgroup inyectable, la lectura del runtime
+  (`Result<RuntimeReading, RuntimeError>`) y el `ApprovedWorker` (unidad
+  derivada, UID/GID, digests de Java y jar). Sólo devuelve `Attested` si cada
+  propiedad aparece una vez con el valor derivado exacto (las constantes de
+  `dbus.rs` pasaron a `pub(crate)` sin cambiar su valor), si `ControlGroup` es
+  absoluto, de componentes simples y termina en la unidad aprobada, si la raíz,
+  cada componente y cada archivo cgroup se abren con `NOFOLLOW` y son regulares,
+  de una sola línea y estrictamente decimales, y si los digests coinciden.
+  Cualquier ausencia, duplicado, `Unknown`, valor distinto o más laxo, parseo
+  ambiguo o archivo ilegible es `Unavailable`. `Unknown` sólo sale de
+  `from_wire`. CPU y familias de sockets reutilizan
+  `ReadyAttestation::from_effective` sin modificar `ready.rs`.
+- RED primero: el commit de pruebas (stub que devuelve `Unknown`) dejó 23 de
+  25 pruebas del módulo en rojo; las dos verdes son el traductor `from_wire` y
+  la prueba de que `ATTESTED` no es un literal de `ReadyAttestation`. El commit
+  siguiente implementa la matriz y deja `cargo +1.100.0 fmt --check`,
+  `clippy --all-targets -D warnings` y `test --all-targets` en verde (122
+  pruebas lib, 46 ignoradas de PID 1 sin cambios).
+- Fuera: cableado a `Ready`, factory, capability, adaptador runtime de
+  producción, lectura D-Bus real de propiedades, HTTP, secretos y deploy. El
+  job `media-broker-pid1` no cambia. Ninguna casilla de `plan.md`/`tasks.json`
+  se marca.
+
 ## 2026-11-30 — plan TASK-005 slices A/B/C y recibos de #499
 
 - Merge #499 `cd03d5df4ab297329233eb55d35610dacc1a0290` sobre head
