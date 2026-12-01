@@ -301,6 +301,37 @@ impl BrokerStore {
         self.transition_internal(current, expected_revision, next, now_ms)
     }
 
+    /// Persists [`JobState::Released`] after a cleanup-built absence proof.
+    ///
+    /// # Errors
+    ///
+    /// Returns a closed [`StoreError`] when admission is closed, the job is
+    /// missing, the revision is stale, the record is not `Terminal` with
+    /// durable `Acked`, or the journal refuses the write.
+    pub(crate) fn release_after_cleanup(
+        &mut self,
+        job_id: JobId,
+        expected_revision: u64,
+        now_ms: u64,
+    ) -> Result<JobRecord, StoreError> {
+        if self.admission != AdmissionStatus::Open
+            && self.admission != AdmissionStatus::RecoveryPending
+        {
+            return Err(StoreError::AdmissionClosed);
+        }
+        let current = self.record(job_id)?;
+        let updated = current
+            .release(expected_revision, now_ms)
+            .map_err(StoreError::State)?;
+        self.persist_or_block(updated)?;
+        self.records.insert(updated.job_id(), updated);
+        self.usage = BudgetUsage::from_records(self.records.values()).map_err(|error| {
+            self.block(AdmissionBlock::BudgetViolation);
+            StoreError::Budget(error)
+        })?;
+        Ok(updated)
+    }
+
     pub(crate) fn require_recovery_pending(&self) -> Result<(), StoreError> {
         if self.admission == AdmissionStatus::RecoveryPending {
             Ok(())

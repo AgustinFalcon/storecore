@@ -4308,7 +4308,7 @@ mod tests {
 
     #[test]
     #[ignore = "requires root, systemd PID 1, approved Java/jar, and the system bus"]
-    fn pid1_daemon_keeps_the_mount_and_budget_until_ack_then_cleans_up() {
+    fn pid1_daemon_keeps_the_mount_until_ack_then_cleans_up_and_releases_budget() {
         pid1_require_root();
         let (journal_root, mut store) = pid1_single_job_store("journal-4b3c-terminate-cleanup");
         let principal = Principal::create(2101, 2101);
@@ -4382,8 +4382,13 @@ mod tests {
             systemd.attest(UnitKind::Mount, &spec),
             Err(SystemdError::NotLoaded)
         );
-        assert_eq!(daemon.store().record(job_id), Ok(acked));
-        assert_eq!(daemon.store().usage(), usage);
+        let released = daemon.store().record(job_id).expect("released");
+        assert_eq!(released.state(), JobState::Released);
+        assert_eq!(released.output_phase(), OutputPhase::Acked);
+        assert_eq!(daemon.store().usage().jobs(), 0);
+        assert_eq!(daemon.store().usage().mounts(), 0);
+        assert_ne!(daemon.store().usage(), usage);
+        let _ = acked;
         drop(daemon);
         let _ = fs::remove_dir_all(&journal_root);
     }

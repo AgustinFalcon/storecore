@@ -224,7 +224,12 @@ impl<Control: SystemdControl> BrokerDaemon<Control> {
             return Err(DaemonError::NotAcked);
         }
         match adapter.cleanup(job_id) {
-            Ok(proof @ (RuntimeState::Absent | RuntimeState::Terminal)) => Ok(proof),
+            Ok(proof @ (RuntimeState::Absent | RuntimeState::Terminal)) => {
+                self.store
+                    .release_after_cleanup(job_id, current.revision(), now_ms)
+                    .map_err(DaemonError::Store)?;
+                Ok(proof)
+            }
             Err(AdapterError::Residual) => {
                 self.store
                     .quarantine_and_latch(job_id, current.revision(), now_ms)
@@ -990,11 +995,11 @@ mod tests {
     }
 
     #[test]
-    fn cleanup_after_ack_proves_absence_and_holds_the_budget_until_release() {
+    fn cleanup_after_ack_proves_absence_and_releases_the_budget() {
         for proof in [RuntimeState::Absent, RuntimeState::Terminal] {
             let mut fixture = Fixture::new();
             let terminal = terminal_with(&mut fixture, [28; 16], OutputPhase::Acked);
-            let usage = fixture.daemon.store().usage();
+            assert_eq!(fixture.daemon.store().usage().jobs(), 1);
             let mut adapter = Scripted::new(Err(AdapterError::Unavailable), Ok(proof));
             assert_eq!(
                 fixture
@@ -1003,15 +1008,21 @@ mod tests {
                 Ok(proof)
             );
             assert_eq!(adapter.calls, vec!["cleanup"]);
-            assert_eq!(
-                fixture.daemon.store().record(terminal.job_id()),
-                Ok(terminal)
-            );
-            assert_eq!(fixture.daemon.store().usage(), usage);
+            let released = fixture
+                .daemon
+                .store()
+                .record(terminal.job_id())
+                .expect("record");
+            assert_eq!(released.state(), JobState::Released);
+            assert_eq!(released.output_phase(), OutputPhase::Acked);
+            assert_eq!(fixture.daemon.store().usage().jobs(), 0);
+            assert_eq!(fixture.daemon.store().usage().mounts(), 0);
             assert_eq!(
                 fixture.daemon.store().admission_status(),
                 AdmissionStatus::Open
             );
+            let _ = start_running(&mut fixture, [90; 16]);
+            assert_eq!(fixture.daemon.store().usage().jobs(), 1);
         }
     }
 

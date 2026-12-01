@@ -165,6 +165,9 @@ impl BudgetUsage {
     }
 
     fn with_record(self, record: JobRecord) -> Result<Self, BudgetError> {
+        if record.state() == JobState::Released {
+            return Ok(self);
+        }
         let reservation = record.reservation();
         let mut next = Self {
             jobs: self
@@ -241,6 +244,32 @@ mod tests {
     }
 
     #[test]
+    fn released_records_do_not_consume_budget_and_quarantine_reclaims_the_slot() {
+        let released = record(JobState::Released, 1);
+        let usage = BudgetUsage::from_records([released].iter()).expect("usage");
+        assert_eq!(usage.jobs(), 0);
+        assert_eq!(usage.mounts(), 0);
+        assert_eq!(usage.bytes(), 0);
+        assert_eq!(usage.inodes(), 0);
+        assert_eq!(usage.quarantine_bytes(), 0);
+        let admitted = usage
+            .admit(reservation(100, 10, 1), limits())
+            .expect("freed slot");
+        assert_eq!(admitted.jobs(), 1);
+
+        let quarantined = record(JobState::Quarantined, 1);
+        let after = BudgetUsage::from_records([quarantined].iter()).expect("usage");
+        assert_eq!(after.jobs(), 1);
+        assert_eq!(after.mounts(), 1);
+        assert_eq!(after.bytes(), 0);
+        assert_eq!(after.quarantine_bytes(), 100);
+        assert_eq!(
+            after.admit(reservation(1, 1, 1), limits()),
+            Err(BudgetError::JobLimit)
+        );
+    }
+
+    #[test]
     fn quarantine_has_an_independent_bounded_pool() {
         let quarantined = record(JobState::Quarantined, 1);
         let usage = BudgetUsage::from_records([quarantined].iter()).expect("usage");
@@ -279,7 +308,14 @@ mod tests {
             mounts: 1,
             created_at_ms: 1,
             updated_at_ms: 1,
-            output_phase: crate::state::OutputPhase::None,
+            output_phase: if matches!(
+                state,
+                JobState::Terminal | JobState::Released | JobState::Quarantined
+            ) {
+                crate::state::OutputPhase::Acked
+            } else {
+                crate::state::OutputPhase::None
+            },
         })
         .expect("record")
     }
