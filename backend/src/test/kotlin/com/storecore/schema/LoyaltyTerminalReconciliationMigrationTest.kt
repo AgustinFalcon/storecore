@@ -77,7 +77,7 @@ class LoyaltyTerminalReconciliationMigrationTest {
 
             // Published V53 accepted an unpaid witness for REDEEM and required
             // every fractional EXPIRE lot to be a reservation allocation.
-            migration().migrate()
+            migration("54").migrate()
             assertEquals("54", db.queryForObject("SELECT max(version::int)::text FROM flyway_schema_history WHERE success", String::class.java))
             val unpaidRedeem = bound(db)
             terminalWitness(db, unpaidRedeem, unpaidApplication(db, unpaidRedeem), TerminalAuthority.VERIFIED_UNPAID, FRACTIONAL)
@@ -107,6 +107,7 @@ class LoyaltyTerminalReconciliationMigrationTest {
             val unpaidExpiry = bound(db)
             terminalWitness(db, unpaidExpiry, unpaidApplication(db, unpaidExpiry), TerminalAuthority.VERIFIED_UNPAID, EXPIRES)
             assertTrue(expire(db, unpaidExpiry, EXPIRES, unpaidExpiry.reservation, unpaidExpiry.lot) > 0)
+            assertEquals("55", migration().migrate().targetSchemaVersion.toString())
             dormant(db)
             migration().validate()
         }
