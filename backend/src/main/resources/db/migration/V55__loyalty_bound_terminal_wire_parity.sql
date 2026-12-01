@@ -1,5 +1,5 @@
 -- PCC-015E31F: pure owner-only SQL wire transformations, never financial authority.
--- Published V41-V52 and both inert settlement entrypoints are unchanged.
+-- Published V41-V54 and both inert settlement entrypoints are unchanged.
 -- No table reads, financial writes, writer activation, grants or scaffold adoption.
 
 CREATE FUNCTION public.loyalty_terminal_frame_hash_v1(p_fields TEXT[]) RETURNS TEXT
