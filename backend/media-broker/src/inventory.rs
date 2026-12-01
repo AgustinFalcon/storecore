@@ -470,10 +470,7 @@ fn decide(
         Some(MountView::Exact) => true,
         None => false,
     };
-    if cgroup == Some(CgroupView::UnknownChildren)
-        || (cgroup.is_some() && worker.is_none())
-        || worker == Some(UnitState::Unknown)
-    {
+    if cgroup == Some(CgroupView::UnknownChildren) || worker == Some(UnitState::Unknown) {
         return RuntimeState::Unknown;
     }
     match mount_unit {
@@ -484,7 +481,7 @@ fn decide(
     let worker_running = matches!(
         worker,
         Some(UnitState::Active | UnitState::Activating | UnitState::Deactivating)
-    ) || cgroup == Some(CgroupView::Processes);
+    ) || matches!(cgroup, Some(CgroupView::Empty | CgroupView::Processes));
     if worker_running {
         RuntimeState::Active
     } else if mount_unit == Some(UnitState::Active) {

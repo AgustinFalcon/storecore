@@ -158,6 +158,9 @@ impl<Control: SystemdControl> BrokerDaemon<Control> {
         if !current.state().expects_runtime() {
             return Err(DaemonError::NotRunning);
         }
+        if self.store.admission_status() != AdmissionStatus::Open {
+            return Err(DaemonError::Store(StoreError::AdmissionClosed));
+        }
         let terminating = if current.state() == JobState::Terminating {
             if current.revision() != expected_revision {
                 return Err(DaemonError::Store(StoreError::State(
@@ -901,6 +904,62 @@ mod tests {
         );
         assert_eq!(adapter.calls, Vec::<&str>::new());
         assert_eq!(fixture.daemon.store().record(second.job_id()), Ok(second));
+    }
+
+    #[test]
+    fn terminating_retry_makes_no_runtime_effect_while_admission_is_closed() {
+        let mut fixture = Fixture::new();
+        let first = start_running(&mut fixture, [34; 16]);
+        let second = start_running(&mut fixture, [35; 16]);
+        let mut unverified = Scripted::new(
+            Err(AdapterError::Unavailable),
+            Err(AdapterError::Unavailable),
+        );
+        assert_eq!(
+            fixture.daemon.terminate(
+                first.job_id(),
+                first.revision(),
+                principal(),
+                10,
+                &mut unverified,
+            ),
+            Err(DaemonError::TerminationUnverified)
+        );
+        let terminating = fixture
+            .daemon
+            .store()
+            .record(first.job_id())
+            .expect("record");
+        assert_eq!(terminating.state(), JobState::Terminating);
+
+        let mut residual =
+            Scripted::new(Err(AdapterError::Residual), Err(AdapterError::Unavailable));
+        assert_eq!(
+            fixture.daemon.terminate(
+                second.job_id(),
+                second.revision(),
+                principal(),
+                11,
+                &mut residual,
+            ),
+            Err(DaemonError::TerminationResidual)
+        );
+        let mut retry = Scripted::new(Ok(RuntimeState::Terminal), Err(AdapterError::Unavailable));
+        assert_eq!(
+            fixture.daemon.terminate(
+                first.job_id(),
+                terminating.revision(),
+                principal(),
+                12,
+                &mut retry,
+            ),
+            Err(DaemonError::Store(StoreError::AdmissionClosed))
+        );
+        assert!(retry.calls.is_empty());
+        assert_eq!(
+            fixture.daemon.store().record(first.job_id()),
+            Ok(terminating)
+        );
     }
 
     #[test]

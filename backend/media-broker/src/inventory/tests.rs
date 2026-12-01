@@ -604,13 +604,33 @@ fn retained_needs_systemd_and_mountinfo_to_agree_and_no_worker() {
             state_of(&[(1, worker, Some(Active))], &[(1, MountView::Exact)], &[]),
             one(RuntimeState::Retained)
         );
+    }
+}
+
+#[test]
+fn empty_worker_cgroup_is_residual_even_without_processes() {
+    use UnitState::{Active, Failed, Inactive};
+    for worker in [Inactive, Failed] {
+        for mount in [Some(Active), None] {
+            let mounts = if mount.is_some() {
+                vec![(1, MountView::Exact)]
+            } else {
+                Vec::new()
+            };
+            assert_eq!(
+                state_of(
+                    &[(1, Some(worker), mount)],
+                    &mounts,
+                    &[(1, CgroupView::Empty)]
+                ),
+                one(RuntimeState::Active)
+            );
+        }
+    }
+    for cgroup in [CgroupView::Empty, CgroupView::Processes] {
         assert_eq!(
-            state_of(
-                &[(1, worker.or(Some(Inactive)), Some(Active))],
-                &[(1, MountView::Exact)],
-                &[(1, CgroupView::Empty)]
-            ),
-            one(RuntimeState::Retained)
+            state_of(&[], &[], &[(1, cgroup)]),
+            one(RuntimeState::Active)
         );
     }
 }
@@ -678,14 +698,6 @@ fn anomalies_transitions_and_cgroup_drift_are_unknown() {
         ),
         one(RuntimeState::Unknown)
     );
-    assert_eq!(
-        state_of(&[], &[], &[(1, CgroupView::Empty)]),
-        one(RuntimeState::Unknown)
-    );
-    assert_eq!(
-        state_of(&[], &[], &[(1, CgroupView::Processes)]),
-        one(RuntimeState::Unknown)
-    );
     for mount in [Activating, Deactivating, UnitState::Unknown] {
         assert_eq!(
             state_of(
@@ -710,11 +722,7 @@ fn loaded_but_inactive_units_without_a_mount_are_terminal() {
         one(RuntimeState::Terminal)
     );
     assert_eq!(
-        state_of(
-            &[(1, Some(Inactive), Some(Failed))],
-            &[],
-            &[(1, CgroupView::Empty)]
-        ),
+        state_of(&[(1, Some(Inactive), Some(Failed))], &[], &[]),
         one(RuntimeState::Terminal)
     );
     assert_eq!(
@@ -926,7 +934,7 @@ fn production_adapter_combines_systemd_mountinfo_and_cgroups() {
         vec![
             ObservedJob::create(job(1), RuntimeState::Retained),
             ObservedJob::create(job(2), RuntimeState::Active),
-            ObservedJob::create(job(3), RuntimeState::Terminal),
+            ObservedJob::create(job(3), RuntimeState::Active),
         ]
     );
 }
@@ -1105,6 +1113,15 @@ fn terminate_reports_a_residual_when_worker_processes_survive_the_stop() {
 }
 
 #[test]
+fn terminate_reports_a_residual_when_an_empty_worker_cgroup_survives() {
+    let (mut host, mountinfo, cgroups) = world("active", Some("active"), true, Some(""));
+    host.leave_processes = true;
+    let mut adapter = adapter(host, &mountinfo, &cgroups);
+    assert_eq!(adapter.terminate(job(1)), Err(AdapterError::Residual));
+    assert_eq!(adapter.host().stops, vec![UnitKind::Worker]);
+}
+
+#[test]
 fn terminate_fails_closed_when_the_inventory_cannot_classify_the_job() {
     let (host, _, cgroups) = world("active", Some("active"), true, Some("77\n"));
     let anomalous = mount_line(
@@ -1155,6 +1172,14 @@ fn cleanup_of_an_already_absent_job_stops_nothing() {
 #[test]
 fn cleanup_never_stops_the_mount_under_a_running_worker() {
     let (host, mountinfo, cgroups) = world("active", Some("active"), true, Some("77\n"));
+    let mut adapter = adapter(host, &mountinfo, &cgroups);
+    assert_eq!(adapter.cleanup(job(1)), Err(AdapterError::Residual));
+    assert_eq!(adapter.host().stops, Vec::new());
+}
+
+#[test]
+fn cleanup_never_stops_the_mount_with_an_empty_worker_cgroup() {
+    let (host, mountinfo, cgroups) = world("inactive", Some("active"), true, Some(""));
     let mut adapter = adapter(host, &mountinfo, &cgroups);
     assert_eq!(adapter.cleanup(job(1)), Err(AdapterError::Residual));
     assert_eq!(adapter.host().stops, Vec::new());
