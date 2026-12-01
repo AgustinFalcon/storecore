@@ -129,7 +129,10 @@ pub fn reconcile(
     })?;
     let mut inventory = BTreeMap::new();
     for observation in observations {
-        if observation.state() == RuntimeState::Unknown {
+        if matches!(
+            observation.state(),
+            RuntimeState::Unknown | RuntimeState::Retained
+        ) {
             return Err(fail_closed(
                 store,
                 DurableBlockReason::ReconciliationUnavailable,
@@ -200,7 +203,7 @@ pub fn reconcile(
                     report.transitioned += 1;
                 }
                 RuntimeState::Unknown | RuntimeState::Retained => {
-                    todo!("retained is consumed by 4B-3c")
+                    unreachable!("unknown and retained observations are rejected at the boundary")
                 }
             }
         } else {

@@ -30,7 +30,13 @@ fn good_super() -> String {
     "rw,size=49152k,nr_inodes=1024,mode=3770,gid=2102".to_owned()
 }
 
-fn mount_line(id: u32, mount_point: &str, options: &str, fstype: &str, super_options: &str) -> String {
+fn mount_line(
+    id: u32,
+    mount_point: &str,
+    options: &str,
+    fstype: &str,
+    super_options: &str,
+) -> String {
     format!("{id} 1 0:42 / {mount_point} {options} - {fstype} tmpfs {super_options}\n")
 }
 
@@ -57,11 +63,19 @@ fn listed(name: &str, load: &str, active: &str) -> ListedUnit {
 }
 
 fn worker_unit(byte: u8, active: &str) -> ListedUnit {
-    listed(&format!("storecore-media-{}.service", hex(byte)), "loaded", active)
+    listed(
+        &format!("storecore-media-{}.service", hex(byte)),
+        "loaded",
+        active,
+    )
 }
 
 fn mount_unit(root_stem: &str, byte: u8, active: &str) -> ListedUnit {
-    listed(&format!("{root_stem}-{}.mount", hex(byte)), "loaded", active)
+    listed(
+        &format!("{root_stem}-{}.mount", hex(byte)),
+        "loaded",
+        active,
+    )
 }
 
 fn fixture_dir() -> PathBuf {
@@ -98,7 +112,10 @@ fn default_root_derives_the_two_fixed_patterns() {
     let patterns = UnitPatterns::derive(Path::new(ROOT)).expect("patterns");
     assert_eq!(
         patterns.as_array(),
-        ["storecore-media-*.service", "run-storecore_media-jobs-*.mount"]
+        [
+            "storecore-media-*.service",
+            "run-storecore_media-jobs-*.mount"
+        ]
     );
 }
 
@@ -109,7 +126,11 @@ fn non_default_mount_root_derives_its_own_escaped_pattern() {
         patterns.as_array(),
         ["storecore-media-*.service", "srv-media-jobs-*.mount"]
     );
-    assert!(!patterns.as_array().contains(&"run-storecore_media-jobs-*.mount"));
+    assert!(
+        !patterns
+            .as_array()
+            .contains(&"run-storecore_media-jobs-*.mount")
+    );
 }
 
 #[test]
@@ -158,11 +179,22 @@ fn list_units_request_rejects_any_other_pattern_before_the_bus() {
         &["storecore-media-*"],
         &["*"],
         &["*.service", "*.mount"],
-        &["storecore-media-*.service", "run-storecore_media-jobs-*.mount"],
-        &["storecore-media-*.service", "srv-media-jobs-*.mount", "ssh.service"],
+        &[
+            "storecore-media-*.service",
+            "run-storecore_media-jobs-*.mount",
+        ],
+        &[
+            "storecore-media-*.service",
+            "srv-media-jobs-*.mount",
+            "ssh.service",
+        ],
         &["srv-media-jobs-*.mount", "storecore-media-*.service"],
         &["storecore-media-*.service", "srv-media-*.mount"],
-        &["storecore-media-*.service", "srv-media-jobs-*.mount", "srv-media-jobs-*.mount"],
+        &[
+            "storecore-media-*.service",
+            "srv-media-jobs-*.mount",
+            "srv-media-jobs-*.mount",
+        ],
     ];
     for requested in cases {
         assert_eq!(
@@ -189,7 +221,10 @@ fn parses_a_real_tmpfs_line_with_kernel_escapes() {
     );
     let parsed = entries(&text);
     assert_eq!(parsed.len(), 2);
-    assert_eq!(parsed[0].mount_point(), Path::new("/run/storecore_media/jobs/abc"));
+    assert_eq!(
+        parsed[0].mount_point(),
+        Path::new("/run/storecore_media/jobs/abc")
+    );
     assert_eq!(parsed[0].fstype(), "tmpfs");
     assert_eq!(parsed[0].source(), b"tmpfs");
     assert_eq!(parsed[1].mount_point(), Path::new("/with space"));
@@ -253,14 +288,14 @@ fn mounts_outside_the_root_or_the_root_itself_are_not_inventory() {
 #[test]
 fn foreign_owner_other_type_or_other_options_under_the_root_are_unknown() {
     let where_path = format!("{ROOT}/{}", hex(7));
-    let other_gid = mount_line(
+    let foreign_group = mount_line(
         1,
         &where_path,
         "rw,nosuid,nodev,noexec,relatime",
         "tmpfs",
         "rw,size=49152k,nr_inodes=1024,mode=3770,gid=2000",
     );
-    let other_uid = mount_line(
+    let foreign_user = mount_line(
         2,
         &where_path,
         "rw,nosuid,nodev,noexec,relatime",
@@ -274,7 +309,13 @@ fn foreign_owner_other_type_or_other_options_under_the_root_are_unknown() {
         "ext4",
         &good_super(),
     );
-    let exec_allowed = mount_line(4, &where_path, "rw,nosuid,nodev,relatime", "tmpfs", &good_super());
+    let exec_allowed = mount_line(
+        4,
+        &where_path,
+        "rw,nosuid,nodev,relatime",
+        "tmpfs",
+        &good_super(),
+    );
     let other_mode = mount_line(
         5,
         &where_path,
@@ -289,9 +330,20 @@ fn foreign_owner_other_type_or_other_options_under_the_root_are_unknown() {
         "tmpfs",
         "rw,size=1024000k,nr_inodes=1024,mode=3770,gid=2102",
     );
-    for line in [other_gid, other_uid, other_type, exec_allowed, other_mode, other_size] {
+    for line in [
+        foreign_group,
+        foreign_user,
+        other_type,
+        exec_allowed,
+        other_mode,
+        other_size,
+    ] {
         let views = classify_mounts(&entries(&line), Path::new(ROOT), WORKER).expect("views");
-        assert_eq!(views, BTreeMap::from([(job(7), MountView::Anomalous)]), "{line}");
+        assert_eq!(
+            views,
+            BTreeMap::from([(job(7), MountView::Anomalous)]),
+            "{line}"
+        );
     }
 }
 
@@ -308,13 +360,22 @@ fn nested_or_stacked_or_oddly_escaped_mounts_are_unknown_for_their_job() {
     let newline = tmpfs_line(1, &format!("{ROOT}/{hex7}\\012"));
     for text in [nested, stacked, odd, newline] {
         let views = classify_mounts(&entries(&text), Path::new(ROOT), WORKER).expect("views");
-        assert_eq!(views, BTreeMap::from([(job(7), MountView::Anomalous)]), "{text}");
+        assert_eq!(
+            views,
+            BTreeMap::from([(job(7), MountView::Anomalous)]),
+            "{text}"
+        );
     }
 }
 
 #[test]
 fn a_mount_under_the_root_with_no_job_identity_is_never_omitted() {
-    for suffix in ["foo", "ABABABABABABABABABABABABABABABAB", "0000000000000000000000000000000", &"0".repeat(32)] {
+    for suffix in [
+        "foo",
+        "ABABABABABABABABABABABABABABABAB",
+        "0000000000000000000000000000000",
+        &"0".repeat(32),
+    ] {
         let text = tmpfs_line(1, &format!("{ROOT}/{suffix}"));
         assert_eq!(
             classify_mounts(&entries(&text), Path::new(ROOT), WORKER).err(),
@@ -345,9 +406,21 @@ fn units_are_attributed_by_exact_derived_name() {
         mount_unit("run-storecore_media-jobs", 3, "inactive"),
     ];
     let views = classify_units(&units, &patterns).expect("views");
-    assert_eq!(views.get(&job(1)), Some(&UnitView::new(Some(UnitState::Active), Some(UnitState::Active))));
-    assert_eq!(views.get(&job(2)), Some(&UnitView::new(Some(UnitState::Failed), None)));
-    assert_eq!(views.get(&job(3)), Some(&UnitView::new(None, Some(UnitState::Inactive))));
+    assert_eq!(
+        views.get(&job(1)),
+        Some(&UnitView::new(
+            Some(UnitState::Active),
+            Some(UnitState::Active)
+        ))
+    );
+    assert_eq!(
+        views.get(&job(2)),
+        Some(&UnitView::new(Some(UnitState::Failed), None))
+    );
+    assert_eq!(
+        views.get(&job(3)),
+        Some(&UnitView::new(None, Some(UnitState::Inactive)))
+    );
     assert_eq!(views.len(), 3);
 }
 
@@ -358,7 +431,7 @@ fn a_similarly_named_unit_is_not_conflated_with_the_derived_one() {
     for name in [
         "storecore-media-foo.service".to_owned(),
         format!("storecore-media-{}x.service", hex(1)),
-        format!("storecore-media-{}.service", hex(1).to_uppercase()),
+        format!("storecore-media-{}.service", hex(0xab).to_uppercase()),
         format!("storecore-media-{}.mount", hex(1)),
         format!("run-storecore_media-jobs-{}-extra.mount", hex(1)),
         format!("run-storecore_media-other-{}.mount", hex(1)),
@@ -379,11 +452,25 @@ fn a_similarly_named_unit_is_not_conflated_with_the_derived_one() {
 fn duplicate_unit_rows_and_unverifiable_states_are_not_trusted() {
     let patterns = UnitPatterns::derive(Path::new(ROOT)).expect("patterns");
     assert_eq!(
-        classify_units(&[worker_unit(1, "active"), worker_unit(1, "active")], &patterns).err(),
+        classify_units(
+            &[worker_unit(1, "active"), worker_unit(1, "active")],
+            &patterns
+        )
+        .err(),
         Some(InventoryError::Unclassifiable)
     );
-    for (load, active) in [("not-found", "inactive"), ("masked", "inactive"), ("loaded", "reloading"), ("loaded", "maintenance"), ("loaded", "")] {
-        let units = [listed(&format!("storecore-media-{}.service", hex(1)), load, active)];
+    for (load, active) in [
+        ("not-found", "inactive"),
+        ("masked", "inactive"),
+        ("loaded", "reloading"),
+        ("loaded", "maintenance"),
+        ("loaded", ""),
+    ] {
+        let units = [listed(
+            &format!("storecore-media-{}.service", hex(1)),
+            load,
+            active,
+        )];
         let views = classify_units(&units, &patterns).expect("views");
         assert_eq!(
             views.get(&job(1)),
@@ -419,23 +506,33 @@ fn cgroup_names_that_are_not_exactly_derived_fail_closed() {
         "storecore-media-foo.service".to_owned(),
         format!("storecore-media-{}.scope", hex(1)),
         format!("storecore-media-{}.service.d", hex(1)),
-        format!("storecore-media-{}.service", hex(1).to_uppercase()),
+        format!("storecore-media-{}.service", hex(0xab).to_uppercase()),
     ] {
         let root = cgroup_root(&[(&name, "", &[])]);
-        assert_eq!(read_cgroups(&root).err(), Some(InventoryError::Unclassifiable), "{name}");
+        assert_eq!(
+            read_cgroups(&root).err(),
+            Some(InventoryError::Unclassifiable),
+            "{name}"
+        );
     }
 }
 
 #[test]
 fn cgroup_reader_fails_closed_on_missing_or_unreadable_state() {
     let empty = fixture_dir();
-    assert_eq!(read_cgroups(&empty).err(), Some(InventoryError::Unavailable));
+    assert_eq!(
+        read_cgroups(&empty).err(),
+        Some(InventoryError::Unavailable)
+    );
     let root = cgroup_root(&[]);
     fs::create_dir_all(root.join("system.slice").join(worker_group(1))).expect("group");
     assert_eq!(read_cgroups(&root).err(), Some(InventoryError::Unavailable));
     let root = cgroup_root(&[]);
     fs::write(root.join("system.slice").join(worker_group(2)), b"").expect("file");
-    assert_eq!(read_cgroups(&root).err(), Some(InventoryError::Unclassifiable));
+    assert_eq!(
+        read_cgroups(&root).err(),
+        Some(InventoryError::Unclassifiable)
+    );
 }
 
 fn state_of(
@@ -447,8 +544,14 @@ fn state_of(
         .iter()
         .map(|(byte, worker, mount)| (job(*byte), UnitView::new(*worker, *mount)))
         .collect();
-    let mounts = mounts.iter().map(|(byte, view)| (job(*byte), *view)).collect();
-    let cgroups = cgroups.iter().map(|(byte, view)| (job(*byte), *view)).collect();
+    let mounts = mounts
+        .iter()
+        .map(|(byte, view)| (job(*byte), *view))
+        .collect();
+    let cgroups = cgroups
+        .iter()
+        .map(|(byte, view)| (job(*byte), *view))
+        .collect();
     aggregate(&units, &mounts, &cgroups)
 }
 
@@ -458,15 +561,23 @@ fn one(state: RuntimeState) -> Vec<ObservedJob> {
 
 #[test]
 fn active_means_the_worker_unit_or_its_cgroup_has_processes() {
-    use UnitState::{Active, Activating, Deactivating};
+    use UnitState::{Activating, Active, Deactivating};
     for worker in [Active, Activating, Deactivating] {
         assert_eq!(
-            state_of(&[(1, Some(worker), Some(Active))], &[(1, MountView::Exact)], &[(1, CgroupView::Processes)]),
+            state_of(
+                &[(1, Some(worker), Some(Active))],
+                &[(1, MountView::Exact)],
+                &[(1, CgroupView::Processes)]
+            ),
             one(RuntimeState::Active)
         );
     }
     assert_eq!(
-        state_of(&[(1, Some(Active), Some(Active))], &[(1, MountView::Exact)], &[]),
+        state_of(
+            &[(1, Some(Active), Some(Active))],
+            &[(1, MountView::Exact)],
+            &[]
+        ),
         one(RuntimeState::Active)
     );
     assert_eq!(
@@ -528,7 +639,11 @@ fn visible_mount_without_an_active_unit_is_unknown() {
     );
     for mount in [Inactive, Failed] {
         assert_eq!(
-            state_of(&[(1, Some(Inactive), Some(mount))], &[(1, MountView::Exact)], &[]),
+            state_of(
+                &[(1, Some(Inactive), Some(mount))],
+                &[(1, MountView::Exact)],
+                &[]
+            ),
             one(RuntimeState::Unknown)
         );
     }
@@ -538,7 +653,11 @@ fn visible_mount_without_an_active_unit_is_unknown() {
 fn anomalies_transitions_and_cgroup_drift_are_unknown() {
     use UnitState::{Activating, Active, Deactivating, Inactive};
     assert_eq!(
-        state_of(&[(1, Some(Active), Some(Active))], &[(1, MountView::Anomalous)], &[]),
+        state_of(
+            &[(1, Some(Active), Some(Active))],
+            &[(1, MountView::Anomalous)],
+            &[]
+        ),
         one(RuntimeState::Unknown)
     );
     assert_eq!(
@@ -563,7 +682,11 @@ fn anomalies_transitions_and_cgroup_drift_are_unknown() {
     );
     for mount in [Activating, Deactivating, UnitState::Unknown] {
         assert_eq!(
-            state_of(&[(1, Some(Inactive), Some(mount))], &[(1, MountView::Exact)], &[]),
+            state_of(
+                &[(1, Some(Inactive), Some(mount))],
+                &[(1, MountView::Exact)],
+                &[]
+            ),
             one(RuntimeState::Unknown)
         );
     }
@@ -581,7 +704,11 @@ fn loaded_but_inactive_units_without_a_mount_are_terminal() {
         one(RuntimeState::Terminal)
     );
     assert_eq!(
-        state_of(&[(1, Some(Inactive), Some(Failed))], &[], &[(1, CgroupView::Empty)]),
+        state_of(
+            &[(1, Some(Inactive), Some(Failed))],
+            &[],
+            &[(1, CgroupView::Empty)]
+        ),
         one(RuntimeState::Terminal)
     );
     assert_eq!(
@@ -596,7 +723,11 @@ fn absent_jobs_are_not_listed_and_every_observed_job_appears_once() {
     assert_eq!(state_of(&[], &[], &[]), Vec::new());
     let observed = state_of(
         &[(2, Some(Active), Some(Active)), (1, None, Some(Active))],
-        &[(1, MountView::Exact), (2, MountView::Exact), (3, MountView::Anomalous)],
+        &[
+            (1, MountView::Exact),
+            (2, MountView::Exact),
+            (3, MountView::Anomalous),
+        ],
         &[],
     );
     assert_eq!(
@@ -633,11 +764,7 @@ impl UnitLister for FakeLister {
     }
 }
 
-fn adapter(
-    lister: FakeLister,
-    mountinfo: &str,
-    cgroups: &Path,
-) -> ProductionAdapter<FakeLister> {
+fn adapter(lister: FakeLister, mountinfo: &str, cgroups: &Path) -> ProductionAdapter<FakeLister> {
     let dir = fixture_dir();
     let path = dir.join("mountinfo");
     fs::write(&path, mountinfo).expect("mountinfo");
@@ -706,7 +833,12 @@ fn production_adapter_fails_whole_when_any_source_is_unavailable() {
         Err(AdapterError::Unavailable)
     );
     assert_eq!(
-        adapter(FakeLister::with(Vec::new()), &tmpfs_line(1, "/x"), &fixture_dir()).enumerate(),
+        adapter(
+            FakeLister::with(Vec::new()),
+            &tmpfs_line(1, "/x"),
+            &fixture_dir()
+        )
+        .enumerate(),
         Err(AdapterError::Unavailable)
     );
     let unattributable = tmpfs_line(1, &format!("{ROOT}/foo"));
@@ -714,7 +846,11 @@ fn production_adapter_fails_whole_when_any_source_is_unavailable() {
         adapter(FakeLister::with(Vec::new()), &unattributable, &cgroups).enumerate(),
         Err(AdapterError::Unavailable)
     );
-    let similar = FakeLister::with(vec![listed("storecore-media-foo.service", "loaded", "active")]);
+    let similar = FakeLister::with(vec![listed(
+        "storecore-media-foo.service",
+        "loaded",
+        "active",
+    )]);
     assert_eq!(
         adapter(similar, &tmpfs_line(1, "/x"), &cgroups).enumerate(),
         Err(AdapterError::Unavailable)
@@ -731,7 +867,10 @@ fn production_adapter_missing_mountinfo_file_is_unavailable() {
         fixture_dir().join("absent"),
         cgroups,
     );
-    assert_eq!(adapter.expect("adapter").enumerate(), Err(AdapterError::Unavailable));
+    assert_eq!(
+        adapter.expect("adapter").enumerate(),
+        Err(AdapterError::Unavailable)
+    );
 }
 
 #[test]
