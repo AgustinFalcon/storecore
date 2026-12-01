@@ -32,7 +32,7 @@ STATUS are outside Phase 1 edits.
 ## Proposed SQL signatures and failure boundary
 
 Candidate forward migration:
-`backend/src/main/resources/db/migration/V53__loyalty_bound_terminal_wire_parity.sql`.
+`backend/src/main/resources/db/migration/V54__loyalty_bound_terminal_wire_parity.sql`.
 V53 is absent from exact base `0342c208` and the local migration directory.
 Recheck current remote HEAD and migration versions immediately before GREEN;
 the number is conditional, never reserved by this document. Phase 1 adds no V53.

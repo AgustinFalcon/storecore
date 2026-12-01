@@ -45,7 +45,7 @@ class LoyaltyTerminalReconciliationMigrationTest {
             witness(db, expiring, unpaidApplication(db, expiring), EXPIRES)
             assertEquals("23514", sqlState { expire(db, expiring, EXPIRES, expiring.reservation, expiring.lot) })
 
-            assertEquals("53", migration().migrate().targetSchemaVersion.toString())
+            assertEquals("54", migration().migrate().targetSchemaVersion.toString())
             assertEquals(4, columns(db))
             assertEquals("23514", sqlState { markOperational(db) })
             assertTrue(scaffoldDefault(db).contains("V51_SCAFFOLD"))

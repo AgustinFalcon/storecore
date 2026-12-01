@@ -13,7 +13,7 @@ or shared STATUS path is changed.
 ## Delivered behavior
 
 The only production change is forward
-`V53__loyalty_bound_terminal_wire_parity.sql`.
+`V54__loyalty_bound_terminal_wire_parity.sql`.
 It adds the eight frozen signatures and five owner-only internal helpers:
 ISO parsing, exact field-set checking, closed scalar translation, typed field
 checking and positional row encoding. All thirteen functions are SECURITY
