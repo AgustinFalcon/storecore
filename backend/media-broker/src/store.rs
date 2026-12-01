@@ -310,8 +310,7 @@ impl BrokerStore {
     /// durable `Acked`, or the journal refuses the write.
     pub(crate) fn release_after_cleanup(
         &mut self,
-        job_id: JobId,
-        expected_revision: u64,
+        proof: crate::cleanup::CleanupAbsenceProof,
         now_ms: u64,
     ) -> Result<JobRecord, StoreError> {
         if self.admission != AdmissionStatus::Open
@@ -319,10 +318,8 @@ impl BrokerStore {
         {
             return Err(StoreError::AdmissionClosed);
         }
-        let current = self.record(job_id)?;
-        let updated = current
-            .release(expected_revision, now_ms)
-            .map_err(StoreError::State)?;
+        let current = self.record(proof.job_id())?;
+        let updated = current.release(proof, now_ms).map_err(StoreError::State)?;
         self.persist_or_block(updated)?;
         self.records.insert(updated.job_id(), updated);
         self.usage = BudgetUsage::from_records(self.records.values()).map_err(|error| {

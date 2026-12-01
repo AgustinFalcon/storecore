@@ -1164,6 +1164,56 @@ fn cleanup_stops_only_the_mount_of_a_retained_job_and_proves_absence() {
 }
 
 #[test]
+fn production_cleanup_issues_a_release_proof_only_when_both_units_are_unloaded() {
+    use crate::cleanup::{CleanupOutcome, cleanup};
+    use crate::state::{JobRecord, JobState, OutputPhase, Reservation};
+
+    let mut record = JobRecord::allocate(
+        [1; 16],
+        Principal::create(2101, 2101),
+        [2; 16],
+        Reservation::create(100, 4, 1).expect("reservation"),
+        1,
+    )
+    .expect("record");
+    for state in [
+        JobState::InputSealed,
+        JobState::Starting,
+        JobState::Running,
+        JobState::Terminating,
+        JobState::Terminal,
+    ] {
+        record = record
+            .transition(record.revision(), state, 2)
+            .expect("transition");
+    }
+    for phase in [OutputPhase::Claimed, OutputPhase::Acked] {
+        record = record
+            .advance_output_phase(record.revision(), phase, 3)
+            .expect("phase");
+    }
+    for unload_worker in [false, true] {
+        let (mut host, mountinfo, cgroups) = world("inactive", Some("active"), true, None);
+        if unload_worker {
+            host.unload(&format!("storecore-media-{}.service", hex(1)));
+        }
+        let mut adapter = adapter(host, &mountinfo, &cgroups);
+        match cleanup(record, &mut adapter).expect("cleanup") {
+            CleanupOutcome::Absent(proof) => {
+                assert!(unload_worker);
+                let released = record.release(proof, 4).expect("release");
+                assert_eq!(released.state(), JobState::Released);
+                assert_eq!(released.revision(), record.revision() + 1);
+            }
+            CleanupOutcome::Unverified(state) => {
+                assert!(!unload_worker);
+                assert_eq!(state, RuntimeState::Terminal);
+            }
+        }
+    }
+}
+
+#[test]
 fn cleanup_proves_absence_when_systemd_unloaded_both_units() {
     let (mut host, mountinfo, cgroups) = world("inactive", Some("active"), true, None);
     host.unload(&format!("storecore-media-{}.service", hex(1)));

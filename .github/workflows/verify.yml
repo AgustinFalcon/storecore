@@ -114,6 +114,7 @@ jobs:
           cargo +1.100.0 fmt --all -- --check
           cargo +1.100.0 clippy --locked --all-targets -- -D warnings
           cargo +1.100.0 test --locked --all-targets
+          cargo +1.100.0 test --locked --doc
       - name: Verify broker dependency licenses
         working-directory: backend/media-broker
         run: node scripts/verify-license-policy.mjs

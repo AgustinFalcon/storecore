@@ -235,7 +235,10 @@ Decisiones del usuario para `003B-4B-3` (2026-12-01; detalle y slices en
   root-owned, escritas por el instalador; el conjunto de claves sigue cerrado.
 - Liberación de presupuesto: el estado durable cerrado de arriba gana `Released`,
   alcanzable sólo desde `Terminal` tras ACK durable y ausencia probada de worker
-  y mount, con una prueba de ausencia que sólo construye el cleanup. Su único
+  y mount, con una prueba de ausencia que sólo construye el cleanup. El
+  valor de prueba, `CleanupAbsenceProof`, es opaco, se liga al job y revisión y
+  se consume al intentar la liberación; ni el estado ni el store admiten una
+  liberación sin ese valor. Su único
   sucesor es `Quarantined`, que usa la reconciliación si las unidades reaparecen.
   Se introduce con una migración de journal que no altera las ya publicadas, y
   hasta entonces el presupuesto se retiene tras el cleanup.

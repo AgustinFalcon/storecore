@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::cleanup::{CleanupOutcome, cleanup};
 use crate::journal::DurableBlockReason;
 use crate::state::{JobId, JobState, OutputPhase};
 use crate::store::{AdmissionBlock, BrokerStore, StoreError};
@@ -330,10 +331,10 @@ fn resume_cleanup(
     now_ms: u64,
     report: &mut MutableReport,
 ) -> Result<(), ReconcileError> {
-    match adapter.cleanup(record.job_id()) {
-        Ok(RuntimeState::Absent) => {
+    match cleanup(record, adapter) {
+        Ok(CleanupOutcome::Absent(proof)) => {
             store
-                .release_after_cleanup(record.job_id(), record.revision(), now_ms)
+                .release_after_cleanup(proof, now_ms)
                 .map_err(|error| {
                     fail_closed(
                         store,
@@ -1065,7 +1066,7 @@ mod tests {
         let mut active = fixture.ready_store();
         let terminal = terminal_job(&mut active, [36; 16], OutputPhase::Acked);
         let released = active
-            .release_after_cleanup(terminal.job_id(), terminal.revision(), 30)
+            .release_after_cleanup(cleanup_proof(terminal), 30)
             .expect("release");
         assert_eq!(active.usage().jobs(), 0);
         drop(active);
@@ -1090,7 +1091,7 @@ mod tests {
             let mut active = fixture.ready_store();
             let terminal = terminal_job(&mut active, [37; 16], OutputPhase::Acked);
             let released = active
-                .release_after_cleanup(terminal.job_id(), terminal.revision(), 30)
+                .release_after_cleanup(cleanup_proof(terminal), 30)
                 .expect("release");
             drop(active);
             let mut store = fixture.pending_store();
@@ -1118,7 +1119,7 @@ mod tests {
         let mut active = fixture.ready_store();
         let terminal = terminal_job(&mut active, [42; 16], OutputPhase::Acked);
         let released = active
-            .release_after_cleanup(terminal.job_id(), terminal.revision(), 30)
+            .release_after_cleanup(cleanup_proof(terminal), 30)
             .expect("release");
         assert_eq!(active.usage().jobs(), 0);
         drop(active);
@@ -1539,6 +1540,18 @@ mod tests {
         }
         assert_eq!(record.state(), state);
         record
+    }
+
+    fn cleanup_proof(record: JobRecord) -> crate::cleanup::CleanupAbsenceProof {
+        let mut adapter = FakeAdapter::with(record.job_id(), RuntimeState::Absent)
+            .cleaning(record.job_id(), Ok(RuntimeState::Absent));
+        match cleanup(record, &mut adapter).expect("cleanup") {
+            CleanupOutcome::Absent(proof) => {
+                assert_eq!(adapter.cleanup_calls, vec![record.job_id()]);
+                proof
+            }
+            CleanupOutcome::Unverified(_) => panic!("cleanup did not prove absence"),
+        }
     }
 
     fn terminal_job(store: &mut BrokerStore, job_id: [u8; 16], phase: OutputPhase) -> JobRecord {

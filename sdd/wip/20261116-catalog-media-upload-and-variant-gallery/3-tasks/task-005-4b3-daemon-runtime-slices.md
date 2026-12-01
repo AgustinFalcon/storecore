@@ -343,7 +343,11 @@ Alcance: añadir el estado durable `Released` al modelo de job y al journal,
 alcanzable únicamente desde `Terminal` con `OutputPhase::Acked` y con una
 prueba de ausencia del worker y del mount producida por el cleanup de 4B-3c (un
 valor que sólo el cleanup construye tras verificar ausencia por systemd y por
-`mountinfo`; sin esa prueba la transición no existe). `Released` tiene un único
+`mountinfo`; sin esa prueba la transición no existe). El valor opaco
+`CleanupAbsenceProof` se liga al job y revisión de CAS y se consume por valor
+en el intento de liberación. Su constructor sólo está en la operación cleanup;
+los tests usan esa operación con el puerto de runtime, sin constructor de
+prueba alternativo. `Released` tiene un único
 sucesor, `Quarantined`, que sólo usa `reconcile` si las unidades reaparecen.
 `BudgetUsage::from_records` no cuenta `Released`; si pasa a `Quarantined`, el
 registro vuelve a contar según `with_record` (job y mount globales, bytes e

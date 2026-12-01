@@ -1,8 +1,8 @@
-use std::path::PathBuf;
-
 use std::os::fd::AsFd;
 use std::path::Path;
+use std::path::PathBuf;
 
+use crate::cleanup::{CleanupOutcome, cleanup};
 use crate::reconcile::{AdapterError, RuntimeAdapter, RuntimeState};
 use crate::runtime::{ApprovedRuntime, RuntimeError};
 use crate::snapshot::{SnapshotError, copy_snapshot};
@@ -294,12 +294,9 @@ impl<Control: SystemdControl> BrokerDaemon<Control> {
         if current.state() != JobState::Terminal || current.output_phase() != OutputPhase::Acked {
             return Err(DaemonError::NotAcked);
         }
-        match adapter.cleanup(job_id) {
-            Ok(RuntimeState::Absent) => {
-                if let Err(error) =
-                    self.store
-                        .release_after_cleanup(job_id, current.revision(), now_ms)
-                {
+        match cleanup(current, adapter) {
+            Ok(CleanupOutcome::Absent(proof)) => {
+                if let Err(error) = self.store.release_after_cleanup(proof, now_ms) {
                     self.store
                         .block_durably(
                             crate::journal::DurableBlockReason::ReconciliationUnavailable,

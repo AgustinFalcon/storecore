@@ -1,3 +1,4 @@
+use crate::cleanup::CleanupAbsenceProof;
 use crate::protocol::MAX_REVISION;
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -219,6 +220,7 @@ pub enum StateError {
     StaleRevision,
     RevisionExhausted,
     InvalidTransition,
+    InvalidCleanupProof,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -338,14 +340,39 @@ impl JobRecord {
         })
     }
 
-    /// Persists the durable budget-free state after a cleanup-built absence proof.
+    /// Advances to the budget-free state using a cleanup-built absence proof.
     ///
     /// # Errors
     ///
     /// Returns a closed [`StateError`] unless the record is `Terminal` with
-    /// durable `OutputPhase::Acked`, or for stale/exhausted revision or clock.
-    pub fn release(self, expected_revision: u64, now_ms: u64) -> Result<Self, StateError> {
-        if self.revision != expected_revision {
+    /// durable `OutputPhase::Acked` and proof for the same job/revision, or for
+    /// an exhausted revision or invalid clock.
+    ///
+    /// Releasing without a cleanup-built proof must not compile:
+    ///
+    /// ```compile_fail
+    /// use storecore_media_broker::state::JobRecord;
+    /// fn release_without_cleanup(record: JobRecord) {
+    ///     let revision = record.revision();
+    ///     let _ = record.release(revision, 0);
+    /// }
+    /// ```
+    ///
+    /// A proof is consumed and cannot be reused after a CAS attempt:
+    ///
+    /// ```compile_fail
+    /// use storecore_media_broker::{cleanup::CleanupAbsenceProof, state::JobRecord};
+    /// fn reuse(record: JobRecord, proof: CleanupAbsenceProof) {
+    ///     let _ = record.release(proof, 1);
+    ///     let _ = record.release(proof, 2);
+    /// }
+    /// ```
+    pub fn release(self, proof: CleanupAbsenceProof, now_ms: u64) -> Result<Self, StateError> {
+        let (job_id, revision) = proof.into_identity();
+        if self.job_id != job_id {
+            return Err(StateError::InvalidCleanupProof);
+        }
+        if self.revision != revision {
             return Err(StateError::StaleRevision);
         }
         if self.revision == MAX_REVISION {
@@ -501,7 +528,7 @@ mod tests {
         let terminal = terminal_record();
         assert!(!JobState::Terminal.allows(JobState::Released));
         assert_eq!(
-            terminal.release(terminal.revision(), 20),
+            terminal.release(cleanup_proof(terminal), 20),
             Err(StateError::InvalidTransition)
         );
         let acked = terminal
@@ -510,19 +537,45 @@ mod tests {
                 record.advance_output_phase(record.revision(), OutputPhase::Acked, 21)
             })
             .expect("acked");
-        let released = acked.release(acked.revision(), 22).expect("release");
+        let released = acked.release(cleanup_proof(acked), 22).expect("release");
         assert_eq!(released.state(), JobState::Released);
         assert_eq!(released.output_phase(), OutputPhase::Acked);
         assert_eq!(released.revision(), acked.revision() + 1);
         assert!(!JobState::Released.allows(JobState::Terminal));
         assert!(JobState::Released.allows(JobState::Quarantined));
-        assert_eq!(record().release(1, 20), Err(StateError::InvalidTransition));
+        assert_eq!(
+            record().release(cleanup_proof(record()), 20),
+            Err(StateError::InvalidTransition)
+        );
         let quarantined = record()
             .transition(1, JobState::Quarantined, 20)
             .expect("quarantine");
         assert_eq!(
-            quarantined.release(2, 21),
+            quarantined.release(cleanup_proof(quarantined), 21),
             Err(StateError::InvalidTransition)
+        );
+    }
+
+    #[test]
+    fn release_rejects_cleanup_proof_for_another_job_or_revision() {
+        let terminal = terminal_record();
+        let stale_proof = cleanup_proof(terminal);
+        let acked = terminal
+            .advance_output_phase(terminal.revision(), OutputPhase::Claimed, 20)
+            .and_then(|record| {
+                record.advance_output_phase(record.revision(), OutputPhase::Acked, 21)
+            })
+            .expect("acked");
+        assert_eq!(
+            acked.release(stale_proof, 22),
+            Err(StateError::StaleRevision)
+        );
+        let mut other_fields = fields();
+        other_fields.job_id = [99; 16];
+        let other = JobRecord::restore(other_fields).expect("other job");
+        assert_eq!(
+            other.release(cleanup_proof(acked), 22),
+            Err(StateError::InvalidCleanupProof)
         );
     }
 
@@ -659,6 +712,18 @@ mod tests {
             candidate.state = state;
             candidate.output_phase = OutputPhase::Acked;
             assert!(JobRecord::restore(candidate).is_ok());
+        }
+    }
+
+    fn cleanup_proof(record: JobRecord) -> CleanupAbsenceProof {
+        let outcome =
+            crate::cleanup::cleanup(record, &mut crate::cleanup::test_support::AbsentRuntime)
+                .expect("cleanup");
+        match outcome {
+            crate::cleanup::CleanupOutcome::Absent(proof) => proof,
+            crate::cleanup::CleanupOutcome::Unverified(_) => {
+                panic!("cleanup did not prove absence")
+            }
         }
     }
 

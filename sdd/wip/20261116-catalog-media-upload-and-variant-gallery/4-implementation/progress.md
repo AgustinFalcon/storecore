@@ -1,5 +1,32 @@
 # Progreso
 
+## 2026-12-01 — PR #533: la API de liberación exige CleanupAbsenceProof
+
+- La revisión de arquitectura de `3ca7b779` detectó el P2 contractual:
+  `JobRecord::release` y `BrokerStore::release_after_cleanup` aceptaban sólo
+  identidad/revisión/tiempo, sin el valor de ausencia exigido por ADR-001 y D6.
+  Recibo: `sdd/reviews/20261201-pr533-cleanup-proof-api-changes-required.md`.
+- Se agrega `CleanupAbsenceProof`, opaco y sin Copy/Clone ni constructor público.
+  La única construcción ocurre en `cleanup::cleanup` tras ejecutar el puerto
+  `RuntimeAdapter::cleanup` y recibir `Absent`. `CleanupOutcome` conserva los
+  estados no verificados y los errores existentes. Daemon y reconcile consumen
+  el proof en store/estado, que comprueba job y revisión. El intento de CAS
+  consume el valor también si falla; no se reutiliza.
+- Se migraron todos los callers y fixtures de liberación. Los puertos falsos
+  de los tests ejecutan la misma operación cleanup, sin constructor de proof
+  de test. Una prueba con `ProductionAdapter` verifica que sólo la ausencia
+  completa emite proof y que `Terminal` sigue no verificable para liberar.
+- RED ejecutado: un doctest `compile_fail` con la API antigua de liberación
+  falló porque todavía compilaba sin proof. GREEN: 300 tests Rust PASS y 52
+  privilegiados ignored; tres doctests PASS para impedir liberar sin proof,
+  construirlo externamente y reutilizarlo. Cobertura de identidad y revisión
+  incorrectas, formato y Clippy estricto PASS. El job media-broker de Verify
+  ejecuta ahora `cargo +1.100.0 test --locked --doc`, además de all-targets.
+- El candidato parte del head reconciliado `3ca7b779`, que ya incluye el
+  rustdoc remoto comunicado por el coordinador. No se hace push ni se aprueba
+  el propio fix; faltan dos reviews del SHA final, Verify hosted y PID 1. No se
+  cierra ninguna tarea ni se cambia el formato de journal en esta corrección.
+
 ## 2026-12-01 — PR #533: cleanup no verificable cierra admisión durable
 
 - La revisión de seguridad del candidato `722b2706` detectó otro P2: ante
