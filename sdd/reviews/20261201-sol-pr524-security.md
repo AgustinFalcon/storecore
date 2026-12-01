@@ -1,3 +1,5 @@
+SUPERSEDED: not in the #524 merge-gate path. The live E32/E33 gate is two independent grok-4.7-medium reviews on the exact head. Keep this file as historical archive only.
+
 VERDICT: APPROVED
 
 # PR #524 — E32/E33 SDD security review
