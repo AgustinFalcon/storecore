@@ -38,7 +38,7 @@ BUILD SUCCESS: 58 tests, zero failures, errors or skips; 01:37, finished 2026-11
 
 `node --test .github/scripts/repository-hygiene.test.mjs`: 11 tests passed, zero failures/skips.
 
-`git diff --check`: passed.
+`git diff --check`: passed for tracked edits. The later staged check also included new files and caught an extra blank line at the test file EOF; it was removed in the follow-up local cleanup commit. Final staged `git diff --cached --check` passes.
 
 `node .github/scripts/repository-hygiene.mjs`: PASS, 2,798 staged tracked files. The process received a worktree-scoped `safe.directory` Git configuration because sandbox and host use different Windows identities; no global Git configuration was changed.
 

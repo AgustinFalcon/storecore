@@ -191,4 +191,3 @@ class LoyaltyTerminalSnapshotTest {
         assertNull(LoyaltyTerminalCommandResult.rejected(sameResolvedObservation, LoyaltyTerminalRejection.UNCHANGED, resolved, at))
     }
 }
-
