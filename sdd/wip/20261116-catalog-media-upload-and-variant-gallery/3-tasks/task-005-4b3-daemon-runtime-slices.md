@@ -23,20 +23,25 @@ propio desde `master` fresco, RED primero, con el gate común de este documento.
 
 Verificado en `backend/media-broker/src` al crear este plan:
 
-- `systemd.rs`: `TransientUnits::derive` deriva nombres, `Where` y `ExecStart`
-  sólo desde el `JobId` y la configuración. `SystemdControl` (start, stop,
-  attest). `FakeSystemd` para tests unprivileged. `MOUNT_BYTES = 48 MiB`,
-  `MOUNT_INODES = 1024`, opciones tmpfs `nosuid,nodev,noexec,size=48M,nr_inodes=1024`.
+- `systemd.rs`: `TransientUnits::derive(job_id, mount_root, worker, runtime)`
+  deriva nombres, `Where` y `ExecStart`. Recibe además `Principal` y
+  `ApprovedRuntime` (Java y jar aprobados, que `config.rs` todavía no guarda).
+  `SystemdControl` (start, stop, attest). `FakeSystemd` para tests unprivileged.
+  `MOUNT_BYTES = 48 MiB`, `MOUNT_INODES = 1024`. Las opciones tmpfs completas
+  de `tmpfs_options` son `nosuid,nodev,noexec,size=48M,nr_inodes=1024,mode=03770,uid=0,gid=<gid del worker>`;
+  `mode`, `uid` y `gid` son el contrato que hace el mount propiedad de root y
+  atravesable por el worker.
 - `dbus.rs`: `ZbusSystemd` (zbus bloqueante, ya presente en `Cargo.toml` con
   `blocking-api`), con tres métodos allowlisted (`StartTransientUnit`,
-  `StopUnit`, `GetUnit`). Contiene más de cuarenta pruebas `#[ignore]` con
-  prefijo `pid1_` que corren en el job `media-broker-pid1` como root contra
-  systemd PID 1, con runtime aprobado instalado en `/usr/lib/storecore-media-runtime`.
-  Cubren arranque y parada de tmpfs y worker, aislamiento por job, OOM,
-  `RuntimeMax`, límites RLIMIT, y reinicio con unidades ausentes o activas.
+  `StopUnit`, `GetUnit`; tras `GetUnit` lee la propiedad `ActiveState`).
+  Contiene 46 pruebas `#[ignore]` con prefijo `pid1_` que corren en el job
+  `media-broker-pid1` como root contra systemd PID 1, con runtime aprobado
+  instalado en `/usr/lib/storecore-media-runtime`. Cubren arranque y parada de
+  tmpfs y worker, aislamiento por job, OOM, `RuntimeMax`, límites RLIMIT, y
+  reinicio con unidades ausentes o activas.
 - `daemon.rs`: `BrokerDaemon::start` (sealed → Starting → Running con
   attestación `Active` y rollback durable a `Terminal` o `Quarantined`).
-  Pruebas con `FakeSystemd`.
+  No existe `BrokerDaemon::terminate` ni cleanup post-ACK. Pruebas con `FakeSystemd`.
 - `runtime.rs`: `ApprovedRuntime::open` y `confirm` (Java y jar con
   `NOFOLLOW`, dueño esperado, modo, un solo link y digest; reabre y compara
   identidad en cada arranque de job).
@@ -60,9 +65,9 @@ Verificado en `backend/media-broker/src` al crear este plan:
    (unidades, cgroups y mounts por identidad exacta) requiere un método D-Bus
    que hoy no está en la allowlist (p. ej. `ListUnitsByPatterns`) y un lector de
    `mountinfo` y cgroups.
-3. No hay `terminate` ni cleanup post-ACK en `BrokerDaemon`. El ADR exige que el
-   broker desmonte y elimine sólo después del ACK y de probar ausencia de
-   procesos, cgroup y mount.
+3. No hay `terminate` en `BrokerDaemon` ni en el `RuntimeAdapter` de producción,
+   ni cleanup post-ACK. El ADR exige que el broker desmonte y elimine sólo
+   después del ACK de consumo y de probar que no queda proceso.
 4. La configuración root-owned no declara el runtime aprobado (rutas y digests
    de Java y jar).
 5. La reconciliación de arranque (`reconcile` + `finish_reconciliation`) no está
@@ -74,28 +79,49 @@ Estas decisiones no las toma este plan. Cada una requiere respuesta explícita
 antes del slice que la usa. Ninguna se resuelve por defecto.
 
 - **D1 — ¿Qué opcodes de ciclo de vida acepta el socket?** `protocol.rs` sólo
-  tiene `SealInput`, `ClaimOutput` y `AckOutput`. El ADR menciona allocate,
-  start, terminate, inspect y quarantine como matriz cerrada. Opciones:
+  tiene `SealInput`, `ClaimOutput` y `AckOutput` (`Unknown` es el fallback
+  cerrado para cualquier otro byte, no un cuarto opcode). El ADR menciona
+  allocate, start, terminate, inspect y quarantine como matriz cerrada. Opciones:
   (a) ampliar el protocolo con opcodes nuevos, lo que exige paridad del codec
   Kotlin en 4B-4, o (b) dejar el ciclo de vida sin opcodes de cliente y dirigirlo
   sólo desde el daemon. **Recomendación del autor: (a) con un corte aparte antes
   del cableado, porque (b) no encaja con un backend que necesita `Start` por job.**
   Bloquea el slice 4B-3e.
-- **D2 — ¿Se permite `ListUnitsByPatterns` en la allowlist D-Bus?** Es la única
-  forma de enumerar sin conocer nombres de antemano. Alternativa: enumerar sólo
-  desde el journal y `GetUnit` por nombre derivado, lo que no detecta unidades
-  huérfanas. **Recomendación: añadirlo, limitado por patrón `storecore-media-*`
+- **D2 — ¿Se permite `ListUnitsByPatterns` en la allowlist D-Bus?** Es la forma
+  propuesta de enumerar sin conocer nombres de antemano. Alternativa: enumerar
+  sólo desde el journal y `GetUnit` por nombre derivado, lo que no detecta
+  unidades huérfanas. **Recomendación: añadirlo, limitado por patrón `storecore-media-*`
   y verificando cada resultado contra la identidad exacta.** Bloquea 4B-3b.
 - **D3 — ¿Quién aprueba los digests del runtime?** Opciones: claves nuevas en
   `config.rs` escritas por el instalador (el instalador es fuera de alcance de
   slice C y de este plan), o un archivo root-owned aparte con su propio loader.
-  Bloquea 4B-3a.
+  Bloquea 4B-3a. La especificación de 4B-3a asume la primera opción; si D3
+  elige archivo aparte, 4B-3a se reescribe con su propia lista RED antes de
+  implementar.
 - **D4 — ¿Dónde vive `storecore-media-broker-client`?** El ADR lo pone en el
   mismo workspace, pero el plan de slice C lo dejó fuera. Este documento no lo
   incluye. Requiere decisión antes de 4B-4.
 - **D5 — TTL del trabajo terminal sin ACK.** El ADR lo exige "root-configured".
   Este plan no lo implementa. Retener indefinidamente es el comportamiento seguro
   por defecto; un TTL es un GO separado.
+
+## Regla única de mount y ACK (vinculante para 4B-3c y 4B-3d)
+
+- `terminate` detiene primero el worker y verifica, por `GetUnit` y por el
+  inventario de 4B-3b, que no quedan PID ni cgroup del worker. Eso es lo único
+  que exige `Terminal`.
+- El mount no se detiene en `terminate` mientras no exista ACK persistido
+  (`OutputPhase::Acked`). Sin ACK, el mount y su presupuesto se retienen, aunque
+  el job quede `Terminal`, porque el backend lee los artefactos atestados del
+  tmpfs después de `Terminal` (ADR-001).
+- El cleanup post-ACK (stop del mount, verificación de ausencia, liberación de
+  presupuesto) es un paso separado que sólo corre con ACK durable.
+- Consecuencia para el reinicio: un job `Running` con unidades activas y sin ACK
+  se termina sólo en su worker; el mount se retiene. Por eso
+  `pid1_running_job_with_active_units_is_terminated_after_restart` y
+  `pid1_assert_expected_active_terminated`, que hoy exigen `NotLoaded` también
+  para el mount sin chequear ACK, se reescriben en 4B-3c con su commit RED
+  primero. Ese cambio de expectativa es parte explícita de 4B-3c.
 
 ## Slices propuestos
 
@@ -108,7 +134,7 @@ jar, digests SHA-256 esperados) y construir `ApprovedRuntime` a partir de esa
 configuración. Un runtime ausente, con digest distinto o con dueño distinto
 impide arrancar el binario. No se toca D-Bus ni systemd.
 
-Depende de D3.
+Depende de D3 (supuesto: claves nuevas en `config.rs`).
 
 RED primero:
 - configuración sin claves de runtime, con clave duplicada o con digest de
@@ -129,9 +155,12 @@ Alcance: implementar `RuntimeAdapter::enumerate` sobre `ZbusSystemd` y lectores
 de `/proc/self/mountinfo` y de cgroups bajo raíz inyectable. Cada entrada se
 clasifica por identidad exacta derivada (`UnitName`, `Where`, cgroup). Cualquier
 ítem que no se pueda clasificar devuelve `Unknown`, nunca se omite. El adapter
-no termina nada en este slice (`terminate` devuelve `Unavailable`).
+no termina nada en este slice: su `terminate` devuelve `Unavailable` y lo
+implementa 4B-3c.
 
-Depende de D2.
+Depende de D2. Si D2 elige la alternativa (journal más `GetUnit`), la lista RED
+de `ListUnitsByPatterns` no aplica y se escribe una lista nueva antes de
+implementar.
 
 RED primero:
 - un mountinfo con un mount `storecore-media-*` de otro dueño, otro `Where` o
@@ -151,24 +180,30 @@ existente. Los parsers son unprivileged.
 
 ### 4B-3c — terminate y cleanup posterior al ACK
 
-Alcance: `BrokerDaemon::terminate` que detiene worker y luego mount por
-`StopUnit` derivado, verifica con `GetUnit` y el inventario de 4B-3b que no
-quedan PID, cgroup ni mount, y sólo entonces transiciona a `Terminal`. El
-cleanup del mount (desmontaje y eliminación de la raíz) ocurre únicamente si el
-job ya tiene ACK persistido (`OutputPhase::Acked`). Si no hay ACK, el mount y el
-presupuesto se retienen.
+Alcance: implementar `RuntimeAdapter::terminate` del adapter de producción y
+`BrokerDaemon::terminate`, que siguen la regla única de mount y ACK. Terminate
+detiene el worker por `StopUnit` derivado, verifica con `GetUnit` y el
+inventario de 4B-3b que no quedan PID ni cgroup del worker, y transiciona a
+`Terminal` retenido el mount. El cleanup del mount (stop, verificación de
+ausencia y liberación de presupuesto) sólo corre con `OutputPhase::Acked`.
 
 Depende de 4B-3b.
 
 RED primero:
 - terminate con worker activo no pasa a `Terminal` si `StopUnit` falla o si
   `GetUnit` sigue `Active`;
-- terminate con cgroup residual o mount residual pasa a `Quarantined` y cierra
+- terminate con PID o cgroup del worker residual pasa a `Quarantined` y cierra
   admisión;
+- terminate sin ACK deja el mount y el presupuesto retenidos aunque el job quede
+  `Terminal`, y no hace stop del mount;
 - cleanup sin ACK no se ejecuta aunque el job esté `Terminal`;
-- cleanup con ACK ejecuta el stop del mount y luego verifica ausencia;
+- cleanup con ACK ejecuta el stop del mount, verifica su ausencia y sólo entonces
+  libera presupuesto;
+- mount residual tras cleanup con ACK pasa a `Quarantined` y cierra admisión;
 - fallo de verificación tras cleanup retiene evidencia y no libera presupuesto;
-- los tests existentes de retención con terminal sin ACK siguen verdes.
+- los tests existentes de retención con terminal sin ACK siguen verdes;
+- reescritura RED de `pid1_running_job_with_active_units_is_terminated_after_restart`
+  y `pid1_assert_expected_active_terminated`: el mount sin ACK queda presente.
 
 Privilegiado: pruebas `pid1_terminate_*` y `pid1_cleanup_*` en `media-broker-pid1`.
 Unprivileged: lógica con `FakeSystemd` y adapter fake.
@@ -180,7 +215,8 @@ de 4B-3b, llama `reconcile` y `finish_reconciliation`, y deja admisión cerrada
 hasta resolver mismatches. Ningún cliente se atiende antes de terminar la
 reconciliación.
 
-Depende de 4B-3b y 4B-3a.
+Depende de 4B-3b, 4B-3a y 4B-3c (el `terminate` de producción que usa
+`reconcile` para jobs `Active` debe existir).
 
 RED primero:
 - arranque con journal que tiene `Starting`, `Running` o `Terminating` y unidades
@@ -191,9 +227,12 @@ RED primero:
   (prueba de orden en `service::prepare`);
 - reinicio con cuarentena previa sigue cerrado.
 
-Privilegiado: reutilizar los `pid1_*` de reinicio existentes en `dbus.rs`
-(`pid1_allocated_job_survives_restart_with_absent_units` y similares) pero
-ejecutados contra el adapter de producción, no contra `Pid1AbsentUnits`.
+Privilegiado: los `pid1_*` de reinicio con unidades ausentes en `dbus.rs`
+(`pid1_allocated_job_survives_restart_with_absent_units` y similares) pasan a
+ejecutarse contra el adapter de producción en este slice. Los de unidades
+activas (`pid1_running_job_with_active_units_*`) siguen en `Pid1ExpectedActive`
+y `Pid1AbsentUnits` hasta que 4B-3c haya implementado el `terminate` de
+producción; sólo después se mueven al adapter de producción.
 
 ### 4B-3e — cableado del daemon al servicio (bloqueado por D1)
 
@@ -207,7 +246,8 @@ RED primero: sólo se escribe después de D1. Lista pendiente.
 
 - No hay runner nuevo. El job `media-broker-pid1` existente (ubuntu-latest con
   sudo, usuarios 2101 y 2102, runtime en `/usr/lib/storecore-media-runtime`,
-  Temurin 21.0.13+9) ya ejecuta `cargo test -- --ignored --test-threads=1 pid1_`.
+  Temurin 21.0.13+9) ya ejecuta
+  `cargo +1.100.0 test --locked --all-targets -- --ignored --test-threads=1 pid1_`.
   Cualquier prueba privilegiada nueva debe llamarse `pid1_*` o no se ejecutará.
 - El job tiene `timeout-minutes: 40`. Añadir pruebas `pid1_*` puede acercarse al
   límite; si ocurre, se parte el job antes de subir el número de pruebas. Esto
