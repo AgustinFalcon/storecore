@@ -183,6 +183,15 @@ no se resuelven por defecto.
     terminate ni cuarentena, reclamable por `ClaimOutput`.
   - `Terminal` + `Retained` con `Acked` durable: el cleanup se reanuda; pasa a
     `Absent` sólo al verificar ausencia.
+  - `Terminal` + `Absent` con `Acked` durable (resultado de un cleanup de 4B-3c,
+    o de un cierre tras verificar ausencia y antes de persistir `Released`,
+    incluido un journal escrito por 4B-3c antes de que `Released` existiera):
+    sin 4B-3c2 es consistente y el presupuesto sigue retenido (fail-closed).
+    Con 4B-3c2, `reconcile` ejecuta el mismo paso de cleanup, que vuelve a
+    verificar ausencia por systemd y por `mountinfo`, construye la prueba y
+    persiste `Released`, liberando job, mount, bytes e inodes. Si no puede
+    probar ausencia o persistir, el job queda `Terminal`, el presupuesto
+    retenido y la admisión cerrada.
   - `Running`, `Starting` o `Terminating` + `Retained`: `terminate` verifica worker
     ausente y no toca el mount; luego `Terminal` con `Retained`.
   - `Allocated` o `InputSealed` + `Retained`: mismatch, cuarentena y admisión
@@ -347,6 +356,11 @@ RED primero:
   inodes que ocupaba el anterior, también tras reabrir el journal;
 - un journal escrito antes de la migración se abre y reconstruye el mismo
   presupuesto; una migración ya publicada no cambia (comparación byte a byte);
+- un journal `Terminal` + `Acked` con unidades ya ausentes, incluido uno escrito
+  por 4B-3c antes de la migración, pasa a `Released` al reabrir (`reconcile` vuelve
+  a verificar ausencia y a construir la prueba en el cleanup) y libera job, mount,
+  bytes e inodes; si la verificación o la persistencia fallan, el job sigue
+  `Terminal` con presupuesto retenido y admisión cerrada;
 - un `Released` con unidades presentes en el inventario (`Active`, `Retained`,
   `Terminal` o `Unknown`) no se acepta: `reconcile` lo pasa a `Quarantined`,
   conserva la evidencia y cierra admisión; mientras ese registro está en
@@ -385,9 +399,11 @@ RED primero:
   `RecoveryPending` espurio ni cuarentena);
 - reinicio con systemd y `mountinfo` en desacuerdo (unidad sin mount visible, o
   mount visible sin unidad) cierra admisión;
-- la reapertura tras cleanup con ACK y `Released` libera el presupuesto: un job
-  nuevo cabe y la admisión sigue abierta (`Released` + `Absent` consistente). Se
-  escribe y se ejecuta una vez integrado 4B-3c2.
+- la reapertura tras cleanup con ACK libera el presupuesto: con el job ya
+  `Released`, o con un journal `Terminal` + `Acked` y unidades ausentes que
+  `reconcile` pasa a `Released`, un job nuevo cabe y la admisión sigue abierta
+  (`Released` + `Absent` consistente). Se escribe y se ejecuta una vez integrado
+  4B-3c2.
 
 Privilegiado: los `pid1_*` de reinicio con unidades ausentes en `dbus.rs`
 (`pid1_allocated_job_survives_restart_with_absent_units` y similares) pasan a
