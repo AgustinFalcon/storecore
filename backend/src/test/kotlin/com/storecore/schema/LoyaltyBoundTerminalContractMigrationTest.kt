@@ -44,6 +44,13 @@ class LoyaltyBoundTerminalContractMigrationTest {
         assertPublishedBytes()
         migration(pg, "52").validate()
         assertEquals(0, migration(pg, "52").migrate().migrationsExecuted)
+        // E31F must also preserve these real V51 scaffold receipts through the pure forward migration.
+        assertEquals("53", migration(pg, "53").migrate().targetSchemaVersion.toString())
+        assertEquals(before, rows(db), "V53 must not adopt or rewrite V51 receipts or evidence")
+        assertEquals(oldDefinition, db.queryForMap("SELECT pg_get_functiondef(oid) definition,proconfig::text config,proacl::text acl FROM pg_proc WHERE oid='public.loyalty_terminal_settle(uuid,bigint)'::regprocedure"))
+        assertDormant(db, legacyRequest = snapshot)
+        assertEquals(before, rows(db))
+        migration(pg, "53").validate()
     }
 
     private fun assertDormant(db: JdbcTemplate, legacyRequest: String = "{}") {
