@@ -20,3 +20,14 @@ Personal verification: exact-head PR body and diff, repository SDD authority,
 published migration constraints and `git diff --check`; only `plan.md` changed
 and migration diff was empty. No database tests were run for this docs-only
 PR. Hosted Verify and an exact final-head gate remain separate.
+
+## Re-review after E30 case-lock and gate amendment
+
+VERDICT: APPROVED on head `9f079836fd9c88cc162726fd171e4e1b4dd99022`
+against master `066c29fb70856c2015599f60c2ce330e2c7fe9e7`.
+No P0–P3 findings. Financial lock order now targets the operational E30 case
+and excludes the V51 scaffold. Receipt/audit closure, privilege restrictions,
+dormancy and dual Sol review gates remain intact. The full documentation diff
+and `git diff --check` were inspected; migration diff is empty. No database
+tests were run, hosted CI remains pending, and runtime model identity is not
+independently verifiable.

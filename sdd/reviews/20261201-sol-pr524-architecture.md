@@ -21,3 +21,13 @@ Personal verification: read the updated PR body and complete three-dot diff;
 only `plan.md` changed, `git diff --check` passed, and the migration-path diff
 was empty. No database tests were run for this documentation-only PR. Hosted
 Verify and an exact final-head gate remain separate.
+
+## Re-review after E30 case-lock and gate amendment
+
+VERDICT: APPROVED on head `9f079836fd9c88cc162726fd171e4e1b4dd99022`
+against master `066c29fb70856c2015599f60c2ce330e2c7fe9e7`.
+No P0–P3 findings. The plan now locks and rereads the E30 operational case,
+not the V51 scaffold; its dual Sol gate matches AGENTS.md and the current user
+instruction. The complete three-dot diff is documentation only, migration
+diff empty and `git diff --check` clean. Hosted CI and the receipt-only final
+head remain separate gates. Runtime model identity remains unverified.
