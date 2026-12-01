@@ -27,3 +27,23 @@ BUILD SUCCESS, 70 tests across 11 classes (the earning projection selector match
 Repository-native hygiene passed: `node --test .github/scripts/repository-hygiene.test.mjs` (11 tests) and `node .github/scripts/repository-hygiene.mjs` (2,792 tracked files). `git diff --cached --check` passed.
 
 Only this narrow translation slice is locally verified. E31/E3 remain open. No full backend regression, SQL parity, database completeness, concurrency/role behavior, independent review, hosted CI, PR, push, merge, activation or snapshot gate is claimed. Those remain separate cuts and shipping gates; this change introduces no runtime invocation.
+
+## Post-E31C rebase verification (2026-12-01)
+
+After PR #508 merged, this slice was rebased without conflict onto `master` merge
+`97430f1b41153d44d724ea4bc9ad907d80304305`. The rebased implementation head
+before this evidence-only amendment was
+`670f99e84d4f8da4766da54fef43dccda87496ed`.
+
+Command:
+`mvn -B -f backend/pom.xml "-Dtest=LoyaltyTerminalObservationTranslatorTest,LoyaltyTerminalAuthorityTranslatorTest,LoyaltyTerminalAuthoritySealTest,LoyaltyTerminalPlanningTest,LoyaltyTerminalRequestTest,LoyaltyTerminalRequestCodecTest,LoyaltyTerminalObservationTest,LoyaltyTerminalCommandResultTest,LoyaltyEarningProjectionTest,PriceProfileCommandIdentityTest,ArchitectureBoundaryTest,LoyaltyBoundTerminalContractMigrationTest" test`.
+
+Result: `BUILD SUCCESS`, 78 tests, zero failures/errors/skips, 02:06, finished
+2026-12-01T01:02:58-03:00. This jointly covers the E31D translator, prior E31
+domain/request boundary and the real PostgreSQL 16 V52 clean and V51-to-V52
+migration contract.
+
+Repository hygiene: 11/11 tests passed; scanner PASS over 2,807 tracked files.
+`git diff --check origin/master...HEAD` passed and the worktree was clean before
+this evidence-only amendment. Hosted CI, exact final-head receipts and merge remain
+pending and are not claimed here.
