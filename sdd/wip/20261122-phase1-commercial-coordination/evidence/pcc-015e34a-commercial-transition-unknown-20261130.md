@@ -14,6 +14,8 @@ This bounded repair closes the persisted `mp_order_commercial_applications.trans
 
 The database keeps `transition NOT NULL`; nullable translation is covered at the boundary without weakening persistence. This cut does not claim the cached-URL, prepare, remote-in-flight, recovery, bind, release-race, inherited-role, settlement or activation work required for complete E34/E3.
 
+PR #502 landed independently before this PR opened and published V51 from a superseded pre-E30 plan. Review found its terminal closure, fence, generic receipts, old case algebra and V49 configuration incompatible with the frozen E30 contract. It has no runtime settlement grant/writer activation, so this cut preserves it byte-for-byte as non-operational scaffold, adopts none of its rows/fixtures as success, and records that reconciliation must be forward-only in V52 or higher. E34A changes no migration and does not claim that remediation.
+
 ## RED evidence
 
 Before the domain change, the focused test compilation failed because `CommercialTransition.UNKNOWN`, `OrderCommercialConflict.UnknownHistory` and nullable `fromWire` did not exist. The prior test instead required an exception for `PAYMENT_MYSTERY`, which violated the repository-wide closed-type rule.
