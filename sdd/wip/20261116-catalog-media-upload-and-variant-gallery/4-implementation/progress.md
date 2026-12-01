@@ -40,6 +40,13 @@
   `admission.blocked` conserva su versión 1 y el tamaño/digest de la request
   sólo aplican a `output.bin`). Se corrigió en el head siguiente y se re-gatea
   con las dos reviews, porque una aprobación sobre un head anterior no cuenta.
+- Cuarta pasada sobre `883c35a6` (Verify `46550743633` 7/7): seguridad
+  `APPROVED`; arquitectura `CHANGES_REQUIRED` con un P3: el test sin
+  privilegios del slice B no puede producir un archivo con dueño root, de modo
+  que la prueba y su re-medición con `fstat` se contradecían. El plan ahora
+  separa el contrato del fake (owner 0/modo `0444`) de la verificación real del
+  owner con `fstat`, que queda para 4B-4/4C. Se re-gatea el nuevo head con
+  ambas reviews.
 
 ## 2026-11-30 — persist reviews PR #490, MEDIA-NORMALIZE-004 sigue abierto
 

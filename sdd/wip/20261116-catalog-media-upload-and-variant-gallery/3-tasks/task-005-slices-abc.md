@@ -120,8 +120,20 @@ reinicio.
   corta, un cambio de tamaño o de metadata durante la copia, o cualquier
   diferencia, no devuelve prueba. La prueba describe la copia (dueño 0, modo
   `0444`, tamaño y digest); sus demás campos y la ubicación definitiva de la
-  copia los fija 4B-4. El almacén de copia es un fake inyectable cuya API
-  recibe descriptores de directorio y nombres, no rutas completas.
+  copia los fija 4B-4. El almacén de copia es un puerto inyectable cuya API
+  recibe descriptores de directorio y nombres, no rutas completas, y devuelve
+  una identidad `StoredCopy { owner, mode, size, digest }`. El adaptador real
+  (4B-4/4C, con privilegios) la llena con `fstat` del descriptor de destino y
+  el handler exige owner 0 y modo `0444`. El `cargo test` de este slice corre
+  sin privilegios en el job `media-broker` (usuario de runner, sin PID 1) y no
+  puede crear un archivo con dueño root ni debe hacer `fchown`: su fake crea un
+  archivo real con modo `0444`, registra el contrato pedido (owner 0, modo
+  `0444`) como `owner` y el handler compara modo, tamaño, digest y regularidad
+  contra una medición real del descriptor de destino, pero el `owner` de la
+  prueba proviene del contrato del fake y no de ese `fstat`. Un fake que
+  reporta otro owner, otro modo, otro tamaño u otro digest debe provocar
+  rechazo y cuarentena. La verificación con `fstat` del owner real de la copia
+  queda explícitamente fuera de este slice y es parte de 4B-4/4C.
 - Orden y fallos: verificar, copiar, volver a medir, persistir la fase
   `Claimed` y recién entonces devolver la prueba. Si persistir falla, no se
   devuelve prueba, se cierra admisión (`JournalFailure`) y la copia se retiene
@@ -154,8 +166,9 @@ previos al reemplazo y que la ruta reemplazada no se leyó, y otro que
 reemplaza el origen tras el digest y antes de la copia con el mismo resultado;
 un caso que reemplaza la ruta de destino antes de la nueva medición y verifica
 que la prueba describe el descriptor medido; copia corta o con digest
-divergente sin prueba; la prueba devuelta describe una copia root `0444` y nunca
-el archivo del worker; falla al persistir `Claimed` sin prueba, con admisión
+divergente sin prueba; la prueba devuelta describe la copia (owner 0 y modo `0444` según el
+contrato del fake, tamaño y digest medidos) y nunca el archivo del worker; un
+fake que informa otro owner o modo provoca rechazo y cuarentena; falla al persistir `Claimed` sin prueba, con admisión
 cerrada y copia retenida; ACK duplicado, con revisión vieja, boot-id o
 principal distinto, o sin claim, rechazado sin cerrar admisión; reapertura del
 store que todavía ve la fase `Claimed` y rechaza un segundo ACK; registro v1
