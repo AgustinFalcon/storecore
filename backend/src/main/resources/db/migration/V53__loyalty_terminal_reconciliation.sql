@@ -110,17 +110,25 @@ BEGIN
   ) THEN RETURN NEW; END IF;
   IF NEW.movement='EXPIRE' AND EXISTS(
    SELECT 1 FROM public.loyalty_source_applications s
-   JOIN public.loyalty_reservation_allocations ra ON ra.wallet_id=NEW.wallet_id
-   JOIN public.loyalty_lots l ON l.id=ra.lot_id AND NEW.recorded_at>=l.expires_at
-   JOIN public.loyalty_checkout_bindings b ON b.reservation_id=ra.reservation_id
+   JOIN public.loyalty_checkout_bindings b ON b.reservation_id::text=s.source_id
    JOIN public.loyalty_terminal_authority_witnesses w ON w.order_id=b.order_id AND w.observed_at=NEW.recorded_at
+   JOIN public.loyalty_reservation_allocations ra ON ra.reservation_id=b.reservation_id AND ra.wallet_id=NEW.wallet_id
+   JOIN public.loyalty_lots l ON l.id=ra.lot_id AND NEW.recorded_at>=l.expires_at
    WHERE s.id=NEW.source_application_id AND s.wallet_id=NEW.wallet_id AND s.source_type='EXPIRY'
   ) THEN RETURN NEW; END IF;
  ELSIF TG_TABLE_NAME='loyalty_allocation_events' THEN
-  IF NEW.kind IN ('REDEEM','EXPIRE') AND EXISTS(
+  IF NEW.kind='REDEEM' AND EXISTS(
    SELECT 1 FROM public.loyalty_ledger e
-   WHERE e.id=NEW.ledger_id AND e.wallet_id=NEW.wallet_id AND e.recorded_at=NEW.recorded_at
-    AND ((NEW.kind='REDEEM' AND e.movement='REDEEM') OR (NEW.kind='EXPIRE' AND e.movement='EXPIRE'))
+   WHERE e.id=NEW.ledger_id AND e.wallet_id=NEW.wallet_id AND e.recorded_at=NEW.recorded_at AND e.movement='REDEEM'
+  ) THEN RETURN NEW; END IF;
+  IF NEW.kind='EXPIRE' AND EXISTS(
+   SELECT 1 FROM public.loyalty_ledger e
+   JOIN public.loyalty_source_applications s ON s.id=e.source_application_id AND s.wallet_id=e.wallet_id AND s.source_type='EXPIRY'
+   JOIN public.loyalty_checkout_bindings b ON b.reservation_id::text=s.source_id
+   JOIN public.loyalty_terminal_authority_witnesses w ON w.order_id=b.order_id AND w.observed_at=e.recorded_at
+   JOIN public.loyalty_reservation_allocations ra ON ra.reservation_id=b.reservation_id AND ra.wallet_id=NEW.wallet_id AND ra.lot_id=NEW.lot_id
+   JOIN public.loyalty_lots l ON l.id=ra.lot_id AND e.recorded_at>=l.expires_at
+   WHERE e.id=NEW.ledger_id AND e.wallet_id=NEW.wallet_id AND e.movement='EXPIRE' AND e.recorded_at=NEW.recorded_at
   ) THEN RETURN NEW; END IF;
  END IF;
  RAISE EXCEPTION 'only terminal settlement evidence may use a fractional instant' USING ERRCODE='23514';

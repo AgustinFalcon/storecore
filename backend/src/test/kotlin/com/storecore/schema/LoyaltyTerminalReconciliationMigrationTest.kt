@@ -39,8 +39,11 @@ class LoyaltyTerminalReconciliationMigrationTest {
             assertEquals(1, fence(db, paid, unpaidApplication(db, paid)))
             assertEquals(1, accreditationSource(db))
             val witnessed = bound(db)
-            witness(db, witnessed, unpaidApplication(db, witnessed))
+            witness(db, witnessed, unpaidApplication(db, witnessed), FRACTIONAL)
             assertEquals("23514", sqlState { redeem(db, witnessed, FRACTIONAL) })
+            val expiring = bound(db)
+            witness(db, expiring, unpaidApplication(db, expiring), EXPIRES)
+            assertEquals("23514", sqlState { expire(db, expiring, EXPIRES, expiring.reservation, expiring.lot) })
 
             assertEquals("53", migration().migrate().targetSchemaVersion.toString())
             assertEquals(4, columns(db))
@@ -56,9 +59,17 @@ class LoyaltyTerminalReconciliationMigrationTest {
             assertEquals(1, fence(db, ready, unpaidApplication(db, ready)))
             assertEquals("23514", sqlState { accreditationSource(db) })
             val correlated = bound(db)
-            witness(db, correlated, unpaidApplication(db, correlated))
+            witness(db, correlated, unpaidApplication(db, correlated), FRACTIONAL)
             assertEquals("23514", sqlState { redeem(db, correlated, "2026-11-28T00:00:01.500Z") })
             assertTrue(redeem(db, correlated, FRACTIONAL) > 0)
+            val due = bound(db)
+            witness(db, due, unpaidApplication(db, due), EXPIRES)
+            assertEquals("23514", sqlState { expire(db, due, EXPIRES, UUID.randomUUID(), due.lot) })
+            val other = extraLot(db, due)
+            val borrowed = assertThrows(DataAccessException::class.java) { expire(db, due, EXPIRES, due.reservation, other) }
+            assertEquals("23514", (borrowed.mostSpecificCause as SQLException).sqlState)
+            assertTrue(borrowed.mostSpecificCause.message!!.contains("fractional"))
+            assertTrue(expire(db, due, EXPIRES, due.reservation, due.lot) > 0)
             dormant(db)
             migration().validate()
         }
@@ -136,12 +147,36 @@ class LoyaltyTerminalReconciliationMigrationTest {
         return db.update("INSERT INTO loyalty_source_applications(id,wallet_id,source_type,source_id,policy_version,points,accepted_at) VALUES (?,?,'PAYMENT_ACCREDITATION',?,'loyalty-policy-v1',1,'2026-11-28T00:00:00Z')", source, wallet, order.toString())
     }
 
-    private fun witness(db: JdbcTemplate, bound: Bound, application: Long) = inTx(db) { tx ->
+    private fun witness(db: JdbcTemplate, bound: Bound, application: Long, observedAt: String) = inTx(db) { tx ->
         tx.execute("SET LOCAL session_replication_role='replica'")
         tx.update(
             "INSERT INTO loyalty_terminal_authority_witnesses(id,authority,application_id,order_id,customer_id,payment_id,attempt_id,inbox_id,provider_order_id,transition,currency,order_total_minor,confirmed_paid_minor,applied_at,observed_at,evidence_hash) SELECT ?,'VERIFIED_UNPAID',a.id,a.order_id,?,?,a.attempt_id,a.inbox_id,a.provider_order_id,a.transition,'ARS',8941003,0,a.applied_at,?::timestamptz,? FROM mp_order_commercial_applications a WHERE a.id=?",
-            UUID.randomUUID(), bound.customer, bound.payment, FRACTIONAL, "d".repeat(64), application,
+            UUID.randomUUID(), bound.customer, bound.payment, observedAt, "d".repeat(64), application,
         )
+    }
+
+    private fun extraLot(db: JdbcTemplate, bound: Bound): Long {
+        var lot = 0L
+        inTx(db) { tx ->
+            val source = UUID.randomUUID()
+            tx.update("INSERT INTO loyalty_source_applications(id,wallet_id,source_type,source_id,policy_version,points,accepted_at) VALUES (?,?,'ADMIN_ADJUSTMENT',?,'loyalty-policy-v1',600,'2026-11-26T00:00:00Z')", source, bound.wallet, source.toString())
+            val ledger = tx.queryForObject("INSERT INTO loyalty_ledger(wallet_id,source_application_id,movement,direction,points,recorded_at) VALUES (?,?,'MANUAL_ADJUSTMENT','CREDIT',600,'2026-11-26T00:00:00Z') RETURNING id", Long::class.java, bound.wallet, source)!!
+            lot = tx.queryForObject("INSERT INTO loyalty_lots(wallet_id,ledger_id,issued,accepted_at,expires_at) VALUES (?,?,600,'2026-11-26T00:00:00Z','2027-11-26T00:00:00Z') RETURNING id", Long::class.java, bound.wallet, ledger)!!
+            tx.update("INSERT INTO loyalty_allocation_events(id,wallet_id,lot_id,ledger_id,kind,points,recorded_at) VALUES (?,?,?,?,'ISSUE',600,'2026-11-26T00:00:00Z')", UUID.randomUUID(), bound.wallet, lot, ledger)
+            tx.update("INSERT INTO loyalty_lot_partitions(lot_id,wallet_id,issued,free,held,redeemed,expired,reversed) VALUES (?,?,600,600,0,0,0,0)", lot, bound.wallet)
+        }
+        return lot
+    }
+
+    private fun expire(db: JdbcTemplate, bound: Bound, at: String, reservation: UUID, lot: Long): Int = inReturning(db) { tx ->
+        tx.update("UPDATE loyalty_reservation_states SET state='RELEASED',revision=2 WHERE reservation_id=?", bound.reservation)
+        tx.update("INSERT INTO loyalty_reservation_history(reservation_id,wallet_id,revision,from_state,to_state,recorded_at) VALUES (?,?,2,'PAYMENT_PENDING','RELEASED','2027-11-26T00:00:00Z')", bound.reservation, bound.wallet)
+        tx.update("UPDATE loyalty_lot_partitions SET held=held-600,expired=expired+600 WHERE lot_id=?", bound.lot)
+        val source = UUID.randomUUID()
+        tx.update("INSERT INTO loyalty_source_applications(id,wallet_id,source_type,source_id,policy_version,points,accepted_at) VALUES (?,?,'EXPIRY',?,'loyalty-policy-v1',600,'2027-11-26T00:00:00Z')", source, bound.wallet, reservation.toString())
+        val ledger = tx.queryForObject("INSERT INTO loyalty_ledger(wallet_id,source_application_id,movement,points,recorded_at) VALUES (?,?,'EXPIRE',600,?::timestamptz) RETURNING id", Long::class.java, bound.wallet, source, at)!!
+        tx.update("INSERT INTO loyalty_allocation_events(id,wallet_id,lot_id,ledger_id,kind,points,recorded_at) VALUES (?,?,?,?,'EXPIRE',600,?::timestamptz)", UUID.randomUUID(), bound.wallet, lot, ledger, at)
+        1
     }
 
     private fun redeem(db: JdbcTemplate, bound: Bound, at: String): Int = inReturning(db) { tx ->
@@ -252,5 +287,6 @@ class LoyaltyTerminalReconciliationMigrationTest {
 
     private companion object {
         const val FRACTIONAL = "2026-11-28T00:00:00.500Z"
+        const val EXPIRES = "2027-11-26T00:00:00.500Z"
     }
 }
