@@ -43,7 +43,7 @@ class LoyaltyBoundTerminalSettlementSchemaTest {
             assertEquals("50", migration("50").migrate().targetSchemaVersion.toString())
             baselineDefects(db)
             val history = db.queryForList("SELECT version,script,checksum FROM flyway_schema_history ORDER BY installed_rank")
-            assertEquals("51", migration().migrate().targetSchemaVersion?.toString())
+            assertEquals("52", migration().migrate().targetSchemaVersion?.toString())
             assertEquals(history, db.queryForList("SELECT version,script,checksum FROM flyway_schema_history WHERE version::int<=50 ORDER BY installed_rank"))
             residualOneFence(db)
             fenceWaitsForOrderLock(db)
@@ -365,7 +365,10 @@ class LoyaltyBoundTerminalSettlementSchemaTest {
         assertEquals("storecore_migrator", db.queryForObject("SELECT pg_get_userbyid(proowner) FROM pg_proc WHERE oid='public.loyalty_guard_attempt_after_terminal_authority()'::regprocedure", String::class.java))
         db.dataSource!!.connection.use { c -> c.createStatement().use { s ->
             s.execute("SET ROLE storecore_migrator")
-            assertEquals("0A000", assertThrows(SQLException::class.java) { s.execute("SELECT public.loyalty_terminal_settle('${UUID.randomUUID()}',1)") }.sqlState)
+            assertEquals("22023", assertThrows(SQLException::class.java) { s.execute("SELECT public.loyalty_terminal_settle(NULL,NULL)") }.sqlState)
+            val missing = s.executeQuery("SELECT public.loyalty_terminal_settle('${UUID.randomUUID()}',9223372036854775807)::text")
+            assertTrue(missing.next())
+            assertTrue(missing.getString(1).contains("NOT_FOUND"))
         } }
     }
 
