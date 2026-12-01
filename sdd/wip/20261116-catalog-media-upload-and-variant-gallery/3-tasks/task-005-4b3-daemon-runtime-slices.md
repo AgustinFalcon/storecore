@@ -90,11 +90,13 @@ antes del slice que la usa. Ninguna se resuelve por defecto.
 - **D2 — ¿Se permite `ListUnitsByPatterns` en la allowlist D-Bus?** Es la forma
   propuesta de enumerar sin conocer nombres de antemano. Alternativa: enumerar
   sólo desde el journal y `GetUnit` por nombre derivado, lo que no detecta
-  unidades huérfanas. **Recomendación: añadirlo con exactamente dos patrones, uno
-  por forma de nombre derivado: `storecore-media-*.service` (worker) y
-  `run-storecore_media-jobs-*.mount` (mount escapado de `Where`). Cada resultado
-  se verifica contra la identidad exacta.** Un patrón `storecore-media-*` solo no
-  alcanza: no cubre los `.mount`. Bloquea 4B-3b.
+  unidades huérfanas. **Recomendación: añadirlo con exactamente dos patrones:
+  `storecore-media-*.service` (worker, fijo) y `<escape(mount_root)>-*.mount`
+  (mount, derivado de la clave `mount_root` ya cargada en la configuración, con el
+  mismo escape de `mount_unit_name` aplicado a `mount_root/<hex>`). No se fija
+  `run-storecore_media-jobs-*.mount` como constante: `mount_root` es cualquier
+  ruta absoluta confiable. Cada resultado se verifica contra la identidad exacta.**
+  Un patrón `storecore-media-*` solo no alcanza: no cubre los `.mount`. Bloquea 4B-3b.
 - **D3 — ¿Quién aprueba los digests del runtime?** Opciones: claves nuevas en
   `config.rs` escritas por el instalador (el instalador es fuera de alcance de
   slice C y de este plan), o un archivo root-owned aparte con su propio loader.
@@ -119,6 +121,22 @@ antes del slice que la usa. Ninguna se resuelve por defecto.
   tmpfs después de `Terminal` (ADR-001).
 - El cleanup post-ACK (stop del mount, verificación de ausencia, liberación de
   presupuesto) es un paso separado que sólo corre con ACK durable.
+- Estado agregado por job, que 4B-3b define y 4B-3c consume. Hoy `RuntimeState`
+  sólo tiene `Absent`, `Active`, `Terminal` y `Unknown`, y un mount retenido sin
+  worker se leería como `Active`. Se añade `Retained`: worker y cgroup del worker
+  ausentes, mount derivado presente. `Active` sólo significa worker o cgroup del
+  worker con procesos. Un job que está `Terminal` con mount `Retained` y sin ACK
+  es consistente. Un reinicio que lo leyera como `Active` lo cuarentenaría y
+  rompería la lectura posterior a `Terminal` de ADR-001.
+- Reglas de `reconcile` para reinicio (4B-3c):
+  - `Terminal` + `Retained` sin `Acked`: consistente, admisión abierta, sin
+    terminate ni cuarentena, reclamable por `ClaimOutput`.
+  - `Terminal` + `Retained` con `Acked` durable: el cleanup se reanuda; pasa a
+    `Absent` sólo al verificar ausencia.
+  - `Running`, `Starting` o `Terminating` + `Retained`: `terminate` verifica worker
+    ausente y no toca el mount; luego `Terminal` con `Retained`.
+  - `Allocated` o `InputSealed` + `Retained`: mismatch, cuarentena y admisión
+    cerrada, mount conservado.
 - La misma regla vale en todas las rutas de reinicio. Un job sin ACK (`Allocated`
   o `Running`) con unidades activas se termina sólo en su worker y el mount se
   retiene, y el job se cuarentena o termina según corresponda. Un discrepancy
@@ -172,17 +190,21 @@ de `ListUnitsByPatterns` no aplica y se escribe una lista nueva antes de
 implementar.
 
 RED primero:
-- un mountinfo con un mount `storecore-media-*` de otro dueño, otro `Where` o
+- un mountinfo con un mount bajo `mount_root` de otro dueño, otro `Where` o
   con escape raro se devuelve como `Unknown`;
 - una línea de mountinfo ilegible o truncada falla completa (`Unavailable`), no
   parcial;
 - un cgroup con nombre derivado pero hijos desconocidos devuelve `Unknown`;
 - `ListUnitsByPatterns` no allowlisted, o con un patrón distinto de
-  `storecore-media-*.service` o `run-storecore_media-jobs-*.mount`, es rechazado
+  `storecore-media-*.service` o `<escape(mount_root)>-*.mount`, es rechazado
   antes del bus;
-- un `.mount` `run-storecore_media-jobs-<hex>.mount` que systemd reporta sin estar
-  montado en el namespace del broker se devuelve y se clasifica; no se omite
-  (`mountinfo` no lo ve);
+- con un `mount_root` no por defecto (p. ej. `/srv/media/jobs`), el patrón de
+  `.mount` es el escapado de esa ruta, no `run-storecore_media-jobs-*.mount`;
+- un `.mount` `<escape(mount_root)>-<hex>.mount` que systemd reporta sin estar
+  montado en el namespace del broker se devuelve y se clasifica como `Retained`
+  o `Unknown`; no se omite (`mountinfo` no lo ve);
+- un mount en `mountinfo` cuyo `Where` es `mount_root/<hex>` de otro dueño, o con
+  escape raro, se devuelve como `Unknown`, no sólo los `storecore-media-*`;
 - un `ListUnits` que devuelve una unidad activa con nombre derivado y otra con
   nombre parecido pero distinto se distingue por identidad exacta;
 - prueba PID 1 (`pid1_inventory_*`): con una unidad derivada real activa y otra
@@ -215,6 +237,10 @@ RED primero:
 - mount residual tras cleanup con ACK pasa a `Quarantined` y cierra admisión;
 - fallo de verificación tras cleanup retiene evidencia y no libera presupuesto;
 - los tests existentes de retención con terminal sin ACK siguen verdes;
+- RED de las reglas de `reconcile` con `Retained` (lista de arriba): `Terminal` +
+  `Retained` sin ACK no cuarentena y no termina; `Running` + `Retained` termina
+  sólo el worker; `Allocated` + `Retained` cuarentena conservando el mount;
+  `Terminal` + `Retained` con ACK reanuda el cleanup;
 - reescritura RED de `pid1_running_job_with_active_units_is_terminated_after_restart`
   (vía `pid1_assert_expected_active_terminated`) y de
   `pid1_allocated_job_with_active_units_is_quarantined_after_restart` (vía
@@ -243,7 +269,10 @@ RED primero:
 - arranque con inventario completo y consistente abre admisión;
 - el binario no atiende conexiones antes de `finish_reconciliation`
   (prueba de orden en `service::prepare`);
-- reinicio con cuarentena previa sigue cerrado.
+- reinicio con cuarentena previa sigue cerrado;
+- reinicio con job `Terminal` sin ACK y mount `Retained` abre admisión (sin
+  cuarentena), y una segunda apertura del mismo journal sigue igual (sin
+  `RecoveryPending` espurio ni cuarentena).
 
 Privilegiado: los `pid1_*` de reinicio con unidades ausentes en `dbus.rs`
 (`pid1_allocated_job_survives_restart_with_absent_units` y similares) pasan a
