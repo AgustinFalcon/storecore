@@ -182,10 +182,10 @@ This cut is documentation only. It fixes the RED list, GREEN scope, gates and ou
 **GREEN (V56 only).** Add the four operational relations above, including the receipt/audit deferred closure, then replace only the body of `public.loyalty_terminal_settle_v1(p_request JSONB)`. The body stays migrator-owned, `SECURITY DEFINER`, fixed-`search_path`, schema-qualified and ungranted. One strict boundary translator decodes the envelope. Both canonical hashes are reproduced independently under the financial locks in the order of E32/E33 item 3. Settlement decision types are closed (enum or sealed), and unknown wire values map to an Unknown case that fails closed. The V49 stub is never altered or called.
 
 **Gates.**
-- This plan PR: docs only. Verify 7/7 on its exact head. Two independent GPT-6.1 Sol medium reviews (architecture and security), as required by AGENTS.md and the user's current instruction, return `VERDICT: APPROVED` with no P0-P3 on that head. Record requested reviewer identity and any inability to verify runtime model identity honestly. That is the GO for this scope (`reviews_as_go`). Merge is SHA-pinned. Migration gate: `git diff --name-only origin/master...HEAD -- backend/src/main/resources/db/migration` is empty.
-- Implementation PR (only after #517 is merged): RED output captured per test before GREEN. Verify 7/7 on the exact head. Two independent GPT-6.1 Sol medium reviews `APPROVED` with no P0-P3 on that head. SHA-pinned merge. Post-merge Verify recorded.
+- This plan PR: docs only. Verify 7/7 on its exact head. Two independent `grok-4.7-medium` reviews (architecture and security) return `VERDICT: APPROVED` with no P0-P3 on that head. That is the GO for this scope (`reviews_as_go`). Merge is SHA-pinned. Migration gate: `git diff --name-only origin/master...HEAD -- backend/src/main/resources/db/migration` is empty.
+- Implementation PR (only after #517 is merged): RED output captured per test before GREEN. Verify 7/7 on the exact head. Two `grok-4.7-medium` reviews `APPROVED` with no P0-P3 on that head. SHA-pinned merge. Post-merge Verify recorded.
 - Migration gate per PR: only `V56` (and `V57` only after an amendment). V41–V55 blobs unchanged.
-- Historical Grok receipts remain attributed history; they do not substitute for the current two independent Sol reviews.
+- Reviewer model: the user set `grok-4.7-medium` for this gate. It overrides the GPT-6.1 Sol wording in the E3 exit gate below for E32/E33.
 
 **Fuera de este corte (E32/E33)**
 - E2 activation (`loyalty_project_unbound_earning`, `JdbcLoyaltyEarningProjection`), scheduler, route, UI and HTTP contract changes.
