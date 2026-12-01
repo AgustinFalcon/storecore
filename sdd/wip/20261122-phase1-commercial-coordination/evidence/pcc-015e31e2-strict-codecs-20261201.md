@@ -90,3 +90,18 @@ Repository hygiene reran on the rebased tree: 11/11 tests passed and the scanner
 passed over 2,819 tracked files. `git diff --check HEAD^..HEAD` was clean. Two
 independent exact-range reviews must still approve the rebased candidate before
 the PR is eligible for hosted CI or merge; this section does not close E31/E3.
+
+## Rebase verification after concurrent PR #507 merge
+
+While PR #511 hosted gates were running, StoreCore `master` advanced to
+`2bb81ebd55476582b68c334e62a0dfa8011fcbd5` through PR #507, an independent
+media-broker attestation slice. The candidate was not merged stale. Its four
+commits were rebased cleanly onto that exact master. `git range-diff` reported
+all four old/new commits equivalent (`=`), with no rewritten patch content.
+
+The complete affected regression ran again on the new base: BUILD SUCCESS,
+102 tests, 0 failures/errors/skips, 02:02, finished
+2026-12-01T03:03:45-03:00. Repository hygiene passed 11/11 and the scanner
+passed over 2,830 tracked files; `git diff --check` against the new base was
+clean. Exact-head independent review and hosted CI must be repeated before
+merge. E31/E3 remain open.
