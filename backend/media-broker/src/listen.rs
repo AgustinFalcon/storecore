@@ -170,7 +170,8 @@ fn from_config(error: ConfigError) -> ListenError {
         | ConfigError::Parse
         | ConfigError::RootIdentity
         | ConfigError::WorkerIsBackend
-        | ConfigError::Limits => ListenError::Unavailable,
+        | ConfigError::Limits
+        | ConfigError::Runtime(_) => ListenError::Unavailable,
     }
 }
 
