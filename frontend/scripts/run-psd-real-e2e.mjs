@@ -523,6 +523,12 @@ async function run() {
   assert.equal(query("SELECT count(*) FROM customer_addresses WHERE customer_id=(SELECT id FROM customers WHERE email='showcase.customer@storecore.invalid');"), '3');
   assert.equal(query("SELECT count(*) FROM customer_favorites WHERE customer_id=(SELECT id FROM customers WHERE email='showcase.customer@storecore.invalid');"), '12');
   assert.equal(query("SELECT count(*) FROM cart_items i JOIN carts c ON c.id=i.cart_id WHERE c.customer_id=(SELECT id FROM customers WHERE email='showcase.customer@storecore.invalid');"), '5');
+  // This disposable route fixture has no earned points. Provision its real
+  // zero-balance wallet so checkout's new informational GET is a valid read.
+  query(`INSERT INTO loyalty_wallets(customer_id) VALUES(${firstResult.receipt.customerId}) ON CONFLICT (customer_id) DO NOTHING;`);
+  const wallet = await first.context.customer.request('/api/v1/customer/loyalty');
+  assert.equal(wallet.availablePoints, '0');
+  assert.equal(wallet.heldPoints, '0');
   const notification = await new NotificationFixtureSeedStep(query, first.context.admin).run();
   const commercialCalendar = await new CalendarFixtureSeedStep(first.context.admin).run();
   const scenarios = [...firstResult.receipt.scenarios, { scenario: 'EMPTY', evidence: 'REAL_BACKEND' }];
