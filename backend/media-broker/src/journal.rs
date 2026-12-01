@@ -10,10 +10,14 @@ use rustix::fs::{
 };
 use sha2::{Digest, Sha256};
 
-use crate::state::{JobId, JobRecord, JobRecordFields, JobState, Principal, StateError};
+use crate::state::{
+    JobId, JobRecord, JobRecordFields, JobState, OutputPhase, Principal, StateError,
+};
 
 const MAGIC: [u8; 4] = *b"SCBJ";
-const VERSION: u16 = 1;
+const RECORD_VERSION: u16 = 1;
+const LEGACY_RECORD_VERSION: u16 = 1;
+const GATE_VERSION: u16 = 1;
 const PAYLOAD_LENGTH: usize = 96;
 const RECORD_LENGTH: usize = 128;
 const FINAL_SUFFIX: &[u8] = b".job";
@@ -29,6 +33,7 @@ pub enum DurableBlockReason {
     ReconciliationMismatch,
     ReconciliationUnavailable,
     InvalidTransition,
+    AckLost,
     Unknown,
 }
 
@@ -38,6 +43,7 @@ impl DurableBlockReason {
             1 => Self::ReconciliationMismatch,
             2 => Self::ReconciliationUnavailable,
             3 => Self::InvalidTransition,
+            4 => Self::AckLost,
             _ => Self::Unknown,
         }
     }
@@ -47,6 +53,7 @@ impl DurableBlockReason {
             Self::ReconciliationMismatch => 1,
             Self::ReconciliationUnavailable => 2,
             Self::InvalidTransition => 3,
+            Self::AckLost => 4,
             Self::Unknown => 0,
         }
     }
@@ -354,7 +361,7 @@ fn validate_fixed_entry(
 fn encode_gate(reason: DurableBlockReason) -> [u8; GATE_LENGTH] {
     let mut bytes = [0_u8; GATE_LENGTH];
     bytes[0..4].copy_from_slice(&GATE_MAGIC);
-    bytes[4..6].copy_from_slice(&VERSION.to_be_bytes());
+    bytes[4..6].copy_from_slice(&GATE_VERSION.to_be_bytes());
     bytes[6] = reason.to_wire();
     let digest = Sha256::digest(&bytes[..GATE_PAYLOAD_LENGTH]);
     bytes[GATE_PAYLOAD_LENGTH..].copy_from_slice(&digest);
@@ -369,7 +376,7 @@ fn read_gate(descriptor: OwnedFd) -> Result<DurableBlockReason, JournalError> {
     if bytes[0..4] != GATE_MAGIC {
         return Err(JournalError::InvalidMagic);
     }
-    if u16::from_be_bytes([bytes[4], bytes[5]]) != VERSION {
+    if u16::from_be_bytes([bytes[4], bytes[5]]) != GATE_VERSION {
         return Err(JournalError::UnsupportedVersion);
     }
     if bytes[7..GATE_PAYLOAD_LENGTH] != [0; GATE_PAYLOAD_LENGTH - 7] {
@@ -404,7 +411,7 @@ fn read_record(descriptor: OwnedFd) -> Result<JobRecord, JournalError> {
 fn encode(record: JobRecord) -> [u8; RECORD_LENGTH] {
     let mut bytes = [0_u8; RECORD_LENGTH];
     bytes[0..4].copy_from_slice(&MAGIC);
-    bytes[4..6].copy_from_slice(&VERSION.to_be_bytes());
+    bytes[4..6].copy_from_slice(&RECORD_VERSION.to_be_bytes());
     bytes[6] = record.state().to_wire();
     bytes[8..24].copy_from_slice(&record.job_id().bytes());
     bytes[24..32].copy_from_slice(&record.revision().to_be_bytes());
@@ -425,12 +432,14 @@ fn decode(bytes: &[u8; RECORD_LENGTH]) -> Result<JobRecord, JournalError> {
     if bytes[0..4] != MAGIC {
         return Err(JournalError::InvalidMagic);
     }
-    if u16::from_be_bytes([bytes[4], bytes[5]]) != VERSION {
+    let version = u16::from_be_bytes([bytes[4], bytes[5]]);
+    if version != RECORD_VERSION && version != LEGACY_RECORD_VERSION {
         return Err(JournalError::UnsupportedVersion);
     }
-    if bytes[7] != 0 || bytes[92..96] != [0; 4] {
+    if bytes[92..96] != [0; 4] || bytes[7] != 0 {
         return Err(JournalError::InvalidReservedBytes);
     }
+    let output_phase = OutputPhase::None;
     let expected = Sha256::digest(&bytes[..PAYLOAD_LENGTH]);
     if bytes[PAYLOAD_LENGTH..] != expected[..] {
         return Err(JournalError::ChecksumMismatch);
@@ -449,6 +458,7 @@ fn decode(bytes: &[u8; RECORD_LENGTH]) -> Result<JobRecord, JournalError> {
         mounts: u32::from_be_bytes(array::<4>(&bytes[72..76])),
         created_at_ms: u64::from_be_bytes(array::<8>(&bytes[76..84])),
         updated_at_ms: u64::from_be_bytes(array::<8>(&bytes[84..92])),
+        output_phase,
     };
     JobRecord::restore(fields).map_err(JournalError::InvalidState)
 }
@@ -614,6 +624,102 @@ mod tests {
     }
 
     #[test]
+    fn records_are_written_as_version_two_with_the_phase_in_the_former_reserved_byte() {
+        let terminal = terminal_record();
+        let claimed = terminal
+            .advance_output_phase(terminal.revision(), OutputPhase::Claimed, 10)
+            .expect("claimed");
+        let bytes = encode(claimed);
+        assert_eq!(u16::from_be_bytes([bytes[4], bytes[5]]), 2);
+        assert_eq!(bytes[7], 1);
+        assert_eq!(decode(&bytes), Ok(claimed));
+        assert_eq!(decode(&encode(terminal)), Ok(terminal));
+    }
+
+    #[test]
+    fn version_one_records_load_with_no_output_phase() {
+        let terminal = terminal_record();
+        let bytes = reseal(encode(terminal), |bytes| {
+            bytes[4..6].copy_from_slice(&1_u16.to_be_bytes());
+        });
+        let loaded = decode(&bytes).expect("v1 record");
+        assert_eq!(loaded, terminal);
+        assert_eq!(loaded.output_phase(), OutputPhase::None);
+    }
+
+    #[test]
+    fn a_version_one_record_cannot_smuggle_a_phase() {
+        let bytes = reseal(encode(terminal_record()), |bytes| {
+            bytes[4..6].copy_from_slice(&1_u16.to_be_bytes());
+            bytes[7] = 1;
+        });
+        assert_eq!(decode(&bytes), Err(JournalError::InvalidReservedBytes));
+    }
+
+    #[test]
+    fn unknown_phase_and_other_reserved_bytes_are_rejected_even_when_checksummed() {
+        for phase in [3_u8, 0x7f, 0xff] {
+            let bytes = reseal(encode(terminal_record()), |bytes| bytes[7] = phase);
+            assert_eq!(decode(&bytes), Err(JournalError::InvalidReservedBytes));
+        }
+        for index in 92..96 {
+            let bytes = reseal(encode(terminal_record()), |bytes| bytes[index] = 1);
+            assert_eq!(decode(&bytes), Err(JournalError::InvalidReservedBytes));
+        }
+        let bytes = reseal(encode(terminal_record()), |bytes| {
+            bytes[4..6].copy_from_slice(&3_u16.to_be_bytes());
+        });
+        assert_eq!(decode(&bytes), Err(JournalError::UnsupportedVersion));
+    }
+
+    #[test]
+    fn a_phase_on_a_job_that_is_not_terminal_is_rejected() {
+        let bytes = reseal(encode(record()), |bytes| bytes[7] = 1);
+        assert_eq!(
+            decode(&bytes),
+            Err(JournalError::InvalidState(StateError::InvalidTransition))
+        );
+    }
+
+    #[test]
+    fn phase_advance_persists_through_the_same_rename_pattern() {
+        let fixture = Fixture::new();
+        let journal = fixture.journal();
+        let terminal = terminal_record();
+        journal.persist(terminal).expect("persist terminal");
+        let claimed = terminal
+            .advance_output_phase(terminal.revision(), OutputPhase::Claimed, 10)
+            .expect("claimed");
+        journal.persist(claimed).expect("persist claimed");
+        let loaded = journal.load().expect("load");
+        assert_eq!(loaded.records.get(&claimed.job_id()), Some(&claimed));
+        let entries = fs::read_dir(&fixture.root).expect("entries").count();
+        assert_eq!(entries, 1);
+    }
+
+    #[test]
+    fn the_gate_keeps_version_one_and_carries_every_reason() {
+        for reason in [
+            DurableBlockReason::ReconciliationMismatch,
+            DurableBlockReason::ReconciliationUnavailable,
+            DurableBlockReason::InvalidTransition,
+            DurableBlockReason::AckLost,
+        ] {
+            let fixture = Fixture::new();
+            let journal = fixture.journal();
+            journal.latch_block(reason).expect("latch");
+            let bytes = fs::read(fixture.root.join("admission.blocked")).expect("gate bytes");
+            assert_eq!(u16::from_be_bytes([bytes[4], bytes[5]]), 1);
+            assert_eq!(journal.load().expect("load").durable_block(), Some(reason));
+        }
+        assert_eq!(DurableBlockReason::AckLost.to_wire(), 4);
+        assert_eq!(
+            DurableBlockReason::from_wire(5),
+            DurableBlockReason::Unknown
+        );
+    }
+
+    #[test]
     fn a_second_writer_cannot_open_the_same_journal() {
         let fixture = Fixture::new();
         let first = fixture.journal();
@@ -688,6 +794,31 @@ mod tests {
             .expect("create");
         file.write_all(bytes).expect("write");
         file.sync_all().expect("sync");
+    }
+
+    fn terminal_record() -> JobRecord {
+        let mut terminal = record();
+        for (revision, state) in [
+            (1, JobState::InputSealed),
+            (2, JobState::Starting),
+            (3, JobState::Running),
+            (4, JobState::Terminal),
+        ] {
+            terminal = terminal
+                .transition(revision, state, 1 + revision)
+                .expect("transition");
+        }
+        terminal
+    }
+
+    fn reseal(
+        mut bytes: [u8; RECORD_LENGTH],
+        edit: impl FnOnce(&mut [u8; RECORD_LENGTH]),
+    ) -> [u8; RECORD_LENGTH] {
+        edit(&mut bytes);
+        let digest = Sha256::digest(&bytes[..PAYLOAD_LENGTH]);
+        bytes[PAYLOAD_LENGTH..].copy_from_slice(&digest);
+        bytes
     }
 
     fn record() -> JobRecord {

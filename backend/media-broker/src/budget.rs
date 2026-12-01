@@ -279,6 +279,7 @@ mod tests {
             mounts: 1,
             created_at_ms: 1,
             updated_at_ms: 1,
+            output_phase: crate::state::OutputPhase::None,
         })
         .expect("record")
     }

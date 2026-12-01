@@ -166,6 +166,46 @@ impl JobState {
     }
 }
 
+/// Durable claim/ACK progress of a `Terminal` job's output. Monotonic:
+/// `None -> Claimed -> Acked`. It is not a [`JobState`]; the job stays
+/// `Terminal` while the phase advances.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum OutputPhase {
+    None,
+    Claimed,
+    Acked,
+}
+
+impl OutputPhase {
+    #[must_use]
+    pub const fn from_wire(value: u8) -> Option<Self> {
+        match value {
+            0 => Some(Self::None),
+            1 => Some(Self::Claimed),
+            2 => Some(Self::Acked),
+            _ => Option::None,
+        }
+    }
+
+    #[must_use]
+    pub(crate) const fn to_wire(self) -> u8 {
+        match self {
+            Self::None => 0,
+            Self::Claimed => 1,
+            Self::Acked => 2,
+        }
+    }
+
+    #[allow(dead_code)]
+    const fn successor(self) -> Option<Self> {
+        match self {
+            Self::None => Some(Self::Claimed),
+            Self::Claimed => Some(Self::Acked),
+            Self::Acked => Option::None,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StateError {
     InvalidJobId,
@@ -189,6 +229,7 @@ pub struct JobRecord {
     reservation: Reservation,
     created_at_ms: u64,
     updated_at_ms: u64,
+    output_phase: OutputPhase,
 }
 
 impl JobRecord {
@@ -220,6 +261,7 @@ impl JobRecord {
             reservation,
             created_at_ms: fields.created_at_ms,
             updated_at_ms: fields.updated_at_ms,
+            output_phase: fields.output_phase,
         })
     }
 
@@ -247,6 +289,7 @@ impl JobRecord {
             mounts: reservation.mounts(),
             created_at_ms: now_ms,
             updated_at_ms: now_ms,
+            output_phase: OutputPhase::None,
         })
     }
 
@@ -280,6 +323,29 @@ impl JobRecord {
             updated_at_ms: now_ms,
             ..self
         })
+    }
+
+    /// Applies one compare-and-set output-phase advance. The job stays
+    /// `Terminal`; the revision grows by one and identity is preserved.
+    ///
+    /// # Errors
+    ///
+    /// Returns a closed [`StateError`] for a stale revision, a job that is not
+    /// `Terminal`, a phase that is not the exact successor, an exhausted
+    /// revision or an invalid timestamp.
+    pub fn advance_output_phase(
+        self,
+        expected_revision: u64,
+        next: OutputPhase,
+        now_ms: u64,
+    ) -> Result<Self, StateError> {
+        let _ = (expected_revision, next, now_ms);
+        Err(StateError::InvalidTransition)
+    }
+
+    #[must_use]
+    pub const fn output_phase(self) -> OutputPhase {
+        self.output_phase
     }
 
     #[must_use]
@@ -328,6 +394,7 @@ pub struct JobRecordFields {
     pub mounts: u32,
     pub created_at_ms: u64,
     pub updated_at_ms: u64,
+    pub output_phase: OutputPhase,
 }
 
 #[cfg(test)]
@@ -382,6 +449,120 @@ mod tests {
         assert_eq!(JobRecord::restore(fields), Err(StateError::InvalidRevision));
     }
 
+    #[test]
+    fn output_phase_wire_is_closed() {
+        for (wire, phase) in [
+            (0, OutputPhase::None),
+            (1, OutputPhase::Claimed),
+            (2, OutputPhase::Acked),
+        ] {
+            assert_eq!(OutputPhase::from_wire(wire), Some(phase));
+            assert_eq!(phase.to_wire(), wire);
+        }
+        assert_eq!(OutputPhase::from_wire(3), None);
+        assert_eq!(OutputPhase::from_wire(0xff), None);
+    }
+
+    #[test]
+    fn output_phase_advances_only_on_terminal_through_the_exact_successor() {
+        let terminal = terminal_record();
+        assert_eq!(terminal.output_phase(), OutputPhase::None);
+        assert_eq!(
+            terminal.advance_output_phase(1, OutputPhase::Acked, 20),
+            Err(StateError::InvalidTransition)
+        );
+        assert_eq!(
+            terminal.advance_output_phase(1, OutputPhase::None, 20),
+            Err(StateError::InvalidTransition)
+        );
+        let claimed = terminal
+            .advance_output_phase(1, OutputPhase::Claimed, 20)
+            .expect("claimed");
+        assert_eq!(claimed.state(), JobState::Terminal);
+        assert_eq!(claimed.revision(), 2);
+        assert_eq!(claimed.output_phase(), OutputPhase::Claimed);
+        assert_eq!(claimed.principal(), terminal.principal());
+        assert_eq!(claimed.boot_id(), terminal.boot_id());
+        assert_eq!(
+            claimed.advance_output_phase(2, OutputPhase::Claimed, 21),
+            Err(StateError::InvalidTransition)
+        );
+        assert_eq!(
+            claimed.advance_output_phase(1, OutputPhase::Acked, 21),
+            Err(StateError::StaleRevision)
+        );
+        let acked = claimed
+            .advance_output_phase(2, OutputPhase::Acked, 21)
+            .expect("acked");
+        assert_eq!(acked.output_phase(), OutputPhase::Acked);
+        assert_eq!(
+            acked.advance_output_phase(3, OutputPhase::Acked, 22),
+            Err(StateError::InvalidTransition)
+        );
+        assert_eq!(
+            acked.transition(3, JobState::Terminal, 22),
+            Err(StateError::InvalidTransition)
+        );
+        assert_eq!(
+            acked
+                .transition(3, JobState::Quarantined, 22)
+                .expect("quarantine keeps the phase")
+                .output_phase(),
+            OutputPhase::Acked
+        );
+    }
+
+    #[test]
+    fn output_phase_rejects_non_terminal_jobs_clock_regression_and_exhaustion() {
+        assert_eq!(
+            record().advance_output_phase(1, OutputPhase::Claimed, 20),
+            Err(StateError::InvalidTransition)
+        );
+        assert_eq!(
+            terminal_record().advance_output_phase(1, OutputPhase::Claimed, 9),
+            Err(StateError::InvalidTimestamp)
+        );
+        let mut exhausted = fields();
+        exhausted.state = JobState::Terminal;
+        exhausted.revision = MAX_REVISION;
+        let exhausted = JobRecord::restore(exhausted).expect("record");
+        assert_eq!(
+            exhausted.advance_output_phase(MAX_REVISION, OutputPhase::Claimed, 20),
+            Err(StateError::RevisionExhausted)
+        );
+    }
+
+    #[test]
+    fn restore_rejects_an_output_phase_before_the_job_is_terminal() {
+        for state in [
+            JobState::Allocated,
+            JobState::InputSealed,
+            JobState::Starting,
+            JobState::Running,
+            JobState::Terminating,
+        ] {
+            let mut candidate = fields();
+            candidate.state = state;
+            candidate.output_phase = OutputPhase::Claimed;
+            assert_eq!(
+                JobRecord::restore(candidate),
+                Err(StateError::InvalidTransition)
+            );
+        }
+        for state in [JobState::Terminal, JobState::Quarantined] {
+            let mut candidate = fields();
+            candidate.state = state;
+            candidate.output_phase = OutputPhase::Acked;
+            assert!(JobRecord::restore(candidate).is_ok());
+        }
+    }
+
+    fn terminal_record() -> JobRecord {
+        let mut terminal = fields();
+        terminal.state = JobState::Terminal;
+        JobRecord::restore(terminal).expect("terminal record")
+    }
+
     fn record() -> JobRecord {
         JobRecord::restore(fields()).expect("valid record")
     }
@@ -398,6 +579,7 @@ mod tests {
             mounts: 1,
             created_at_ms: 10,
             updated_at_ms: 10,
+            output_phase: OutputPhase::None,
         }
     }
 }
