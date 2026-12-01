@@ -114,7 +114,8 @@ no se resuelven por defecto.
   mismo escape de `mount_unit_name` aplicado a `mount_root/<hex>`). No se fija
   `run-storecore_media-jobs-*.mount` como constante: `mount_root` es cualquier
   ruta absoluta confiable. Cada resultado se verifica contra la identidad exacta.**
-  Un patrón `storecore-media-*` solo no alcanza: no cubre los `.mount`. Bloquea 4B-3b.
+  Un patrón `storecore-media-*` solo no alcanza: no cubre los `.mount`. Bloqueaba 4B-3b;
+  ahora está decidida.
 - **D3 — DECIDIDA 2026-12-01: (a).** Claves nuevas root-owned en `config.rs`,
   escritas por el instalador. El conjunto cerrado de claves crece por encima de
   las 13 actuales. Escribir esas claves es responsabilidad del instalador, que
@@ -124,9 +125,8 @@ no se resuelven por defecto.
   **¿Quién aprueba los digests del runtime?** Opciones: claves nuevas en
   `config.rs` escritas por el instalador (el instalador es fuera de alcance de
   slice C y de este plan), o un archivo root-owned aparte con su propio loader.
-  Bloquea 4B-3a. La especificación de 4B-3a asume la primera opción; si D3
-  elige archivo aparte, 4B-3a se reescribe con su propia lista RED antes de
-  implementar.
+  Bloqueaba 4B-3a. La especificación de 4B-3a asumía la primera opción, que es la
+  decidida; la alternativa de archivo aparte queda descartada.
 - **D4 — ¿Dónde vive `storecore-media-broker-client`?** El ADR lo pone en el
   mismo workspace, pero el plan de slice C lo dejó fuera. Este documento no lo
   incluye. Requiere decisión antes de 4B-4.
@@ -187,6 +187,11 @@ no se resuelven por defecto.
     ausente y no toca el mount; luego `Terminal` con `Retained`.
   - `Allocated` o `InputSealed` + `Retained`: mismatch, cuarentena y admisión
     cerrada, mount conservado.
+  - `Released` (4B-3c2) + `Absent`: consistente, admisión abierta, sin terminate
+    ni cleanup. `Released` + `Active`, `Retained` o `Unknown`: discrepancia;
+    `reconcile` lo pasa a `Quarantined` (único sucesor de `Released`), conserva
+    la evidencia, cierra admisión y el registro vuelve a contar en el pool de
+    cuarentena de `BudgetUsage`.
 - La misma regla vale en todas las rutas de reinicio. Un job sin ACK (`Allocated`
   o `Running`) con unidades activas se termina sólo en su worker y el mount se
   retiene, y el job se cuarentena o termina según corresponda. Un discrepancy
@@ -220,8 +225,15 @@ rechazando claves desconocidas o duplicadas.
 RED primero:
 - configuración sin claves de runtime, con clave duplicada o con digest de
   longitud incorrecta falla con `Parse`;
-- ruta de runtime relativa, con symlink, con dueño distinto de root o con bits
-  de grupo u otros falla con el error cerrado que corresponde;
+- ruta de runtime relativa o con symlink falla con el error cerrado que
+  corresponde; un Java o jar con dueño distinto de root, con más de un link o con
+  un modo distinto de exactamente `0555` (Java) y `0444` (jar) falla con
+  `ApprovedRuntime` (`Ownership`, `LinkCount`, `Permissions`). Esos modos
+  conservan lectura y ejecución para el worker y ninguna escritura; la regla de
+  "sin bits de grupo u otros" es sólo del archivo de configuración y de sus
+  directorios privados, no de las hojas del runtime;
+- un directorio padre del runtime que no sea de root o que admita escritura de
+  grupo u otros falla con el error cerrado de la recorrida de confianza;
 - digest de jar distinto del aprobado falla con `RuntimeError` y no se construye
   `ApprovedRuntime`;
 - `confirm` tras reemplazar el jar con otro inode devuelve `IdentityDrift`;
@@ -310,23 +322,32 @@ Unprivileged: lógica con `FakeSystemd` y adapter fake.
 ### 4B-3c2 — estado durable `Released` y liberación de presupuesto (D6)
 
 Alcance: añadir el estado durable `Released` al modelo de job y al journal,
-alcanzable únicamente desde `Terminal` con `OutputPhase::Acked` y ausencia
-probada del mount y del worker por el cleanup de 4B-3c. `BudgetUsage::from_records`
-no cuenta `Released`. El cambio de formato lleva una migración explícita que no
+alcanzable únicamente desde `Terminal` con `OutputPhase::Acked` y con una
+prueba de ausencia del worker y del mount producida por el cleanup de 4B-3c (un
+valor que sólo el cleanup construye tras verificar ausencia por systemd y por
+`mountinfo`; sin esa prueba la transición no existe). `Released` tiene un único
+sucesor, `Quarantined`, que sólo usa `reconcile` si las unidades reaparecen.
+`BudgetUsage::from_records` no cuenta `Released`; el registro vuelve a contar si
+pasa a `Quarantined`. El cambio de formato lleva una migración explícita que no
 altera ninguna migración ya publicada: las migraciones existentes quedan
 byte a byte iguales y un journal anterior se abre sin pérdida.
 
 Depende de 4B-3c y de D6, decidida (a).
 
 RED primero:
-- `Released` sólo es alcanzable desde `Terminal` con ACK durable; desde
-  cualquier otro estado, o sin ACK, la transición se rechaza sin efecto;
+- `Released` sólo es alcanzable desde `Terminal` con ACK durable y con la prueba
+  de ausencia del cleanup; desde cualquier otro estado, sin ACK, o con el mount o
+  el worker todavía presentes, la transición se rechaza sin efecto;
+- `Released` + `Absent` es consistente en `reconcile` y deja admisión abierta
+  tras reabrir, con el job nuevo cabiendo en el presupuesto liberado;
 - tras `Released`, un job nuevo cabe en el presupuesto de jobs, mounts, bytes e
   inodes que ocupaba el anterior, también tras reabrir el journal;
 - un journal escrito antes de la migración se abre y reconstruye el mismo
   presupuesto; una migración ya publicada no cambia (comparación byte a byte);
-- un `Released` con unidades presentes en el inventario no se acepta como
-  consistente: `reconcile` lo trata como discrepancia y cierra admisión;
+- un `Released` con unidades presentes en el inventario (`Active`, `Retained` o
+  `Unknown`) no se acepta: `reconcile` lo pasa a `Quarantined`, conserva la
+  evidencia, cierra admisión y el registro vuelve a contar en el pool de
+  cuarentena;
 - un fallo al persistir `Released` retiene el job y el presupuesto, y cierra
   admisión durable.
 
@@ -359,8 +380,9 @@ RED primero:
   `RecoveryPending` espurio ni cuarentena);
 - reinicio con systemd y `mountinfo` en desacuerdo (unidad sin mount visible, o
   mount visible sin unidad) cierra admisión;
-- la reapertura tras cleanup con ACK no restaura el presupuesto: se escribe y se
-  ejecuta una vez integrado 4B-3c2.
+- la reapertura tras cleanup con ACK y `Released` libera el presupuesto: un job
+  nuevo cabe y la admisión sigue abierta (`Released` + `Absent` consistente). Se
+  escribe y se ejecuta una vez integrado 4B-3c2.
 
 Privilegiado: los `pid1_*` de reinicio con unidades ausentes en `dbus.rs`
 (`pid1_allocated_job_survives_restart_with_absent_units` y similares) pasan a
