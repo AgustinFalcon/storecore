@@ -177,3 +177,21 @@ commerce, calendar, identity, notification, loyalty, clean-schema migrations,
 historical upgrades and application startup. It replaces the earlier affected
 suite as the strongest local regression evidence; it does not replace exact
 final-head independent reviews, hosted CI or postmerge verification.
+
+## Published V54 reconciliation and V55 local regression
+
+The draft PR conflicted with published V54 authority guards. It was reconciled
+on master without rewriting V53/V54: the unpublished parity helper is now
+`V55__loyalty_bound_terminal_wire_parity.sql`, historical hash assertions
+protect V53/V54, and latest-schema tests expect V55. Focused PostgreSQL 16.14
+regression on `6d21967` passed 6/6. An external documentation/test correction
+advanced the branch to `deb32ea9`; merging media inventory master
+`066c29f` produced code head `f6fbf70` with backend Kotlin/SQL unchanged.
+Two independent exact-code-head reviews returned APPROVED without P0–P3.
+
+The complete local backend suite at `deb32ea9` with PostgreSQL 16.14 finished
+**BUILD SUCCESS** at **2026-12-01T14:03:40-03:00**: **1,177 tests, 0 failures,
+0 errors, 9 skipped**, total time **24:56**. Log:
+`e31f-v55-full-test.log` in the local coordination workspace. This is not a
+hosted Verify result or a final receipt-head review. E31/E3 and postmerge
+evidence remain open.
