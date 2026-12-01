@@ -950,6 +950,52 @@ mod tests {
     }
 
     #[test]
+    fn release_commit_failure_during_recovery_keeps_admission_closed_after_reopen() {
+        let fixture = Fixture::new();
+        let mut active = fixture.ready_store();
+        let terminal = terminal_job(&mut active, [40; 16], OutputPhase::Acked);
+        let usage = active.usage();
+        drop(active);
+        let mut store = fixture.pending_store();
+        store.fail_next_persist_after_rename();
+        let mut adapter = FakeAdapter::with(terminal.job_id(), RuntimeState::Absent)
+            .cleaning(terminal.job_id(), Ok(RuntimeState::Absent));
+        assert_eq!(
+            reconcile(&mut store, &mut adapter, 30),
+            Err(ReconcileError::Store(StoreError::Journal(
+                crate::journal::JournalError::DirectorySyncFailed
+            )))
+        );
+        assert_eq!(store.record(terminal.job_id()), Ok(terminal));
+        assert_eq!(store.usage(), usage);
+        assert_eq!(
+            store.admission_status(),
+            AdmissionStatus::Blocked(AdmissionBlock::JournalFailure)
+        );
+        assert_eq!(
+            store.durable_block(),
+            Some(DurableBlockReason::ReconciliationUnavailable)
+        );
+        drop(store);
+        let mut restored = fixture.pending_store();
+        assert_eq!(
+            restored.record(terminal.job_id()).expect("record").state(),
+            JobState::Released
+        );
+        let mut absent = FakeAdapter::empty();
+        let report = reconcile(&mut restored, &mut absent, 40).expect("reconcile");
+        assert_eq!(report.status(), ReconcileStatus::AdmissionBlocked);
+        assert_eq!(
+            restored.admission_status(),
+            AdmissionStatus::Blocked(AdmissionBlock::ReconciliationUnavailable)
+        );
+        assert_eq!(
+            restored.allocate([41; 16], principal(), [8; 16], reservation(), 41),
+            Err(StoreError::AdmissionClosed)
+        );
+    }
+
+    #[test]
     fn terminal_with_ack_and_absent_runtime_releases_on_reopen() {
         let fixture = Fixture::new();
         let mut active = fixture.ready_store();

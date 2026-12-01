@@ -298,9 +298,18 @@ impl<Control: SystemdControl> BrokerDaemon<Control> {
         }
         match adapter.cleanup(job_id) {
             Ok(RuntimeState::Absent) => {
-                self.store
-                    .release_after_cleanup(job_id, current.revision(), now_ms)
-                    .map_err(DaemonError::Store)?;
+                if let Err(error) =
+                    self.store
+                        .release_after_cleanup(job_id, current.revision(), now_ms)
+                {
+                    self.store
+                        .block_durably(
+                            crate::journal::DurableBlockReason::ReconciliationUnavailable,
+                            AdmissionBlock::ReconciliationUnavailable,
+                        )
+                        .map_err(DaemonError::Store)?;
+                    return Err(DaemonError::Store(error));
+                }
                 Ok(RuntimeState::Absent)
             }
             Ok(RuntimeState::Terminal) => {
@@ -1159,6 +1168,65 @@ mod tests {
         );
         let _ = start_running(&mut fixture, [90; 16]);
         assert_eq!(fixture.daemon.store().usage().jobs(), 1);
+    }
+
+    #[test]
+    fn release_commit_failure_keeps_admission_closed_after_reopen() {
+        let mut fixture = Fixture::new();
+        let terminal = terminal_with(&mut fixture, [92; 16], OutputPhase::Acked);
+        let usage = fixture.daemon.store().usage();
+        fixture.daemon.store().fail_next_persist_after_rename();
+        let mut adapter = Scripted::new(Err(AdapterError::Unavailable), Ok(RuntimeState::Absent));
+        assert_eq!(
+            fixture
+                .daemon
+                .cleanup_after_ack(terminal.job_id(), principal(), 30, &mut adapter),
+            Err(DaemonError::Store(StoreError::Journal(
+                JournalError::DirectorySyncFailed
+            )))
+        );
+        assert_eq!(
+            fixture.daemon.store().record(terminal.job_id()),
+            Ok(terminal)
+        );
+        assert_eq!(fixture.daemon.store().usage(), usage);
+        assert_eq!(
+            fixture.daemon.store().admission_status(),
+            AdmissionStatus::Blocked(AdmissionBlock::JournalFailure)
+        );
+        assert_eq!(
+            fixture.daemon.store().durable_block(),
+            Some(DurableBlockReason::ReconciliationUnavailable)
+        );
+
+        // Preserve the journal while dropping the daemon and its directory lock.
+        let preserved = fixture.root.with_extension("reopen");
+        fs::rename(&fixture.root, &preserved).expect("preserve journal");
+        drop(fixture);
+        let mut restored = BrokerStore::open(
+            &preserved.join("journal"),
+            rustix::process::geteuid().as_raw(),
+            BudgetLimits::create(8, 8, 4096, 256, 4096, 256).expect("limits"),
+        )
+        .expect("reopen");
+        // The rename may have committed even though its directory sync failed.
+        assert_eq!(
+            restored.record(terminal.job_id()).expect("record").state(),
+            JobState::Released
+        );
+        let mut absent = EmptyAdapter;
+        let report = reconcile(&mut restored, &mut absent, 40).expect("reconcile");
+        assert_eq!(report.status(), ReconcileStatus::AdmissionBlocked);
+        assert_eq!(
+            restored.admission_status(),
+            AdmissionStatus::Blocked(AdmissionBlock::ReconciliationUnavailable)
+        );
+        assert_eq!(
+            restored.allocate([93; 16], principal(), [3; 16], reservation(), 41),
+            Err(StoreError::AdmissionClosed)
+        );
+        drop(restored);
+        fs::remove_dir_all(preserved).expect("remove preserved journal");
     }
 
     #[test]

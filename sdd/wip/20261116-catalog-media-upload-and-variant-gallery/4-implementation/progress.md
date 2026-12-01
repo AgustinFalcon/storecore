@@ -1,5 +1,28 @@
 # Progreso
 
+## 2026-12-01 — PR #533: cierre durable ante fallo de persistencia de Released
+
+- La revisión de `9d466ae01a284f8f4a88d47e590ef6aabb4f3ef3` detectó un P2:
+  después de cleanup con ausencia probada, un fallo del fsync de directorio al
+  guardar `Released` cerraba sólo la instancia del daemon. El rename podía
+  quedar visible y, al reabrir, `Released` + `Absent` abría la admisión sin latch.
+  Recibo: `sdd/reviews/20261201-pr533-release-durability-changes-required.md`.
+- Se conserva el error original y el registro `Terminal` con su presupuesto en
+  memoria; antes de devolver el error, el daemon persiste el latch de
+  intervención `ReconciliationUnavailable`. La recuperación ya usaba ese latch
+  y ahora tiene una regresión explícita del mismo fallo y reapertura.
+- RED ejecutado: `release_commit_failure_keeps_admission_closed_after_reopen`
+  falló por `Clean` frente a `AdmissionBlocked` después del reinicio. GREEN:
+  los dos tests `release_commit_failure` pasan; formato y Clippy estricto pasan;
+  `cargo +1.100.0 test --locked --all-targets` pasa como uid 1000 en Docker
+  `rust:1.100.0`: 294 tests pasan y 52 privilegiados quedan ignorados. Un primer
+  intento con uid 0 falló cuatro supuestos existentes de ownership; se repitió
+  con el usuario sin privilegios que usa la suite normal, sin cambiar tests.
+- El candidato queda en una rama local aislada para dos revisiones
+  independientes del head final. Este registro no aprueba el propio fix ni
+  acredita Verify hosted, PID 1 o merge. No cambia ningún checkbox ni cierra
+  TASK-005, `003B-4B-3` o MEDIA-NORMALIZE-004.
+
 ## 2026-12-01 — 003B-4B-3: decisiones D1, D2, D3 y D6 registradas
 
 - #515 (`37aa4740`, head `88ea9713`, Verify `46604885445`) fue el cierre
