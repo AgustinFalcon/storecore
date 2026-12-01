@@ -3,7 +3,9 @@ use std::path::Path;
 
 use crate::budget::{BudgetError, BudgetLimits, BudgetUsage};
 use crate::journal::{DurableBlockReason, Journal, JournalError};
-use crate::state::{BootId, JobId, JobRecord, JobState, Principal, Reservation, StateError};
+use crate::state::{
+    BootId, JobId, JobRecord, JobState, OutputPhase, Principal, Reservation, StateError,
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AdmissionBlock {
@@ -12,6 +14,7 @@ pub enum AdmissionBlock {
     InvalidTransition,
     ReconciliationMismatch,
     ReconciliationUnavailable,
+    AckLost,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -152,6 +155,51 @@ impl BrokerStore {
                 Err(StoreError::State(error))
             }
             Err(error) => Err(error),
+        }
+    }
+
+    /// Persists one monotonic output-phase advance of a `Terminal` job. Callers
+    /// validate client-facing preconditions first; any error from the state
+    /// machine here is an internal inconsistency and latches durably.
+    ///
+    /// # Errors
+    ///
+    /// Returns a closed [`StoreError`] for closed admission, missing job,
+    /// authority drift, stale revision, an invalid edge or a journal failure.
+    pub(crate) fn advance_output_phase(
+        &mut self,
+        job_id: JobId,
+        expected_revision: u64,
+        principal: Principal,
+        boot_id: BootId,
+        next: OutputPhase,
+        now_ms: u64,
+    ) -> Result<JobRecord, StoreError> {
+        if self.admission != AdmissionStatus::Open {
+            return Err(StoreError::AdmissionClosed);
+        }
+        let current = self.record(job_id)?;
+        if current.principal() != principal || current.boot_id() != boot_id {
+            return Err(StoreError::AuthorityDenied);
+        }
+        match current.advance_output_phase(expected_revision, next, now_ms) {
+            Ok(updated) => {
+                self.persist_or_block(updated)?;
+                self.records.insert(updated.job_id(), updated);
+                Ok(updated)
+            }
+            Err(
+                error @ (StateError::InvalidTransition
+                | StateError::InvalidTimestamp
+                | StateError::RevisionExhausted),
+            ) => {
+                self.block_durably(
+                    DurableBlockReason::InvalidTransition,
+                    AdmissionBlock::InvalidTransition,
+                )?;
+                Err(StoreError::State(error))
+            }
+            Err(error) => Err(StoreError::State(error)),
         }
     }
 
@@ -326,6 +374,7 @@ impl BrokerStore {
             DurableBlockReason::ReconciliationUnavailable => {
                 AdmissionBlock::ReconciliationUnavailable
             }
+            DurableBlockReason::AckLost => AdmissionBlock::AckLost,
             DurableBlockReason::InvalidTransition | DurableBlockReason::Unknown => {
                 AdmissionBlock::InvalidTransition
             }
@@ -664,6 +713,169 @@ mod tests {
         ));
         drop(first);
         assert!(BrokerStore::open(&fixture.root, fixture.owner, limits()).is_ok());
+    }
+
+    #[test]
+    fn output_phase_advance_survives_a_restart_and_keeps_budget_and_identity() {
+        let fixture = Fixture::new();
+        let mut store = fixture.ready_store(limits());
+        let terminal = terminal_job(&mut store, 1);
+        let claimed = store
+            .advance_output_phase(
+                terminal.job_id(),
+                terminal.revision(),
+                principal(),
+                terminal.boot_id(),
+                OutputPhase::Claimed,
+                20,
+            )
+            .expect("claimed");
+        assert_eq!(claimed.state(), JobState::Terminal);
+        assert_eq!(claimed.revision(), terminal.revision() + 1);
+        assert_eq!(store.usage().jobs(), 1);
+        drop(store);
+
+        let mut restored = fixture.pending_store(limits());
+        assert_eq!(
+            restored.finish_reconciliation(false),
+            Ok(AdmissionStatus::Open)
+        );
+        assert_eq!(restored.record(claimed.job_id()), Ok(claimed));
+        assert_eq!(restored.usage().jobs(), 1);
+    }
+
+    #[test]
+    fn output_phase_advance_checks_authority_revision_and_admission_without_latching() {
+        let fixture = Fixture::new();
+        let mut store = fixture.ready_store(limits());
+        let terminal = terminal_job(&mut store, 1);
+        assert_eq!(
+            store.advance_output_phase(
+                terminal.job_id(),
+                terminal.revision(),
+                Principal::create(1001, 1000),
+                terminal.boot_id(),
+                OutputPhase::Claimed,
+                20,
+            ),
+            Err(StoreError::AuthorityDenied)
+        );
+        assert_eq!(
+            store.advance_output_phase(
+                terminal.job_id(),
+                terminal.revision() - 1,
+                principal(),
+                terminal.boot_id(),
+                OutputPhase::Claimed,
+                20,
+            ),
+            Err(StoreError::State(StateError::StaleRevision))
+        );
+        assert_eq!(store.admission_status(), AdmissionStatus::Open);
+        assert_eq!(store.durable_block(), None);
+        assert_eq!(store.record(terminal.job_id()), Ok(terminal));
+        store.block(AdmissionBlock::JournalFailure);
+        assert_eq!(
+            store.advance_output_phase(
+                terminal.job_id(),
+                terminal.revision(),
+                principal(),
+                terminal.boot_id(),
+                OutputPhase::Claimed,
+                20,
+            ),
+            Err(StoreError::AdmissionClosed)
+        );
+    }
+
+    #[test]
+    fn an_impossible_output_phase_edge_is_an_internal_inconsistency_that_latches() {
+        let fixture = Fixture::new();
+        let mut store = fixture.ready_store(limits());
+        let terminal = terminal_job(&mut store, 1);
+        assert_eq!(
+            store.advance_output_phase(
+                terminal.job_id(),
+                terminal.revision(),
+                principal(),
+                terminal.boot_id(),
+                OutputPhase::Acked,
+                20,
+            ),
+            Err(StoreError::State(StateError::InvalidTransition))
+        );
+        assert_eq!(
+            store.admission_status(),
+            AdmissionStatus::Blocked(AdmissionBlock::InvalidTransition)
+        );
+        assert_eq!(
+            store.durable_block(),
+            Some(DurableBlockReason::InvalidTransition)
+        );
+        assert_eq!(store.record(terminal.job_id()), Ok(terminal));
+    }
+
+    #[test]
+    fn every_durable_gate_reason_closes_admission_after_reopen_and_reconciliation() {
+        for (reason, expected) in [
+            (
+                DurableBlockReason::ReconciliationMismatch,
+                AdmissionBlock::ReconciliationMismatch,
+            ),
+            (
+                DurableBlockReason::ReconciliationUnavailable,
+                AdmissionBlock::ReconciliationUnavailable,
+            ),
+            (
+                DurableBlockReason::InvalidTransition,
+                AdmissionBlock::InvalidTransition,
+            ),
+            (DurableBlockReason::AckLost, AdmissionBlock::AckLost),
+        ] {
+            let fixture = Fixture::new();
+            let mut store = fixture.ready_store(limits());
+            store
+                .block_durably(reason, AdmissionBlock::JournalFailure)
+                .expect("latch");
+            drop(store);
+            let mut reopened = fixture.pending_store(limits());
+            assert_eq!(
+                reopened.finish_reconciliation(false),
+                Ok(AdmissionStatus::Blocked(expected))
+            );
+            assert_eq!(reopened.durable_block(), Some(reason));
+        }
+    }
+
+    fn terminal_job(store: &mut BrokerStore, seed: u8) -> JobRecord {
+        let allocated = store
+            .allocate(
+                [seed; 16],
+                principal(),
+                [seed + 1; 16],
+                reservation(100, 2, 1),
+                1,
+            )
+            .expect("allocate");
+        let mut current = allocated;
+        for (revision, state) in [
+            (1, JobState::InputSealed),
+            (2, JobState::Starting),
+            (3, JobState::Running),
+            (4, JobState::Terminal),
+        ] {
+            current = store
+                .transition(
+                    current.job_id(),
+                    revision,
+                    principal(),
+                    allocated.boot_id(),
+                    state,
+                    1 + revision,
+                )
+                .expect("transition");
+        }
+        current
     }
 
     fn limits() -> BudgetLimits {

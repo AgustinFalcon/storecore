@@ -1,5 +1,49 @@
 # Progreso
 
+## 2026-12-01 — TASK-005 slice B: ClaimOutput/AckOutput (Rust)
+
+- #507 se integró en `master 2bb81ebd55476582b68c334e62a0dfa8011fcbd5` con head
+  `33100e836591facda31a271d6eec89564a615d1f`, Verify `46562030745` 7/7 y dos
+  reviews grok-4.7-medium-fast `APPROVED` sin P0–P3. Sus recibos quedan en
+  `sdd/reviews/20261201-sol-pr507-{architecture,security}.md`.
+- Slice B: `state.rs` define `OutputPhase` y `JobRecord::advance_output_phase`
+  (sólo `Terminal`, sucesor exacto, revisión +1, principal y boot-id
+  conservados); `journal.rs` escribe records `VERSION=2` con la fase en el byte 7
+  (v1 carga como `None`, fase desconocida o bytes 92..96 no nulos son
+  `InvalidReservedBytes`, una fase sobre un job no `Terminal`/`Quarantined` es
+  `InvalidState`), el gate sigue en `GATE_VERSION=1` y suma `AckLost` (valor 4);
+  `store.rs` expone el CAS `advance_output_phase` (error interno de estado
+  latchea `InvalidTransition`) y `AdmissionBlock::AckLost`; `output.rs` agrega
+  `OutputBroker` con `claim`, `ack` y `reconcile_lost_ack`, el puerto
+  `CopyStore`/`StoredCopy` y `ArtifactProof` (owner 0 según contrato del puerto,
+  modo `0444` medido con `fstat`, tamaño y digest medidos sobre el descriptor
+  destino). `output.bin` se mide contra tamaño y digest del request; `result.bin`
+  sólo con chequeos de archivo (regular, nlink 1, dueño del worker, sin
+  escritura de grupo/otros ni setuid/setgid/sticky). Un reemplazo de la entrada
+  tras el `fstat` o tras el digest no cambia los bytes copiados (el descriptor ya
+  verificado); un cambio in situ de la fuente o una copia corta/divergente es
+  `SourceChanged`/`CopyMismatch` y pone el job en cuarentena con latch durable.
+  Si persistir `Claimed` falla no hay prueba, admisión queda en `JournalFailure`
+  y la copia se retiene.
+- RED primero: el commit de pruebas (comportamiento stub) dejó 31 de 160 pruebas
+  lib en rojo; el siguiente implementa y deja `cargo +1.100.0 fmt --check`,
+  `clippy --all-targets -D warnings` y `test --all-targets` en verde (162
+  pruebas lib, 46 ignoradas de PID 1 sin cambios).
+- Ronda 1 de reviews sobre `d032485b` (Verify `46586240599` 7/7): arquitectura
+  `APPROVED` sin P0–P3; seguridad `CHANGES_REQUIRED` con un P3: el puerto
+  `CopyStore::create(JobId)` no imponía en producción `O_CREAT|O_EXCL|O_NOFOLLOW`
+  ni el `fsync` del directorio. Ambos recibos se preservan como
+  `...-d032485b-superseded.md`. Corrección: `CopyStore` expone sólo el
+  descriptor del directorio de copias (`directory()`), el handler crea
+  `<job hex>.out` con `openat` (`CREATE|EXCL|NOFOLLOW`, `0444`), exige por
+  `fstat` archivo regular, `nlink 1`, modo `0444` y tamaño 0 antes de escribir,
+  y hace `fsync` del directorio antes de persistir `Claimed`; pruebas nuevas para
+  symlink en el nombre de la copia, directorio de copias ausente y la
+  verificación de copia fresca.
+- Residual declarado: el fake no hace `fchown`; el `fstat` real de owner root
+  sobre la copia se verifica en 4B-4/4C. No hay cableado a daemon/socket.
+  Ninguna casilla de `plan.md`/`tasks.json` se marca.
+
 ## 2026-11-30 — TASK-005 slice A: attestation efectiva (Rust puro)
 
 - #501 se integró en `master 1651228ade2f02b4290e2f411ef0f61f9516e3b6` con head

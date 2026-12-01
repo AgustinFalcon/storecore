@@ -6,6 +6,7 @@ pub mod budget;
 pub mod daemon;
 pub mod dbus;
 pub mod journal;
+pub mod output;
 pub mod protocol;
 pub mod ready;
 pub mod reconcile;
