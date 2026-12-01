@@ -53,10 +53,13 @@ for (const width of [390, 1440]) {
     await expect(editor.locator('figure img')).toHaveAttribute('src', back);
     await editor.getByRole('button', { name: 'Quitar foto 2', exact: true }).click();
     await editor.getByRole('button', { name: 'Agregar foto por enlace' }).click();
-    await editor.getByLabel('Foto 2', { exact: true }).fill('http://invalid.test/photo.jpg');
-    await page.getByRole('button', { name: 'Guardar producto', exact: true }).click();
-    await expect(page.getByRole('alert')).toContainText('enlaces de fotos inválidos');
-    expect(saved).toBeNull();
+    for (const invalid of ['http://invalid.test/photo.jpg', 'https://images.test/photo[1].jpg', 'https://images.test/a%zz.jpg', 'https://imágenes.test/photo.jpg']) {
+      await editor.getByLabel('Foto 2', { exact: true }).fill(invalid);
+      await page.getByRole('button', { name: 'Guardar producto', exact: true }).click();
+      await expect(page.getByRole('alert')).toContainText('enlaces de fotos inválidos');
+      await expect(editor.getByLabel('Foto 2', { exact: true })).toHaveValue(invalid);
+      expect(saved).toBeNull();
+    }
     await editor.getByRole('button', { name: 'Quitar foto 2', exact: true }).click();
     await page.getByRole('button', { name: 'Guardar producto', exact: true }).click();
     await expect.poll(() => saved).toEqual([back]);
