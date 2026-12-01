@@ -42,6 +42,7 @@ class MpCheckoutAttemptService(
     private val commands: OfficialOrderCommandPort,
     private val properties: MpOrdersProperties,
     private val mapper: ObjectMapper,
+    private val checkpoints: CheckoutAttemptCheckpoints,
 ) {
     fun startForLocalOrder(orderId: Long): String? {
         val latest = selectLatestAttempt(orderId)
@@ -51,7 +52,10 @@ class MpCheckoutAttemptService(
             existing?.checkoutUrl?.let(properties::allowlistedCheckoutUrl) == true,
             latest.unpaidRetryFenced,
         )
-        if (decision == CheckoutAttemptStartDecision.ReturnExistingUrl) return existing?.checkoutUrl
+        if (decision == CheckoutAttemptStartDecision.ReturnExistingUrl) {
+            checkpoints.reached(CheckoutAttemptCheckpoint.AFTER_CACHED_READ)
+            return existing?.checkoutUrl
+        }
         if (decision == CheckoutAttemptStartDecision.RequireRecovery || decision == CheckoutAttemptStartDecision.Blocked) return null
         val attemptId = when (decision) {
             CheckoutAttemptStartDecision.RetryCreate -> requireNotNull(existing).id
@@ -60,6 +64,7 @@ class MpCheckoutAttemptService(
             CheckoutAttemptStartDecision.RequireRecovery,
             CheckoutAttemptStartDecision.Blocked -> return null
         }
+        checkpoints.reached(CheckoutAttemptCheckpoint.AFTER_PRECHECK)
         val bound = postAndBind(attemptId)
         val boundState = CheckoutAttemptState.fromWire(bound["state"] as? String)
         if (!boundState.allowsRedirect) return null

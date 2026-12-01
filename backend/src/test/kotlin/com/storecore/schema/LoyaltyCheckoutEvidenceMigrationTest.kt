@@ -206,6 +206,7 @@ class LoyaltyCheckoutEvidenceMigrationTest {
             commands,
             com.storecore.commerce.infrastructure.mporders.MpOrdersProperties(adapter="fake", checkoutUrlHosts=listOf("www.mercadopago.com.ar")),
             com.fasterxml.jackson.databind.ObjectMapper(),
+            com.storecore.commerce.infrastructure.mporders.NoOpCheckoutAttemptCheckpoints(),
         )
         val attempt = attempts.prepare(order, UUID.randomUUID())
         assertEquals(java.math.BigDecimal("90000.03"), jdbc.queryForObject("SELECT subtotal FROM order_items WHERE id=?", java.math.BigDecimal::class.java, item))
