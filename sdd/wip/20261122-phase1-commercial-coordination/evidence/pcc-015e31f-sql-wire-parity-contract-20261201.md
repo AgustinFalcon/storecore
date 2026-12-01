@@ -104,8 +104,34 @@ round or cast before checking; reject NaN, infinities, fractional centavos and
 overflow. All canonical money fields in hash frames are minor-unit decimal text.
 
 Instant output is UTC with exactly six fractional digits and trailing Z,
-independent of session timezone/DateStyle. Reject infinities and unsupported
-shared ranges. SQL timestamptz has already rounded incoming finer precision;
+independent of session timezone/DateStyle. Reject infinities. The finite range
+is now explicitly the complete PostgreSQL 16 TIMESTAMPTZ signature range:
+ISO astronomical `-4713-11-24T00:00:00.000000Z` through
+`+294276-12-31T23:59:59.999999Z`, inclusive, at microsecond resolution.
+Every finite value representable by that signature must format exactly as
+Kotlin appendInstant(6); there is no AD-only or four-digit-year restriction.
+Kotlin's existing scalar supports this entire interval without production changes.
+
+PostgreSQL BC era numbering has no year zero. At UTC, let p be its signed
+extracted year: astronomical ISO year is p+1 when p<0, otherwise p. Therefore
+1 BC is ISO 0000, 2 BC is ISO -0001, and 4714 BC is ISO -4713. Format years
+0000..9999 with four digits, negative years with minus and at least four digits,
+and years >=10000 with an explicit plus. Preserve UTC month/day/time and six
+microsecond digits directly from calendar components. Avoid floating-point epoch
+conversion; extended-year microseconds must not be rounded.
+
+Canonical ISO date strings in observation/receipt arguments use this same
+astronomical mapping when parsed into PostgreSQL: ISO y<=0 maps to BC era year
+1-y; a positive extended-year plus is representation, not a calendar change.
+After range validation, exact reformat equality remains required. Kotlin can
+represent instants outside the PostgreSQL signature interval; this contract
+does not promise SQL admission for those values or change the existing Kotlin
+domain's wider Instant support. PostgreSQL literal year 0000 and the instant
+just beyond either endpoint are parser/range errors before helper invocation,
+not formatter NULL cases. Both +/-infinity are representable non-finite SQL
+values and must return NULL.
+
+SQL timestamptz has already rounded incoming finer precision;
 raw sub-microsecond rejection is proved at Kotlin's boundary, not after an SQL
 cast. Terminal recorded/observed instants retain microseconds. No helper floors
 them; only future positive earning acceptedAt has the separate whole-second rule.

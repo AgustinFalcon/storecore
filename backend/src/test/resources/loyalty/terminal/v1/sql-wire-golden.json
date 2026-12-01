@@ -1528,6 +1528,95 @@
       }
     }
   ],
+  "postgresInstants": [
+    {
+      "id": "astronomical-zero",
+      "kind": "FINITE",
+      "postgres": "0001-01-01 00:00:00+00 BC",
+      "canonical": "0000-01-01T00:00:00.000000Z"
+    },
+    {
+      "id": "bc-negative-one",
+      "kind": "FINITE",
+      "postgres": "0002-01-01 00:00:00.123456+00 BC",
+      "canonical": "-0001-01-01T00:00:00.123456Z"
+    },
+    {
+      "id": "first-ad-year",
+      "kind": "FINITE",
+      "postgres": "0001-01-01 00:00:00+00",
+      "canonical": "0001-01-01T00:00:00.000000Z"
+    },
+    {
+      "id": "last-four-digit-year",
+      "kind": "FINITE",
+      "postgres": "9999-12-31 23:59:59.999999+00",
+      "canonical": "9999-12-31T23:59:59.999999Z"
+    },
+    {
+      "id": "first-extended-year",
+      "kind": "FINITE",
+      "postgres": "10000-01-01 00:00:00+00",
+      "canonical": "+10000-01-01T00:00:00.000000Z"
+    },
+    {
+      "id": "pg-minimum",
+      "kind": "FINITE",
+      "postgres": "4714-11-24 00:00:00+00 BC",
+      "canonical": "-4713-11-24T00:00:00.000000Z"
+    },
+    {
+      "id": "pg-minimum-plus-micro",
+      "kind": "FINITE",
+      "postgres": "4714-11-24 00:00:00.000001+00 BC",
+      "canonical": "-4713-11-24T00:00:00.000001Z"
+    },
+    {
+      "id": "pg-maximum",
+      "kind": "FINITE",
+      "postgres": "294276-12-31 23:59:59.999999+00",
+      "canonical": "+294276-12-31T23:59:59.999999Z"
+    },
+    {
+      "id": "pg-maximum-minus-micro",
+      "kind": "FINITE",
+      "postgres": "294276-12-31 23:59:59.999998+00",
+      "canonical": "+294276-12-31T23:59:59.999998Z"
+    },
+    {
+      "id": "before-pg-minimum",
+      "kind": "OUT_OF_RANGE",
+      "postgres": "4714-11-23 23:59:59.999999+00 BC",
+      "canonical": null,
+      "sqlState": "22008"
+    },
+    {
+      "id": "after-pg-maximum",
+      "kind": "OUT_OF_RANGE",
+      "postgres": "294277-01-01 00:00:00+00",
+      "canonical": null,
+      "sqlState": "22008"
+    },
+    {
+      "id": "pg-year-zero-literal",
+      "kind": "INVALID_LITERAL",
+      "postgres": "0000-01-01 00:00:00+00",
+      "canonical": null,
+      "sqlState": "22008"
+    },
+    {
+      "id": "positive-infinity",
+      "kind": "NON_FINITE",
+      "postgres": "infinity",
+      "canonical": null
+    },
+    {
+      "id": "negative-infinity",
+      "kind": "NON_FINITE",
+      "postgres": "-infinity",
+      "canonical": null
+    }
+  ],
   "cases": [
     {
       "id": "open",

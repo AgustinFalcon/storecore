@@ -90,6 +90,15 @@ class LoyaltyTerminalGoldenVectorsTest {
         vectors.group("instants").forEach { v ->
             assertEquals(v["canonical"].textValue(), LoyaltyObservationScalars.instant(Instant.parse(v["input"].textValue())))
         }
+        vectors.group("postgresInstants").forEach { v ->
+            when (vectors.postgresInstantKind(v)) {
+                GoldenPostgresInstantKind.FINITE -> assertEquals(v["canonical"].textValue(),
+                    LoyaltyObservationScalars.instant(Instant.parse(v["canonical"].textValue())), v["id"].textValue())
+                GoldenPostgresInstantKind.NON_FINITE, GoldenPostgresInstantKind.OUT_OF_RANGE,
+                GoldenPostgresInstantKind.INVALID_LITERAL -> assertTrue(v["canonical"].isNull)
+                GoldenPostgresInstantKind.UNKNOWN -> fail<Unit>("Unknown PostgreSQL instant fixture kind")
+            }
+        }
         vectors.group("cases").forEach { v ->
             val result = LoyaltyTerminalCaseCodec().decode(v["wire"].toString())
             when (vectors.admission(v)) {

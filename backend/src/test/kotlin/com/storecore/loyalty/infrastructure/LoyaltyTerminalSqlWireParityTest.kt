@@ -6,9 +6,61 @@ import org.junit.jupiter.api.Test
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.jdbc.datasource.DriverManagerDataSource
 import org.testcontainers.containers.PostgreSQLContainer
+import java.sql.SQLException
 
 /** Intentionally RED at V52: the first actual SQL invocation requires the missing E31F helper. */
 class LoyaltyTerminalSqlWireParityTest {
+    @Test fun `PostgreSQL astronomical range agrees with fixed Kotlin instants before missing formatter RED`() {
+        PostgreSQLContainer<Nothing>("postgres:16-alpine").use { pg ->
+            pg.start()
+            Flyway.configure().dataSource(pg.jdbcUrl, pg.username, pg.password).locations("classpath:db/migration").load().migrate()
+            val vectors = LoyaltyTerminalGoldenVectors
+            pg.createConnection("").use { c ->
+                // Read-only investigative expression, not a production helper or source of golden expectations.
+                val astronomical = """
+                    SELECT (CASE WHEN y<0 THEN '-'||pg_catalog.lpad((-y)::text,4,'0')
+                                 WHEN y>9999 THEN '+'||y::text
+                                 ELSE pg_catalog.lpad(y::text,4,'0') END)||
+                           pg_catalog.to_char(t AT TIME ZONE 'UTC','"-"MM-DD"T"HH24:MI:SS.US"Z"')
+                    FROM (SELECT ?::timestamptz t) p
+                    CROSS JOIN LATERAL (SELECT CASE WHEN extract(year from t AT TIME ZONE 'UTC')<0
+                        THEN extract(year from t AT TIME ZONE 'UTC')::int+1
+                        ELSE extract(year from t AT TIME ZONE 'UTC')::int END y) q
+                """.trimIndent()
+                for (v in vectors.group("postgresInstants")) {
+                    when (vectors.postgresInstantKind(v)) {
+                        GoldenPostgresInstantKind.FINITE -> c.prepareStatement(astronomical).use { q ->
+                            q.setString(1, v["postgres"].textValue())
+                            q.executeQuery().use { rs -> assertTrue(rs.next()); assertEquals(v["canonical"].textValue(), rs.getString(1), v["id"].textValue()) }
+                        }
+                        GoldenPostgresInstantKind.NON_FINITE -> c.prepareStatement("SELECT pg_catalog.isfinite(?::timestamptz)").use { q ->
+                            q.setString(1, v["postgres"].textValue())
+                            q.executeQuery().use { rs -> assertTrue(rs.next()); assertFalse(rs.getBoolean(1), v["id"].textValue()) }
+                        }
+                        GoldenPostgresInstantKind.OUT_OF_RANGE, GoldenPostgresInstantKind.INVALID_LITERAL ->
+                            c.prepareStatement("SELECT ?::timestamptz").use { q ->
+                                q.setString(1, v["postgres"].textValue())
+                                assertEquals(v["sqlState"].textValue(), assertThrows(SQLException::class.java) { q.executeQuery() }.sqlState, v["id"].textValue())
+                            }
+                        GoldenPostgresInstantKind.UNKNOWN -> fail<Unit>("Unknown PostgreSQL instant fixture kind")
+                    }
+                }
+                // All PostgreSQL/Kotlin boundary expectations above must pass before the intentional absent-helper gap.
+                for (v in vectors.group("postgresInstants")) {
+                    when (vectors.postgresInstantKind(v)) {
+                        GoldenPostgresInstantKind.FINITE, GoldenPostgresInstantKind.NON_FINITE ->
+                            c.prepareStatement("SELECT public.loyalty_terminal_instant_v1(?::timestamptz)").use { q ->
+                                q.setString(1, v["postgres"].textValue())
+                                q.executeQuery().use { rs -> assertTrue(rs.next()); assertEquals(vectors.expected(v, "canonical"), rs.getString(1), v["id"].textValue()) }
+                            }
+                        GoldenPostgresInstantKind.OUT_OF_RANGE, GoldenPostgresInstantKind.INVALID_LITERAL -> Unit
+                        GoldenPostgresInstantKind.UNKNOWN -> fail<Unit>("Unknown PostgreSQL instant fixture kind")
+                    }
+                }
+            }
+        }
+    }
+
     @Test fun `PostgreSQL reproduces the independent wire corpus without financial writes`() {
         PostgreSQLContainer<Nothing>("postgres:16-alpine").use { pg ->
             pg.start()
