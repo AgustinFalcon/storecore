@@ -25,24 +25,24 @@ const NO_SUCH_UNIT: &str = "org.freedesktop.systemd1.NoSuchUnit";
 const METHOD_TIMEOUT: Duration = Duration::from_secs(30);
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
 /// `IMAGE_IO_V1` worker heap. Derived internally; the client cannot supply it.
-const WORKER_MEMORY_MAX_BYTES: u64 = 192 * 1024 * 1024;
-const WORKER_TASKS_MAX: u64 = 64;
+pub(crate) const WORKER_MEMORY_MAX_BYTES: u64 = 192 * 1024 * 1024;
+pub(crate) const WORKER_TASKS_MAX: u64 = 64;
 /// `IMAGE_IO_V1` timeout (12 s). Derived internally; the client cannot supply it.
 const WORKER_RUNTIME_MAX_USEC: u64 = 12_000_000;
 /// Stop grace after `RuntimeMax`. Derived internally; the client cannot supply it.
 const WORKER_TIMEOUT_STOP_USEC: u64 = 1_000_000;
 /// Open-file ceiling. Derived internally; the client cannot supply it.
-const WORKER_LIMIT_NOFILE: u64 = 1024;
+pub(crate) const WORKER_LIMIT_NOFILE: u64 = 1024;
 /// Process ceiling. Derived internally; the client cannot supply it.
-const WORKER_LIMIT_NPROC: u64 = 64;
+pub(crate) const WORKER_LIMIT_NPROC: u64 = 64;
 /// Core-dump ceiling. Derived internally; the client cannot supply it.
-const WORKER_LIMIT_CORE: u64 = 0;
+pub(crate) const WORKER_LIMIT_CORE: u64 = 0;
 /// Per-file size ceiling (`IMAGE_IO_V1` workspace). Derived internally; the
 /// client cannot supply it. This is not the aggregated tmpfs quota.
-const WORKER_LIMIT_FSIZE: u64 = crate::systemd::MOUNT_BYTES;
+pub(crate) const WORKER_LIMIT_FSIZE: u64 = crate::systemd::MOUNT_BYTES;
 /// CPU-time ceiling in seconds (`IMAGE_IO_V1` timeout). Derived internally;
 /// the client cannot supply it. This is `RLIMIT_CPU`, not `CPUQuota`.
-const WORKER_LIMIT_CPU: u64 = WORKER_RUNTIME_MAX_USEC / 1_000_000;
+pub(crate) const WORKER_LIMIT_CPU: u64 = WORKER_RUNTIME_MAX_USEC / 1_000_000;
 /// One full CPU. systemd D-Bus exposes `CPUQuotaPerSecUSec` as `t`
 /// (microseconds per second). `1_000_000` is `CPUQuota=100%`. The unit-file
 /// string `CPUQuota` is not a `StartTransientUnit` property.
@@ -51,16 +51,16 @@ const WORKER_CPU_QUOTA_PER_SEC_USEC: u64 = 1_000_000;
 /// `HotSpot` can map the runtime while remaining bounded. Equal to
 /// `MemoryMax` core-dumps the JVM because virtual size exceeds RSS. This is
 /// `RLIMIT_AS`, not `MemoryMax`. The client cannot supply it.
-const WORKER_LIMIT_AS: u64 = 32 * WORKER_MEMORY_MAX_BYTES;
+pub(crate) const WORKER_LIMIT_AS: u64 = 32 * WORKER_MEMORY_MAX_BYTES;
 /// Data-segment ceiling. Derived internally as the same 32× `IMAGE_IO_V1`
 /// heap used by `LimitAS` so `brk` cannot outgrow that bound. This is
 /// `RLIMIT_DATA`, not `LimitAS` and not `MemoryMax`. The client cannot
 /// supply it.
-const WORKER_LIMIT_DATA: u64 = WORKER_LIMIT_AS;
+pub(crate) const WORKER_LIMIT_DATA: u64 = WORKER_LIMIT_AS;
 /// Stack ceiling. Derived internally as 8 MiB (`RLIMIT_STACK`), the usual
 /// Linux default, so native/`HotSpot` threads can start while remaining
 /// bounded. This is not `LimitAS`. The client cannot supply it.
-const WORKER_LIMIT_STACK: u64 = 8 * 1024 * 1024;
+pub(crate) const WORKER_LIMIT_STACK: u64 = 8 * 1024 * 1024;
 
 /// System-bus client for the allowlisted Manager methods. Construction is the
 /// only way to open D-Bus; unit tests never call it.

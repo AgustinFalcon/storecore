@@ -1,6 +1,7 @@
 #![cfg(target_os = "linux")]
 #![forbid(unsafe_code)]
 
+pub mod attestation;
 pub mod budget;
 pub mod daemon;
 pub mod dbus;

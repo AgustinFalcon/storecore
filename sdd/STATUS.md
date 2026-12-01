@@ -18,6 +18,26 @@ PCC-015E20 y PCC-015E2 quedan `completed` exclusivamente para la proyección V50
 
 PCC-015D3 queda `completed` con evidencia en `evidence/pcc-015d3-hosted-closeout-20261128.md` (PR #475, `4b64746`). La corrección de recibos reales vive en `evidence/pcc-015d3-review-receipts-correction-20261128.md`. Entregó el borde estricto de checkout: `loyaltyReservation` nullable exacto, adopción CSRF 409 por realm y generación, selección Angular cerrada y recuperación durable. PR #471 se mergeó en `4e91ab8` con head `9a6f25a`; las revisiones del head mergeado son manual-equivalent y no cuentan como revisión real. La revisión real de `eebc3bb` tenía un P2 que se corrigió en PR #473 (`caa839a`, Verify 7/7, dos revisiones grok-4.7-medium-fast APPROVED sin P0-P3). `34a78da` tiene revisión dirigida real sin P0-P3. PCC-015E0 se cerró posteriormente mediante el contrato corregido de PR #485; E1/E1A/E1B cerraron después para su alcance dormante en `evidence/pcc-015e1-hosted-closeout-20261130.md`. PCC-015D, PCC-015E, PCC-015F, PCC-016, PCC-017 y PCC-018 siguen abiertos. No hay activación de proveedor, scheduler ni despliegue.
 
+## En implementación — 2026-11-30, TASK-005 slice A (attestation efectiva)
+
+`master 1651228ade2f02b4290e2f411ef0f61f9516e3b6` integra PR #501 (head
+`83c5a1a9f10f45af51162940480b8f5e5a0783c1`, Verify `46556357337` 7/7, dos
+reviews grok-4.7-medium-fast APPROVED sin P0–P3): el plan A/B/C queda aprobado
+y cuenta como GO (`reviews_as_go`). Este corte persiste esos recibos (las cuatro
+rondas previas como `-superseded`) e implementa el slice A:
+`backend/media-broker/src/attestation.rs` con `EffectiveAttestation`
+(`Attested | Unavailable | Unknown`). `Attested` exige que cada propiedad D-Bus
+de la matriz (UID/GID no root, `DynamicUser=no`, `NoNewPrivileges`,
+`PrivateNetwork`/`PrivateTmp`/`PrivateDevices`, `RestrictAddressFamilies` con
+la lectura cerrada de `ready.rs`, `KillMode=control-group`, `MemoryMax`,
+`MemorySwapMax=0`, `TasksMax`, `CPUQuotaPerSecUSec` 100% y los ocho `Limit*`),
+los archivos cgroup v2 (`memory.max`, `memory.swap.max`, `memory.oom.group`,
+`pids.max`, `cpu.max`) leídos desde `ControlGroup` bajo una raíz inyectable y
+los digests del runtime sean exactamente los valores derivados por el broker.
+No es `ReadyAttestation::Ready` ni se cablea: `ready.rs`, la factory y la
+capability no cambian. No cierra `003B-4B-3`, `003B-4B-4`, `003B-4C`,
+`003B-4`, TASK-005, MEDIA-NORMALIZE-004 ni #7.
+
 ## En implementación — 2026-11-30, plan TASK-005 slices A/B/C (sólo documentación)
 
 `master cd03d5df4ab297329233eb55d35610dacc1a0290` integra PR #499 (head
