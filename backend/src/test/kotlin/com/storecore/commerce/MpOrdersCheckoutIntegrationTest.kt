@@ -13,6 +13,8 @@ import com.storecore.commerce.domain.OfficialOrderResource
 import com.storecore.commerce.domain.OfficialOrderTransaction
 import com.storecore.commerce.domain.PaymentCurrency
 import com.storecore.commerce.domain.RemoteOrderCandidate
+import com.storecore.commerce.infrastructure.mporders.CheckoutAttemptCheckpoint
+import com.storecore.commerce.infrastructure.mporders.CheckoutAttemptCheckpoints
 import com.storecore.commerce.infrastructure.mporders.MpCheckoutAttemptService
 import com.storecore.commerce.infrastructure.mporders.MpOrderApplicationWorker
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -897,6 +899,71 @@ class MpOrdersCheckoutIntegrationTest(
         assertEquals(null, jdbc.queryForObject("SELECT error_sanitized FROM mp_checkout_attempts WHERE id=?", String::class.java, attemptId))
         assertEquals(checkoutUrl, attempts.startForLocalOrder(orderId))
         assertEquals(creates, Fakes.createRequests.size, "a later recovery must never open a second provider create")
+    }
+
+    private class CheckpointBarrier(private val target: CheckoutAttemptCheckpoint) : CheckoutAttemptCheckpoints {
+        val reached = CountDownLatch(1)
+        val release = CountDownLatch(1)
+
+        override fun reached(point: CheckoutAttemptCheckpoint) {
+            if (point != target) return
+            reached.countDown()
+            check(release.await(10, TimeUnit.SECONDS)) { "checkpoint ${target.name} must be released" }
+        }
+    }
+
+    @Test
+    fun `GUARD quarantine committed after precheck refuses create admission at the checkpoint`() {
+        val orderId = checkout("SKU-CHECKPOINT-CREATE-${UUID.randomUUID()}")
+        val attemptId = latestAttemptId(orderId)
+        jdbc.update("UPDATE mp_checkout_attempts SET state='CREATED',provider_order_id=NULL,checkout_url=NULL,error_sanitized=NULL WHERE id=?", attemptId)
+        val creates = Fakes.createRequests.size
+        val barrier = CheckpointBarrier(CheckoutAttemptCheckpoint.AFTER_PRECHECK)
+        val executor = Executors.newSingleThreadExecutor()
+        Fakes.activeCheckpoints.set(barrier)
+        try {
+            val started = executor.submit<String?> { attempts.startForLocalOrder(orderId) }
+            assertTrue(barrier.reached.await(10, TimeUnit.SECONDS), "start must reach the precheck checkpoint")
+            jdbc.update("UPDATE mp_checkout_attempts SET state='QUARANTINED' WHERE id=?", attemptId)
+            barrier.release.countDown()
+            assertEquals(null, started.get(10, TimeUnit.SECONDS))
+        } finally {
+            barrier.release.countDown()
+            Fakes.activeCheckpoints.set(null)
+            executor.shutdownNow()
+        }
+        assertEquals("QUARANTINED", jdbc.queryForObject("SELECT state FROM mp_checkout_attempts WHERE id=?", String::class.java, attemptId))
+        assertEquals(creates, Fakes.createRequests.size, "a stale precheck must not reach the provider create port")
+    }
+
+    @Test
+    fun `GUARD quarantine committed inside the cached url window withholds every later url`() {
+        val providerOrderId = "ORD-WINDOW-${UUID.randomUUID()}"
+        val checkoutUrl = "https://www.mercadopago.com.ar/checkout/$providerOrderId"
+        Fakes.createResult.set(CreationObservation.VerifiedSuccess(providerOrderId, checkoutUrl))
+        val orderId = try { checkout("SKU-CACHED-WINDOW-${UUID.randomUUID()}") } finally { Fakes.createResult.set(null) }
+        val attemptId = latestAttemptId(orderId)
+        assertEquals(checkoutUrl, attempts.startForLocalOrder(orderId))
+        val barrier = CheckpointBarrier(CheckoutAttemptCheckpoint.AFTER_CACHED_READ)
+        val executor = Executors.newSingleThreadExecutor()
+        Fakes.activeCheckpoints.set(barrier)
+        try {
+            val windowed = executor.submit<String?> { attempts.startForLocalOrder(orderId) }
+            assertTrue(barrier.reached.await(10, TimeUnit.SECONDS), "cached read must reach the window checkpoint")
+            jdbc.update("UPDATE mp_checkout_attempts SET state='QUARANTINED' WHERE id=?", attemptId)
+            barrier.release.countDown()
+            windowed.get(10, TimeUnit.SECONDS)
+        } finally {
+            barrier.release.countDown()
+            Fakes.activeCheckpoints.set(null)
+            executor.shutdownNow()
+        }
+        val creates = Fakes.createRequests.size
+
+        assertEquals(null, attempts.startForLocalOrder(orderId), "a quarantined attempt must withhold the cached url on every later read")
+        assertEquals(null, attempts.postAndBind(attemptId)["checkoutUrl"])
+        assertEquals("QUARANTINED", jdbc.queryForObject("SELECT state FROM mp_checkout_attempts WHERE id=?", String::class.java, attemptId))
+        assertEquals(creates, Fakes.createRequests.size, "a later read after the window must never reach the provider create port")
     }
 
     private fun latestAttemptId(orderId: Long): Long =
@@ -2029,6 +2096,14 @@ class MpOrdersCheckoutIntegrationTest(
         @Primary
         open fun officialOrders(dataSource: DataSource): Lane = Lane(dataSource)
 
+        @Bean
+        @Primary
+        open fun checkpoints(): CheckoutAttemptCheckpoints = object : CheckoutAttemptCheckpoints {
+            override fun reached(point: CheckoutAttemptCheckpoint) {
+                activeCheckpoints.get()?.reached(point)
+            }
+        }
+
         class Lane(private val dataSource: DataSource) : OfficialOrderQueryPort, OfficialOrderCommandPort {
             override fun configured() = true
             override fun getByProviderOrderId(providerOrderId: String) = orders[providerOrderId]
@@ -2067,6 +2142,7 @@ class MpOrdersCheckoutIntegrationTest(
             val searchResult = AtomicReference(OfficialOrderSearchResult(emptyList(), 1, true))
             val searchRequests = CopyOnWriteArrayList<OfficialOrderSearchQuery>()
             val searchHandler = AtomicReference<((OfficialOrderSearchQuery) -> com.storecore.commerce.application.port.output.OfficialOrderSearchResult)?>(null)
+            val activeCheckpoints = AtomicReference<CheckoutAttemptCheckpoints?>(null)
         }
     }
 
