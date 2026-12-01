@@ -627,12 +627,6 @@ fn empty_worker_cgroup_is_residual_even_without_processes() {
             );
         }
     }
-    for cgroup in [CgroupView::Empty, CgroupView::Processes] {
-        assert_eq!(
-            state_of(&[], &[], &[(1, cgroup)]),
-            one(RuntimeState::Active)
-        );
-    }
 }
 
 #[test]
@@ -698,6 +692,12 @@ fn anomalies_transitions_and_cgroup_drift_are_unknown() {
         ),
         one(RuntimeState::Unknown)
     );
+    for cgroup in [CgroupView::Empty, CgroupView::Processes] {
+        assert_eq!(
+            state_of(&[], &[], &[(1, cgroup)]),
+            one(RuntimeState::Unknown)
+        );
+    }
     for mount in [Activating, Deactivating, UnitState::Unknown] {
         assert_eq!(
             state_of(
@@ -1119,6 +1119,16 @@ fn terminate_reports_a_residual_when_an_empty_worker_cgroup_survives() {
     let mut adapter = adapter(host, &mountinfo, &cgroups);
     assert_eq!(adapter.terminate(job(1)), Err(AdapterError::Residual));
     assert_eq!(adapter.host().stops, vec![UnitKind::Worker]);
+}
+
+#[test]
+fn terminate_never_stops_an_orphan_worker_cgroup() {
+    for procs in ["", "77\n"] {
+        let cgroups = cgroup_root(&[(&worker_group(1), procs, &[])]);
+        let mut adapter = adapter(FakeHost::with(Vec::new()), "", &cgroups);
+        assert_eq!(adapter.terminate(job(1)), Err(AdapterError::Unavailable));
+        assert!(adapter.host().stops.is_empty());
+    }
 }
 
 #[test]

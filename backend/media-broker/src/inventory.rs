@@ -470,7 +470,10 @@ fn decide(
         Some(MountView::Exact) => true,
         None => false,
     };
-    if cgroup == Some(CgroupView::UnknownChildren) || worker == Some(UnitState::Unknown) {
+    if cgroup == Some(CgroupView::UnknownChildren)
+        || (cgroup.is_some() && worker.is_none())
+        || worker == Some(UnitState::Unknown)
+    {
         return RuntimeState::Unknown;
     }
     match mount_unit {
@@ -654,6 +657,9 @@ impl<H: RuntimeHost> RuntimeAdapter for ProductionAdapter<H> {
     }
 
     fn terminate(&mut self, job_id: JobId) -> Result<RuntimeState, AdapterError> {
+        if self.job_state(job_id)? == RuntimeState::Unknown {
+            return Err(AdapterError::Unavailable);
+        }
         let spec = self.units_for(job_id)?;
         require_stopped(self.host.stop(UnitKind::Worker, &spec))?;
         match self.settle(job_id, |state| {
