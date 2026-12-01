@@ -92,7 +92,7 @@ This cut is documentation only. It fixes the gates and the out-of-scope list for
 - A typed in-flight column or table (any `V54+` migration). Opening it needs a separately approved migration PR.
 - Stuck-marker driver (a route, `@Scheduled` or worker that calls `recover` on `RECOVERY_REQUIRED`) and removal of the `runCatching` swallow in `JdbcCartService.attachRemoteCheckout`: open decision for the user. E34-B only proves re-admission.
 - Durable publication record or a lock held across the HTTP response for cached redirects (closes the item 9 window): needs a migration or a design decision, not E34-B.
-- E31F wire parity (open PR #517, `V53__loyalty_bound_terminal_wire_parity.sql` on its branch): another lane. Not touched. Its file name collides with the merged `V53__loyalty_terminal_reconciliation.sql`, and that collision belongs to its owner.
+- E31F wire parity (PR #517, renumbered to `V54__loyalty_bound_terminal_wire_parity.sql` on its rebased head because the former `V53` name collided with the merged `V53__loyalty_terminal_reconciliation.sql`): another lane. E34-B does not change it.
 - E2 activation (`loyalty_project_unbound_earning`, `JdbcLoyaltyEarningProjection`), scheduler, route, UI, or any HTTP contract change.
 - Fiscal, physical-sale, or carrier adapters.
 
@@ -149,6 +149,43 @@ This cut is documentation only. It fixes the gates and the out-of-scope list for
      - Historical `V48`/`V49`/`V50` upgrade preserves existing reservations, quotes, bindings, and receipts intact.
 - **GREEN implementation**:
   - Replace only the inert body of `public.loyalty_terminal_settle_v1(p_request JSONB)` in the later E32/E33 migration. It remains migrator-owned, `SECURITY DEFINER`, fixed-search-path, fully schema-qualified and ungranted. Decode through one strict boundary translator and reproduce both versioned canonical hashes independently under financial locks. Never alter or call the V49 stub.
+
+#### E32 / E33 — Gates, Baseline Evidence and Fuera (plan cut)
+
+This cut is documentation only. It fixes the RED list, GREEN scope, gates and out-of-scope list for the operational `loyalty_terminal_settle_v1` body, verified-unpaid release and recheck. It authorizes no implementation before PR #517 (E31F wire parity, renumbered to `V54__loyalty_bound_terminal_wire_parity.sql`) is merged. The reviews on this plan PR are its GO for this scope only (`reviews_as_go`); they do not approve any implementation.
+
+**Migration numbering.** Published baseline: V41–V53 (`V53__loyalty_terminal_reconciliation.sql`, PR #514). PR #517 must merge first as V54. The E32/E33 operational body is `V55`. A second forward migration (`V56`) is reserved only if recheck persistence proves to need one, and requires an amendment to this section before it is written. No other migration number is reserved.
+
+**Baseline evidence.** V41–V54 stay byte-for-byte unchanged. The V49 `public.loyalty_terminal_settle(UUID, BIGINT)` stub is unchanged and unused. The V52 inert `public.loyalty_terminal_settle_v1(JSONB)` body, which raises `0A000` for every value, is the only function body the E32/E33 migration replaces. Neither function has runtime `EXECUTE`. E2 (`loyalty_project_unbound_earning`) stays unactivated.
+
+**RED tests** (Testcontainers PostgreSQL 16 unless noted; each test is captured failing on the baseline before GREEN and its name carries the stated expectation):
+1. `LoyaltyTerminalSettleV1EnvelopeTest`: a valid ACCREDITED or VERIFIED_UNPAID envelope on V54 raises `0A000` (RED: no operational body). After GREEN, SQL NULL, malformed JSON, unknown keys and unknown kinds are rejected before any receipt row is written.
+2. `LoyaltyTerminalSettleReplayTest`: reusing a command UUID with any changed canonical tuple member (request kind, command, SYSTEM actor, operation/aggregate, order, reservation, policy, expected reservation revision, source/application, authority-observation hash, case/revision) conflicts. Exact replay returns the immutable receipt without live financial or clock reassessment. E2 and E3 UUIDs never collide.
+3. `LoyaltyTerminalSettleLockOrderTest`: two-connection race and deadlock tests against `loyalty_prepare_checkout` (V45) and cancel/expire (V46). Barriers use latches and `pg_locks` observation with bounded waits and no sleeps. Asserts the global lock order in E32/E33 item 3 and the post-wait reread of every locked fact.
+4. `LoyaltyTerminalSettleAccreditedTest`: requires complete AVAILABLE bound evidence and `SUPPORTED_ZERO` recovery admission. `UNSUPPORTED` or `UNKNOWN` reconciles and retains holds. Held units move to redeemed. Exactly one `REDEMPTION` ledger per settlement transaction, with one `REDEEM` allocation per original lot. Persists `CREDITED` or `ZERO_ELIGIBLE_EARNING`, increments wallet revision once, and classifies expiry at full precision around subsecond boundaries.
+5. `LoyaltyTerminalSettleVerifiedUnpaidReleaseTest`: requires intact binding, quote and allocations, complete verified-unpaid witness and attempt membership, no live or uncertain remote work, and `SUPPORTED_ZERO`. Releases every original allocation once, increments wallet revision once, inserts the unpaid-retry fence after the `RELEASED` row in the same transaction, creates no earning outcome, and resolves any open recheck case as `RELEASED`. RED: the release does not exist yet.
+6. `LoyaltyTerminalSettleRecheckTest`: initial uncertainty moves `PAYMENT_PENDING r1 -> RECONCILIATION_REQUIRED r2` once, opens case revision 1, and does not mutate the wallet. A financially unchanged recheck returns `UNCHANGED`. A changed observation advances the OPEN case once. Expected-revision mismatch is `STALE_CASE`; rebuilt-hash mismatch is `STALE_OBSERVATION`. A reversal case in any review state, or a `REFUNDED` or `CHARGED_BACK` payment, withholds `CREDITED` in both the domain policy and the DB guard. Late accreditation after `RELEASED` records an OPEN case with reason `LATE_CREDIT_AFTER_RELEASE` without reacquiring units.
+7. `LoyaltyTerminalSettleRollbackTest`: partial failure, numeric overflow and closure violation roll back ledger, lot, partition, fence and receipt rows completely, and do not roll back committed payment evidence.
+8. `LoyaltyTerminalSettleReleaseRefusalTest` (release-side half of RED item 7): verified-unpaid release refuses with zero released rows and zero fence rows while a `RECOVERY_REQUIRED` marker with `RECOVER_SEARCH_IN_FLIGHT`, or any live remote attempt, exists. The refusal is typed.
+9. `LoyaltyTerminalSettleLeastPrivilegeTest`: real and inherited `SET ROLE storecore_runtime` have no `EXECUTE` on the V49, V52 and V55 functions and no DML on protected relations. Owner-only helpers. Fixed `search_path` resists `pg_temp` and `public` shadowing.
+10. `LoyaltyTerminalSettleUpgradeTest`: clean V54-to-V55 upgrade, and V48/V49/V50 history preserved byte-for-byte. Existing reservations, quotes, bindings and receipts stay intact.
+11. Dormancy architecture test (mirrors `LoyaltyEarningProjectionDormancyTest`): settlement JDBC classes carry zero `@Service`, `@Component`, `@Repository`, `@Bean`, `@Scheduled` or controller annotations and have zero production callers. The `MpOrderApplicationWorker` and `MpCheckoutAttemptService` guards remain wired.
+
+**GREEN (V55 only).** Replace only the body of `public.loyalty_terminal_settle_v1(p_request JSONB)`. It stays migrator-owned, `SECURITY DEFINER`, fixed-`search_path`, schema-qualified and ungranted. One strict boundary translator decodes the envelope. Both canonical hashes are reproduced independently under the financial locks in the order of E32/E33 item 3. Settlement decision types are closed (enum or sealed), and unknown wire values map to an Unknown case that fails closed. The V49 stub is never altered or called.
+
+**Gates.**
+- This plan PR: docs only. Two independent `grok-4.7-medium` reviews (architecture and security) return `VERDICT: APPROVED` with no P0-P3 on its exact head. That is the GO for this scope (`reviews_as_go`). Migration gate: `git diff --name-only origin/master...HEAD -- backend/src/main/resources/db/migration` is empty.
+- Implementation PR (only after #517 is merged): RED output captured per test before GREEN. Verify 7/7 on the exact head. Two `grok-4.7-medium` reviews `APPROVED` with no P0-P3 on that head. SHA-pinned merge. Post-merge Verify recorded.
+- Migration gate per PR: only `V55` (and `V56` only after an amendment). V41–V54 blobs unchanged.
+- Reviewer model: the user set `grok-4.7-medium` for this gate. It overrides the GPT-6.1 Sol wording in the E3 exit gate below for E32/E33.
+
+**Fuera de este corte (E32/E33)**
+- E2 activation (`loyalty_project_unbound_earning`, `JdbcLoyaltyEarningProjection`), scheduler, route, UI and HTTP contract changes.
+- E34-A worker guards (`MpOrderApplicationWorker.accredit` and `terminateUnpaid`) stay in their own lane, including the missing in-flight predicate on `terminateUnpaid`.
+- E34-B item 9 window, the stuck-marker driver that calls `recover`, and the `runCatching` swallow in `JdbcCartService.attachRemoteCheckout`. These are open user decisions. While the marker is set, release refuses (fail closed); it never releases through the marker.
+- Fiscal, physical-sale and carrier adapters.
+- Any Spring registration, bean, scheduler or runtime grant that activates the operational settlement. Deploy, tag, secrets and publish.
+- E4 and E35 closeout.
 
 ### E35 — Typed Boundary, Dormancy Proof, and Regression Verification
 
