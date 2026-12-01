@@ -12,12 +12,15 @@ use std::ffi::OsStr;
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Component, Path, PathBuf};
+use std::thread;
+use std::time::Duration;
 
 use crate::dbus::ZbusSystemd;
 use crate::reconcile::{AdapterError, ObservedJob, RuntimeAdapter, RuntimeState};
+use crate::runtime::ApprovedRuntime;
 use crate::state::{JobId, Principal};
-use crate::systemd::{MOUNT_BYTES, MOUNT_INODES};
-use crate::unit::{UnitState, mount_unit_name};
+use crate::systemd::{MOUNT_BYTES, MOUNT_INODES, SystemdControl, SystemdError, TransientUnits};
+use crate::unit::{UnitKind, UnitState, mount_unit_name};
 
 const WORKER_PATTERN: &str = "storecore-media-*.service";
 const WORKER_PREFIX: &str = "storecore-media-";
@@ -481,7 +484,7 @@ fn decide(
     let worker_running = matches!(
         worker,
         Some(UnitState::Active | UnitState::Activating | UnitState::Deactivating)
-    ) || cgroup == Some(CgroupView::Processes);
+    ) || matches!(cgroup, Some(CgroupView::Empty | CgroupView::Processes));
     if worker_running {
         RuntimeState::Active
     } else if mount_unit == Some(UnitState::Active) {
@@ -512,16 +515,28 @@ const fn nibble(byte: u8) -> Option<u8> {
     }
 }
 
-/// Production [`RuntimeAdapter`]. This slice only inventories: `terminate`
-/// stays unavailable until 4B-3c.
-pub struct ProductionAdapter<L: UnitLister> {
-    lister: L,
+/// Everything the production adapter needs from PID 1: the D2 inventory
+/// query and the internally derived stop. Callers cannot pass unit names.
+pub trait RuntimeHost: UnitLister + SystemdControl {}
+
+impl<T: UnitLister + SystemdControl> RuntimeHost for T {}
+
+const SETTLE_ATTEMPTS: u32 = 10;
+const SETTLE_INTERVAL: Duration = Duration::from_millis(50);
+
+/// Production [`RuntimeAdapter`]: aggregate inventory, worker-only terminate
+/// and post-ACK mount cleanup, each verified against the inventory.
+pub struct ProductionAdapter<H: RuntimeHost> {
+    host: H,
+    runtime: ApprovedRuntime,
     patterns: UnitPatterns,
     request: ListUnitsRequest,
     mount_root: PathBuf,
     worker: Principal,
     mountinfo: PathBuf,
     cgroup_root: PathBuf,
+    settle_attempts: u32,
+    settle_interval: Duration,
 }
 
 impl ProductionAdapter<ZbusSystemd> {
@@ -532,10 +547,15 @@ impl ProductionAdapter<ZbusSystemd> {
     ///
     /// Returns [`InventoryError::InvalidMountRoot`] for an unusable root and
     /// [`InventoryError::Unavailable`] when the system bus cannot be opened.
-    pub fn system(mount_root: PathBuf, worker: Principal) -> Result<Self, InventoryError> {
-        let lister = ZbusSystemd::connect_system().map_err(|_| InventoryError::Unavailable)?;
+    pub fn system(
+        mount_root: PathBuf,
+        worker: Principal,
+        runtime: ApprovedRuntime,
+    ) -> Result<Self, InventoryError> {
+        let host = ZbusSystemd::connect_system().map_err(|_| InventoryError::Unavailable)?;
         Self::with_sources(
-            lister,
+            host,
+            runtime,
             mount_root,
             worker,
             PathBuf::from(SYSTEM_MOUNTINFO),
@@ -544,7 +564,7 @@ impl ProductionAdapter<ZbusSystemd> {
     }
 }
 
-impl<L: UnitLister> ProductionAdapter<L> {
+impl<H: RuntimeHost> ProductionAdapter<H> {
     /// Builds the adapter over injectable sources (tests use fixtures).
     ///
     /// # Errors
@@ -552,7 +572,8 @@ impl<L: UnitLister> ProductionAdapter<L> {
     /// Returns [`InventoryError::InvalidMountRoot`] when `mount_root` cannot
     /// produce the D2 patterns.
     pub fn with_sources(
-        lister: L,
+        host: H,
+        runtime: ApprovedRuntime,
         mount_root: PathBuf,
         worker: Principal,
         mountinfo: PathBuf,
@@ -561,23 +582,67 @@ impl<L: UnitLister> ProductionAdapter<L> {
         let patterns = UnitPatterns::derive(&mount_root)?;
         let request = ListUnitsRequest::derive(&patterns);
         Ok(Self {
-            lister,
+            host,
+            runtime,
             patterns,
             request,
             mount_root,
             worker,
             mountinfo,
             cgroup_root,
+            settle_attempts: SETTLE_ATTEMPTS,
+            settle_interval: SETTLE_INTERVAL,
         })
     }
 
+    /// Bounds how long a verification waits for systemd and the kernel to
+    /// finish removing a stopped unit before it fails closed.
     #[must_use]
-    pub const fn lister(&self) -> &L {
-        &self.lister
+    pub const fn with_settle(mut self, attempts: u32, interval: Duration) -> Self {
+        self.settle_attempts = attempts;
+        self.settle_interval = interval;
+        self
+    }
+
+    #[must_use]
+    pub const fn host(&self) -> &H {
+        &self.host
+    }
+
+    fn units_for(&self, job_id: JobId) -> Result<TransientUnits, AdapterError> {
+        TransientUnits::derive(job_id, self.mount_root.clone(), self.worker, &self.runtime)
+            .map_err(|_| AdapterError::Unavailable)
+    }
+
+    fn job_state(&mut self, job_id: JobId) -> Result<RuntimeState, AdapterError> {
+        let observed = self.inventory().map_err(|_| AdapterError::Unavailable)?;
+        Ok(observed
+            .iter()
+            .find(|job| job.job_id() == job_id)
+            .map_or(RuntimeState::Absent, |job| job.state()))
+    }
+
+    /// Re-reads the inventory until `done` accepts the job's state or the
+    /// bounded attempts run out; the last state read is what the caller
+    /// classifies. An unreadable inventory aborts immediately.
+    fn settle(
+        &mut self,
+        job_id: JobId,
+        done: impl Fn(RuntimeState) -> bool,
+    ) -> Result<RuntimeState, AdapterError> {
+        let mut remaining = self.settle_attempts.max(1);
+        loop {
+            let state = self.job_state(job_id)?;
+            remaining -= 1;
+            if remaining == 0 || done(state) {
+                return Ok(state);
+            }
+            thread::sleep(self.settle_interval);
+        }
     }
 
     fn inventory(&mut self) -> Result<Vec<ObservedJob>, InventoryError> {
-        let listed = self.lister.list_units_by_patterns(&self.request)?;
+        let listed = self.host.list_units_by_patterns(&self.request)?;
         let units = classify_units(&listed, &self.patterns)?;
         let text = fs::read(&self.mountinfo).map_err(|_| InventoryError::Unavailable)?;
         let mounts = classify_mounts(&parse_mountinfo(&text)?, &self.mount_root, self.worker)?;
@@ -586,13 +651,51 @@ impl<L: UnitLister> ProductionAdapter<L> {
     }
 }
 
-impl<L: UnitLister> RuntimeAdapter for ProductionAdapter<L> {
+impl<H: RuntimeHost> RuntimeAdapter for ProductionAdapter<H> {
     fn enumerate(&mut self) -> Result<Vec<ObservedJob>, AdapterError> {
         self.inventory().map_err(|_| AdapterError::Unavailable)
     }
 
-    fn terminate(&mut self, _job_id: JobId) -> Result<RuntimeState, AdapterError> {
-        Err(AdapterError::Unavailable)
+    fn terminate(&mut self, job_id: JobId) -> Result<RuntimeState, AdapterError> {
+        if self.job_state(job_id)? == RuntimeState::Unknown {
+            return Err(AdapterError::Unavailable);
+        }
+        let spec = self.units_for(job_id)?;
+        require_stopped(self.host.stop(UnitKind::Worker, &spec))?;
+        match self.settle(job_id, |state| {
+            !matches!(state, RuntimeState::Active | RuntimeState::Unknown)
+        })? {
+            RuntimeState::Active => Err(AdapterError::Residual),
+            RuntimeState::Unknown => Err(AdapterError::Unavailable),
+            RuntimeState::Absent | RuntimeState::Retained | RuntimeState::Terminal => {
+                Ok(RuntimeState::Terminal)
+            }
+        }
+    }
+
+    fn cleanup(&mut self, job_id: JobId) -> Result<RuntimeState, AdapterError> {
+        let spec = self.units_for(job_id)?;
+        match self.job_state(job_id)? {
+            RuntimeState::Absent => return Ok(RuntimeState::Absent),
+            RuntimeState::Active => return Err(AdapterError::Residual),
+            RuntimeState::Unknown => return Err(AdapterError::Unavailable),
+            RuntimeState::Retained | RuntimeState::Terminal => {}
+        }
+        require_stopped(self.host.stop(UnitKind::Mount, &spec))?;
+        match self.settle(job_id, |state| {
+            matches!(state, RuntimeState::Absent | RuntimeState::Terminal)
+        })? {
+            proof @ (RuntimeState::Absent | RuntimeState::Terminal) => Ok(proof),
+            RuntimeState::Retained | RuntimeState::Active => Err(AdapterError::Residual),
+            RuntimeState::Unknown => Err(AdapterError::Unavailable),
+        }
+    }
+}
+
+fn require_stopped(result: Result<UnitState, SystemdError>) -> Result<(), AdapterError> {
+    match result {
+        Ok(UnitState::Inactive | UnitState::Failed) => Ok(()),
+        _ => Err(AdapterError::Unavailable),
     }
 }
 

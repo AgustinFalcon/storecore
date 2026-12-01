@@ -1,7 +1,8 @@
 use std::path::PathBuf;
 
+use crate::reconcile::{AdapterError, RuntimeAdapter, RuntimeState};
 use crate::runtime::{ApprovedRuntime, RuntimeError};
-use crate::state::{JobId, JobRecord, JobState, Principal};
+use crate::state::{JobId, JobRecord, JobState, OutputPhase, Principal, StateError};
 use crate::store::{AdmissionStatus, BrokerStore, StoreError};
 use crate::systemd::{SystemdControl, SystemdError, TransientUnits};
 use crate::unit::{UnitKind, UnitState};
@@ -14,6 +15,12 @@ pub enum DaemonError {
     NotSealed,
     AttestationFailed,
     RollbackFailed,
+    NotRunning,
+    NotAcked,
+    TerminationUnverified,
+    TerminationResidual,
+    CleanupUnverified,
+    CleanupResidual,
 }
 
 pub struct BrokerDaemon<Control> {
@@ -129,6 +136,105 @@ impl<Control: SystemdControl> BrokerDaemon<Control> {
 }
 
 impl<Control: SystemdControl> BrokerDaemon<Control> {
+    /// Stops only the worker of a started job and records `Terminal`. The
+    /// mount and the budget stay held until the output is durably acknowledged.
+    ///
+    /// # Errors
+    ///
+    /// Returns a closed [`DaemonError`]; the job never reaches `Terminal`
+    /// without a verified worker absence.
+    pub fn terminate(
+        &mut self,
+        job_id: JobId,
+        expected_revision: u64,
+        principal: Principal,
+        now_ms: u64,
+        adapter: &mut impl RuntimeAdapter,
+    ) -> Result<JobRecord, DaemonError> {
+        let current = self.store.record(job_id).map_err(DaemonError::Store)?;
+        if current.principal() != principal {
+            return Err(DaemonError::Store(StoreError::AuthorityDenied));
+        }
+        if !current.state().expects_runtime() {
+            return Err(DaemonError::NotRunning);
+        }
+        if self.store.admission_status() != AdmissionStatus::Open {
+            return Err(DaemonError::Store(StoreError::AdmissionClosed));
+        }
+        let terminating = if current.state() == JobState::Terminating {
+            if current.revision() != expected_revision {
+                return Err(DaemonError::Store(StoreError::State(
+                    StateError::StaleRevision,
+                )));
+            }
+            current
+        } else {
+            self.store
+                .transition(
+                    job_id,
+                    expected_revision,
+                    principal,
+                    current.boot_id(),
+                    JobState::Terminating,
+                    now_ms,
+                )
+                .map_err(DaemonError::Store)?
+        };
+        match adapter.terminate(job_id) {
+            Ok(RuntimeState::Terminal) => self
+                .store
+                .transition(
+                    job_id,
+                    terminating.revision(),
+                    principal,
+                    terminating.boot_id(),
+                    JobState::Terminal,
+                    now_ms,
+                )
+                .map_err(DaemonError::Store),
+            Err(AdapterError::Residual) => {
+                self.store
+                    .quarantine_and_latch(job_id, terminating.revision(), now_ms)
+                    .map_err(DaemonError::Store)?;
+                Err(DaemonError::TerminationResidual)
+            }
+            _ => Err(DaemonError::TerminationUnverified),
+        }
+    }
+
+    /// Removes the derived mount of a `Terminal` job whose output is durably
+    /// acknowledged and proves its absence. Never releases the budget.
+    ///
+    /// # Errors
+    ///
+    /// Returns a closed [`DaemonError`] without effects unless the job is
+    /// `Terminal` with durable `OutputPhase::Acked`.
+    pub fn cleanup_after_ack(
+        &mut self,
+        job_id: JobId,
+        principal: Principal,
+        now_ms: u64,
+        adapter: &mut impl RuntimeAdapter,
+    ) -> Result<RuntimeState, DaemonError> {
+        let current = self.store.record(job_id).map_err(DaemonError::Store)?;
+        if current.principal() != principal {
+            return Err(DaemonError::Store(StoreError::AuthorityDenied));
+        }
+        if current.state() != JobState::Terminal || current.output_phase() != OutputPhase::Acked {
+            return Err(DaemonError::NotAcked);
+        }
+        match adapter.cleanup(job_id) {
+            Ok(proof @ (RuntimeState::Absent | RuntimeState::Terminal)) => Ok(proof),
+            Err(AdapterError::Residual) => {
+                self.store
+                    .quarantine_and_latch(job_id, current.revision(), now_ms)
+                    .map_err(DaemonError::Store)?;
+                Err(DaemonError::CleanupResidual)
+            }
+            _ => Err(DaemonError::CleanupUnverified),
+        }
+    }
+
     fn start_kind(&mut self, kind: UnitKind, spec: &TransientUnits) -> Result<(), DaemonError> {
         match self.systemd.start_transient(kind, spec) {
             Ok(UnitState::Active) => {}
@@ -197,9 +303,11 @@ mod tests {
     use super::{BrokerDaemon, DaemonError};
     use crate::budget::BudgetLimits;
     use crate::journal::{DurableBlockReason, JournalError};
-    use crate::reconcile::{ReconcileStatus, RuntimeAdapter, reconcile};
+    use crate::reconcile::{
+        AdapterError, ObservedJob, ReconcileStatus, RuntimeAdapter, RuntimeState, reconcile,
+    };
     use crate::runtime::{ApprovedRuntime, RuntimeError};
-    use crate::state::{JobId, JobState, Principal, Reservation};
+    use crate::state::{JobId, JobRecord, JobState, OutputPhase, Principal, Reservation};
     use crate::store::{AdmissionBlock, AdmissionStatus, BrokerStore, StoreError};
     use crate::systemd::{FakeSystemd, SystemdError};
     use crate::unit::{UnitKind, UnitState};
@@ -614,6 +722,470 @@ mod tests {
             fixture.daemon.store().admission_status(),
             AdmissionStatus::Open
         );
+    }
+
+    #[test]
+    fn terminate_stops_only_the_worker_and_keeps_mount_and_budget() {
+        let mut fixture = Fixture::new();
+        let running = start_running(&mut fixture, [21; 16]);
+        let usage = fixture.daemon.store().usage();
+        let spec = fixture
+            .daemon
+            .derived_units(running.job_id())
+            .expect("spec");
+        let mut adapter = Scripted::new(Ok(RuntimeState::Terminal), Err(AdapterError::Unavailable));
+        let terminal = fixture
+            .daemon
+            .terminate(
+                running.job_id(),
+                running.revision(),
+                principal(),
+                10,
+                &mut adapter,
+            )
+            .expect("terminate");
+        assert_eq!(terminal.state(), JobState::Terminal);
+        assert_eq!(terminal.output_phase(), OutputPhase::None);
+        assert_eq!(adapter.calls, vec!["terminate"]);
+        assert_eq!(fixture.daemon.store().usage(), usage);
+        assert_eq!(
+            fixture.daemon.systemd().recorded(spec.mount().name()),
+            Some(UnitState::Active)
+        );
+        assert_eq!(
+            fixture.daemon.store().admission_status(),
+            AdmissionStatus::Open
+        );
+    }
+
+    #[test]
+    fn unverified_worker_stop_never_reaches_terminal_and_can_be_retried() {
+        for unverified in [
+            Err(AdapterError::Unavailable),
+            Ok(RuntimeState::Active),
+            Ok(RuntimeState::Retained),
+            Ok(RuntimeState::Unknown),
+        ] {
+            let mut fixture = Fixture::new();
+            let running = start_running(&mut fixture, [22; 16]);
+            let mut adapter = Scripted::new(unverified, Err(AdapterError::Unavailable));
+            assert_eq!(
+                fixture.daemon.terminate(
+                    running.job_id(),
+                    running.revision(),
+                    principal(),
+                    10,
+                    &mut adapter,
+                ),
+                Err(DaemonError::TerminationUnverified)
+            );
+            let terminating = fixture
+                .daemon
+                .store()
+                .record(running.job_id())
+                .expect("record");
+            assert_eq!(terminating.state(), JobState::Terminating);
+            assert_eq!(
+                fixture.daemon.store().admission_status(),
+                AdmissionStatus::Open
+            );
+            let mut retry =
+                Scripted::new(Ok(RuntimeState::Terminal), Err(AdapterError::Unavailable));
+            let terminal = fixture
+                .daemon
+                .terminate(
+                    running.job_id(),
+                    terminating.revision(),
+                    principal(),
+                    11,
+                    &mut retry,
+                )
+                .expect("retry");
+            assert_eq!(terminal.state(), JobState::Terminal);
+        }
+    }
+
+    #[test]
+    fn residual_worker_after_stop_is_quarantined_and_closes_admission() {
+        let mut fixture = Fixture::new();
+        let running = start_running(&mut fixture, [23; 16]);
+        let mut adapter =
+            Scripted::new(Err(AdapterError::Residual), Err(AdapterError::Unavailable));
+        assert_eq!(
+            fixture.daemon.terminate(
+                running.job_id(),
+                running.revision(),
+                principal(),
+                10,
+                &mut adapter,
+            ),
+            Err(DaemonError::TerminationResidual)
+        );
+        assert_eq!(
+            fixture
+                .daemon
+                .store()
+                .record(running.job_id())
+                .expect("record")
+                .state(),
+            JobState::Quarantined
+        );
+        assert_eq!(
+            fixture.daemon.store().admission_status(),
+            AdmissionStatus::Blocked(AdmissionBlock::ReconciliationMismatch)
+        );
+    }
+
+    #[test]
+    fn terminate_rejects_non_started_jobs_and_foreign_principals_without_effects() {
+        let mut fixture = Fixture::new();
+        let sealed = seal(&mut fixture, [24; 16]);
+        let mut adapter = Scripted::new(Ok(RuntimeState::Terminal), Err(AdapterError::Unavailable));
+        assert_eq!(
+            fixture.daemon.terminate(
+                sealed.job_id(),
+                sealed.revision(),
+                principal(),
+                10,
+                &mut adapter,
+            ),
+            Err(DaemonError::NotRunning)
+        );
+        let running = start_running(&mut fixture, [25; 16]);
+        assert_eq!(
+            fixture.daemon.terminate(
+                running.job_id(),
+                running.revision(),
+                Principal::create(1001, 1001),
+                11,
+                &mut adapter,
+            ),
+            Err(DaemonError::Store(StoreError::AuthorityDenied))
+        );
+        assert_eq!(adapter.calls, Vec::<&str>::new());
+        assert_eq!(
+            fixture
+                .daemon
+                .store()
+                .record(running.job_id())
+                .expect("record")
+                .state(),
+            JobState::Running
+        );
+    }
+
+    #[test]
+    fn terminate_makes_no_runtime_effect_while_admission_is_closed() {
+        let mut fixture = Fixture::new();
+        let first = start_running(&mut fixture, [32; 16]);
+        let second = start_running(&mut fixture, [33; 16]);
+        let mut residual =
+            Scripted::new(Err(AdapterError::Residual), Err(AdapterError::Unavailable));
+        assert_eq!(
+            fixture.daemon.terminate(
+                first.job_id(),
+                first.revision(),
+                principal(),
+                10,
+                &mut residual,
+            ),
+            Err(DaemonError::TerminationResidual)
+        );
+        let mut adapter = Scripted::new(Ok(RuntimeState::Terminal), Err(AdapterError::Unavailable));
+        assert_eq!(
+            fixture.daemon.terminate(
+                second.job_id(),
+                second.revision(),
+                principal(),
+                11,
+                &mut adapter,
+            ),
+            Err(DaemonError::Store(StoreError::AdmissionClosed))
+        );
+        assert_eq!(adapter.calls, Vec::<&str>::new());
+        assert_eq!(fixture.daemon.store().record(second.job_id()), Ok(second));
+    }
+
+    #[test]
+    fn terminating_retry_makes_no_runtime_effect_while_admission_is_closed() {
+        let mut fixture = Fixture::new();
+        let first = start_running(&mut fixture, [34; 16]);
+        let second = start_running(&mut fixture, [35; 16]);
+        let mut unverified = Scripted::new(
+            Err(AdapterError::Unavailable),
+            Err(AdapterError::Unavailable),
+        );
+        assert_eq!(
+            fixture.daemon.terminate(
+                first.job_id(),
+                first.revision(),
+                principal(),
+                10,
+                &mut unverified,
+            ),
+            Err(DaemonError::TerminationUnverified)
+        );
+        let terminating = fixture
+            .daemon
+            .store()
+            .record(first.job_id())
+            .expect("record");
+        assert_eq!(terminating.state(), JobState::Terminating);
+
+        let mut residual =
+            Scripted::new(Err(AdapterError::Residual), Err(AdapterError::Unavailable));
+        assert_eq!(
+            fixture.daemon.terminate(
+                second.job_id(),
+                second.revision(),
+                principal(),
+                11,
+                &mut residual,
+            ),
+            Err(DaemonError::TerminationResidual)
+        );
+        let mut retry = Scripted::new(Ok(RuntimeState::Terminal), Err(AdapterError::Unavailable));
+        assert_eq!(
+            fixture.daemon.terminate(
+                first.job_id(),
+                terminating.revision(),
+                principal(),
+                12,
+                &mut retry,
+            ),
+            Err(DaemonError::Store(StoreError::AdmissionClosed))
+        );
+        assert_eq!(retry.calls, Vec::<&'static str>::new());
+        assert_eq!(
+            fixture.daemon.store().record(first.job_id()),
+            Ok(terminating)
+        );
+    }
+
+    #[test]
+    fn cleanup_is_refused_without_a_durable_ack_and_never_calls_the_adapter() {
+        for phase in [OutputPhase::None, OutputPhase::Claimed] {
+            let mut fixture = Fixture::new();
+            let terminal = terminal_with(&mut fixture, [26; 16], phase);
+            let mut adapter =
+                Scripted::new(Err(AdapterError::Unavailable), Ok(RuntimeState::Absent));
+            assert_eq!(
+                fixture
+                    .daemon
+                    .cleanup_after_ack(terminal.job_id(), principal(), 30, &mut adapter),
+                Err(DaemonError::NotAcked)
+            );
+            assert_eq!(adapter.calls, Vec::<&str>::new());
+        }
+        let mut fixture = Fixture::new();
+        let running = start_running(&mut fixture, [27; 16]);
+        let mut adapter = Scripted::new(Err(AdapterError::Unavailable), Ok(RuntimeState::Absent));
+        assert_eq!(
+            fixture
+                .daemon
+                .cleanup_after_ack(running.job_id(), principal(), 30, &mut adapter),
+            Err(DaemonError::NotAcked)
+        );
+        assert_eq!(adapter.calls, Vec::<&str>::new());
+    }
+
+    #[test]
+    fn cleanup_after_ack_proves_absence_and_holds_the_budget_until_release() {
+        for proof in [RuntimeState::Absent, RuntimeState::Terminal] {
+            let mut fixture = Fixture::new();
+            let terminal = terminal_with(&mut fixture, [28; 16], OutputPhase::Acked);
+            let usage = fixture.daemon.store().usage();
+            let mut adapter = Scripted::new(Err(AdapterError::Unavailable), Ok(proof));
+            assert_eq!(
+                fixture
+                    .daemon
+                    .cleanup_after_ack(terminal.job_id(), principal(), 30, &mut adapter),
+                Ok(proof)
+            );
+            assert_eq!(adapter.calls, vec!["cleanup"]);
+            assert_eq!(
+                fixture.daemon.store().record(terminal.job_id()),
+                Ok(terminal)
+            );
+            assert_eq!(fixture.daemon.store().usage(), usage);
+            assert_eq!(
+                fixture.daemon.store().admission_status(),
+                AdmissionStatus::Open
+            );
+        }
+    }
+
+    #[test]
+    fn residual_mount_after_cleanup_is_quarantined_and_closes_admission() {
+        let mut fixture = Fixture::new();
+        let terminal = terminal_with(&mut fixture, [29; 16], OutputPhase::Acked);
+        let usage = fixture.daemon.store().usage();
+        let mut adapter =
+            Scripted::new(Err(AdapterError::Unavailable), Err(AdapterError::Residual));
+        assert_eq!(
+            fixture
+                .daemon
+                .cleanup_after_ack(terminal.job_id(), principal(), 30, &mut adapter),
+            Err(DaemonError::CleanupResidual)
+        );
+        assert_eq!(
+            fixture
+                .daemon
+                .store()
+                .record(terminal.job_id())
+                .expect("record")
+                .state(),
+            JobState::Quarantined
+        );
+        assert_eq!(
+            fixture.daemon.store().admission_status(),
+            AdmissionStatus::Blocked(AdmissionBlock::ReconciliationMismatch)
+        );
+        assert_eq!(fixture.daemon.store().usage().jobs(), usage.jobs());
+        assert_eq!(fixture.daemon.store().usage().mounts(), usage.mounts());
+    }
+
+    #[test]
+    fn unverifiable_cleanup_retains_the_evidence_and_the_budget() {
+        for unverified in [
+            Err(AdapterError::Unavailable),
+            Ok(RuntimeState::Retained),
+            Ok(RuntimeState::Active),
+            Ok(RuntimeState::Unknown),
+        ] {
+            let mut fixture = Fixture::new();
+            let terminal = terminal_with(&mut fixture, [30; 16], OutputPhase::Acked);
+            let usage = fixture.daemon.store().usage();
+            let mut adapter = Scripted::new(Err(AdapterError::Unavailable), unverified);
+            assert_eq!(
+                fixture
+                    .daemon
+                    .cleanup_after_ack(terminal.job_id(), principal(), 30, &mut adapter),
+                Err(DaemonError::CleanupUnverified)
+            );
+            assert_eq!(
+                fixture.daemon.store().record(terminal.job_id()),
+                Ok(terminal)
+            );
+            assert_eq!(fixture.daemon.store().usage(), usage);
+            assert_eq!(
+                fixture.daemon.store().admission_status(),
+                AdmissionStatus::Open
+            );
+        }
+    }
+
+    #[test]
+    fn cleanup_rejects_foreign_principals_without_effects() {
+        let mut fixture = Fixture::new();
+        let terminal = terminal_with(&mut fixture, [31; 16], OutputPhase::Acked);
+        let mut adapter = Scripted::new(Err(AdapterError::Unavailable), Ok(RuntimeState::Absent));
+        assert_eq!(
+            fixture.daemon.cleanup_after_ack(
+                terminal.job_id(),
+                Principal::create(1001, 1001),
+                30,
+                &mut adapter
+            ),
+            Err(DaemonError::Store(StoreError::AuthorityDenied))
+        );
+        assert_eq!(adapter.calls, Vec::<&str>::new());
+    }
+
+    fn seal(fixture: &mut Fixture, job: [u8; 16]) -> JobRecord {
+        let allocated = fixture
+            .daemon
+            .store_mut()
+            .allocate(job, principal(), [3; 16], reservation(), 1)
+            .expect("allocate");
+        fixture
+            .daemon
+            .store_mut()
+            .transition(
+                allocated.job_id(),
+                1,
+                principal(),
+                allocated.boot_id(),
+                JobState::InputSealed,
+                2,
+            )
+            .expect("seal")
+    }
+
+    fn start_running(fixture: &mut Fixture, job: [u8; 16]) -> JobRecord {
+        let sealed = seal(fixture, job);
+        fixture
+            .daemon
+            .start(sealed.job_id(), sealed.revision(), principal(), 3)
+            .expect("start")
+    }
+
+    fn terminal_with(fixture: &mut Fixture, job: [u8; 16], phase: OutputPhase) -> JobRecord {
+        let running = start_running(fixture, job);
+        let mut adapter = Scripted::new(Ok(RuntimeState::Terminal), Err(AdapterError::Unavailable));
+        let mut record = fixture
+            .daemon
+            .terminate(
+                running.job_id(),
+                running.revision(),
+                principal(),
+                10,
+                &mut adapter,
+            )
+            .expect("terminate");
+        for next in [OutputPhase::Claimed, OutputPhase::Acked] {
+            if record.output_phase() == phase {
+                break;
+            }
+            record = fixture
+                .daemon
+                .store_mut()
+                .advance_output_phase(
+                    record.job_id(),
+                    record.revision(),
+                    principal(),
+                    record.boot_id(),
+                    next,
+                    20,
+                )
+                .expect("phase");
+        }
+        record
+    }
+
+    struct Scripted {
+        terminate: Result<RuntimeState, AdapterError>,
+        cleanup: Result<RuntimeState, AdapterError>,
+        calls: Vec<&'static str>,
+    }
+
+    impl Scripted {
+        const fn new(
+            terminate: Result<RuntimeState, AdapterError>,
+            cleanup: Result<RuntimeState, AdapterError>,
+        ) -> Self {
+            Self {
+                terminate,
+                cleanup,
+                calls: Vec::new(),
+            }
+        }
+    }
+
+    impl RuntimeAdapter for Scripted {
+        fn enumerate(&mut self) -> Result<Vec<ObservedJob>, AdapterError> {
+            Err(AdapterError::Unavailable)
+        }
+
+        fn terminate(&mut self, _job_id: JobId) -> Result<RuntimeState, AdapterError> {
+            self.calls.push("terminate");
+            self.terminate
+        }
+
+        fn cleanup(&mut self, _job_id: JobId) -> Result<RuntimeState, AdapterError> {
+            self.calls.push("cleanup");
+            self.cleanup
+        }
     }
 
     const fn principal() -> Principal {

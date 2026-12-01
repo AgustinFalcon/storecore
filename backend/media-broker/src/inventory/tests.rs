@@ -1,7 +1,10 @@
 use std::collections::BTreeMap;
-use std::fs;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use super::{
     CgroupView, InventoryError, ListUnitsRequest, ListedUnit, MountView, ProductionAdapter,
@@ -9,8 +12,11 @@ use super::{
     parse_mountinfo, read_cgroups,
 };
 use crate::reconcile::{AdapterError, ObservedJob, RuntimeAdapter, RuntimeState};
+use crate::runtime::ApprovedRuntime;
 use crate::state::{JobId, Principal};
-use crate::unit::UnitState;
+use crate::systemd::{SystemdControl, SystemdError, TransientUnits};
+use crate::unit::{UnitKind, UnitState};
+use sha2::{Digest, Sha256};
 
 static NEXT: AtomicU64 = AtomicU64::new(1);
 
@@ -598,14 +604,28 @@ fn retained_needs_systemd_and_mountinfo_to_agree_and_no_worker() {
             state_of(&[(1, worker, Some(Active))], &[(1, MountView::Exact)], &[]),
             one(RuntimeState::Retained)
         );
-        assert_eq!(
-            state_of(
-                &[(1, worker.or(Some(Inactive)), Some(Active))],
-                &[(1, MountView::Exact)],
-                &[(1, CgroupView::Empty)]
-            ),
-            one(RuntimeState::Retained)
-        );
+    }
+}
+
+#[test]
+fn empty_worker_cgroup_is_residual_even_without_processes() {
+    use UnitState::{Active, Failed, Inactive};
+    for worker in [Inactive, Failed] {
+        for mount in [Some(Active), None] {
+            let mounts = if mount.is_some() {
+                vec![(1, MountView::Exact)]
+            } else {
+                Vec::new()
+            };
+            assert_eq!(
+                state_of(
+                    &[(1, Some(worker), mount)],
+                    &mounts,
+                    &[(1, CgroupView::Empty)]
+                ),
+                one(RuntimeState::Active)
+            );
+        }
     }
 }
 
@@ -672,14 +692,12 @@ fn anomalies_transitions_and_cgroup_drift_are_unknown() {
         ),
         one(RuntimeState::Unknown)
     );
-    assert_eq!(
-        state_of(&[], &[], &[(1, CgroupView::Empty)]),
-        one(RuntimeState::Unknown)
-    );
-    assert_eq!(
-        state_of(&[], &[], &[(1, CgroupView::Processes)]),
-        one(RuntimeState::Unknown)
-    );
+    for cgroup in [CgroupView::Empty, CgroupView::Processes] {
+        assert_eq!(
+            state_of(&[], &[], &[(1, cgroup)]),
+            one(RuntimeState::Unknown)
+        );
+    }
     for mount in [Activating, Deactivating, UnitState::Unknown] {
         assert_eq!(
             state_of(
@@ -704,11 +722,7 @@ fn loaded_but_inactive_units_without_a_mount_are_terminal() {
         one(RuntimeState::Terminal)
     );
     assert_eq!(
-        state_of(
-            &[(1, Some(Inactive), Some(Failed))],
-            &[],
-            &[(1, CgroupView::Empty)]
-        ),
+        state_of(&[(1, Some(Inactive), Some(Failed))], &[], &[]),
         one(RuntimeState::Terminal)
     );
     assert_eq!(
@@ -740,21 +754,49 @@ fn absent_jobs_are_not_listed_and_every_observed_job_appears_once() {
     );
 }
 
-struct FakeLister {
+struct FakeHost {
     result: Result<Vec<ListedUnit>, InventoryError>,
     seen: Vec<Vec<String>>,
+    stops: Vec<UnitKind>,
+    mountinfo: Option<PathBuf>,
+    cgroup_root: Option<PathBuf>,
+    stop_error: bool,
+    stop_reports: Option<UnitState>,
+    leave_processes: bool,
+    leave_mount: bool,
 }
 
-impl FakeLister {
+impl FakeHost {
     fn with(units: Vec<ListedUnit>) -> Self {
         Self {
             result: Ok(units),
             seen: Vec::new(),
+            stops: Vec::new(),
+            mountinfo: None,
+            cgroup_root: None,
+            stop_error: false,
+            stop_reports: None,
+            leave_processes: false,
+            leave_mount: false,
+        }
+    }
+
+    fn unload(&mut self, name: &str) {
+        if let Ok(units) = &mut self.result {
+            units.retain(|unit| unit.name != name);
+        }
+    }
+
+    fn deactivate(&mut self, name: &str) {
+        if let Ok(units) = &mut self.result {
+            for unit in units.iter_mut().filter(|unit| unit.name == name) {
+                "inactive".clone_into(&mut unit.active_state);
+            }
         }
     }
 }
 
-impl UnitLister for FakeLister {
+impl UnitLister for FakeHost {
     fn list_units_by_patterns(
         &mut self,
         request: &ListUnitsRequest,
@@ -764,24 +806,116 @@ impl UnitLister for FakeLister {
     }
 }
 
-fn adapter(lister: FakeLister, mountinfo: &str, cgroups: &Path) -> ProductionAdapter<FakeLister> {
+impl SystemdControl for FakeHost {
+    fn start_transient(
+        &mut self,
+        _kind: UnitKind,
+        _spec: &TransientUnits,
+    ) -> Result<UnitState, SystemdError> {
+        Err(SystemdError::Unavailable)
+    }
+
+    fn stop(&mut self, kind: UnitKind, spec: &TransientUnits) -> Result<UnitState, SystemdError> {
+        self.stops.push(kind);
+        if self.stop_error {
+            return Err(SystemdError::AttestationFailed);
+        }
+        if let Some(state) = self.stop_reports {
+            return Ok(state);
+        }
+        match kind {
+            UnitKind::Worker => {
+                let name = spec
+                    .worker()
+                    .name()
+                    .as_str()
+                    .expect("worker name")
+                    .to_owned();
+                if self.leave_processes {
+                    self.deactivate(&name);
+                } else {
+                    self.unload(&name);
+                    if let Some(root) = &self.cgroup_root {
+                        let _ = fs::remove_dir_all(root.join("system.slice").join(&name));
+                    }
+                }
+            }
+            UnitKind::Mount => {
+                if !self.leave_mount {
+                    let name = spec.mount().name().as_str().expect("mount name").to_owned();
+                    self.unload(&name);
+                    if let Some(path) = &self.mountinfo {
+                        let marker = format!(" {} ", spec.mount().where_path().display());
+                        let text = fs::read_to_string(path).expect("mountinfo");
+                        let kept = text.lines().filter(|line| !line.contains(&marker)).fold(
+                            String::new(),
+                            |mut kept, line| {
+                                kept.push_str(line);
+                                kept.push('\n');
+                                kept
+                            },
+                        );
+                        fs::write(path, kept).expect("mountinfo");
+                    }
+                }
+            }
+            UnitKind::Unknown => return Err(SystemdError::UnexpectedKind),
+        }
+        Ok(UnitState::Inactive)
+    }
+
+    fn attest(
+        &mut self,
+        _kind: UnitKind,
+        _spec: &TransientUnits,
+    ) -> Result<UnitState, SystemdError> {
+        Err(SystemdError::Unavailable)
+    }
+}
+
+fn approved_runtime() -> ApprovedRuntime {
+    let dir = fixture_dir();
+    let write = |name: &str, mode: u32, bytes: &[u8]| {
+        let path = dir.join(name);
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(mode)
+            .open(&path)
+            .expect("create");
+        file.write_all(bytes).expect("write");
+        file.sync_all().expect("sync");
+        (path, <[u8; 32]>::from(Sha256::digest(bytes)))
+    };
+    let (java, java_digest) = write("java", 0o555, b"java");
+    let (jar, jar_digest) = write("worker.jar", 0o444, b"jar");
+    let owner = rustix::process::geteuid().as_raw();
+    ApprovedRuntime::open(&java, &jar, owner, java_digest, jar_digest).expect("runtime")
+}
+
+fn adapter(mut host: FakeHost, mountinfo: &str, cgroups: &Path) -> ProductionAdapter<FakeHost> {
     let dir = fixture_dir();
     let path = dir.join("mountinfo");
-    fs::write(&path, mountinfo).expect("mountinfo");
+    let unrelated = tmpfs_line(99, "/unrelated");
+    fs::write(&path, format!("{unrelated}{mountinfo}")).expect("mountinfo");
+    host.mountinfo = Some(path.clone());
+    host.cgroup_root = Some(cgroups.to_path_buf());
     ProductionAdapter::with_sources(
-        lister,
+        host,
+        approved_runtime(),
         PathBuf::from(ROOT),
         WORKER,
         path,
         cgroups.to_path_buf(),
     )
     .expect("adapter")
+    .with_settle(3, Duration::ZERO)
 }
 
 #[test]
 fn production_adapter_combines_systemd_mountinfo_and_cgroups() {
     let cgroups = cgroup_root(&[(&worker_group(2), "77\n", &[]), (&worker_group(3), "", &[])]);
-    let lister = FakeLister::with(vec![
+    let lister = FakeHost::with(vec![
         mount_unit("run-storecore_media-jobs", 1, "active"),
         worker_unit(2, "active"),
         mount_unit("run-storecore_media-jobs", 2, "active"),
@@ -800,7 +934,7 @@ fn production_adapter_combines_systemd_mountinfo_and_cgroups() {
         vec![
             ObservedJob::create(job(1), RuntimeState::Retained),
             ObservedJob::create(job(2), RuntimeState::Active),
-            ObservedJob::create(job(3), RuntimeState::Terminal),
+            ObservedJob::create(job(3), RuntimeState::Active),
         ]
     );
 }
@@ -808,10 +942,10 @@ fn production_adapter_combines_systemd_mountinfo_and_cgroups() {
 #[test]
 fn production_adapter_queries_only_the_two_derived_patterns() {
     let cgroups = cgroup_root(&[]);
-    let mut adapter = adapter(FakeLister::with(Vec::new()), &tmpfs_line(1, "/x"), &cgroups);
+    let mut adapter = adapter(FakeHost::with(Vec::new()), &tmpfs_line(1, "/x"), &cgroups);
     assert_eq!(adapter.enumerate(), Ok(Vec::new()));
     assert_eq!(
-        adapter.lister().seen,
+        adapter.host().seen,
         vec![vec![
             "storecore-media-*.service".to_owned(),
             "run-storecore_media-jobs-*.mount".to_owned()
@@ -822,19 +956,19 @@ fn production_adapter_queries_only_the_two_derived_patterns() {
 #[test]
 fn production_adapter_fails_whole_when_any_source_is_unavailable() {
     let cgroups = cgroup_root(&[]);
-    let mut failing = FakeLister::with(Vec::new());
+    let mut failing = FakeHost::with(Vec::new());
     failing.result = Err(InventoryError::Unavailable);
     assert_eq!(
         adapter(failing, &tmpfs_line(1, "/x"), &cgroups).enumerate(),
         Err(AdapterError::Unavailable)
     );
     assert_eq!(
-        adapter(FakeLister::with(Vec::new()), "truncated", &cgroups).enumerate(),
+        adapter(FakeHost::with(Vec::new()), "truncated", &cgroups).enumerate(),
         Err(AdapterError::Unavailable)
     );
     assert_eq!(
         adapter(
-            FakeLister::with(Vec::new()),
+            FakeHost::with(Vec::new()),
             &tmpfs_line(1, "/x"),
             &fixture_dir()
         )
@@ -843,10 +977,10 @@ fn production_adapter_fails_whole_when_any_source_is_unavailable() {
     );
     let unattributable = tmpfs_line(1, &format!("{ROOT}/foo"));
     assert_eq!(
-        adapter(FakeLister::with(Vec::new()), &unattributable, &cgroups).enumerate(),
+        adapter(FakeHost::with(Vec::new()), &unattributable, &cgroups).enumerate(),
         Err(AdapterError::Unavailable)
     );
-    let similar = FakeLister::with(vec![listed(
+    let similar = FakeHost::with(vec![listed(
         "storecore-media-foo.service",
         "loaded",
         "active",
@@ -861,7 +995,8 @@ fn production_adapter_fails_whole_when_any_source_is_unavailable() {
 fn production_adapter_missing_mountinfo_file_is_unavailable() {
     let cgroups = cgroup_root(&[]);
     let adapter = ProductionAdapter::with_sources(
-        FakeLister::with(Vec::new()),
+        FakeHost::with(Vec::new()),
+        approved_runtime(),
         PathBuf::from(ROOT),
         WORKER,
         fixture_dir().join("absent"),
@@ -877,7 +1012,8 @@ fn production_adapter_missing_mountinfo_file_is_unavailable() {
 fn production_adapter_rejects_an_unusable_mount_root() {
     assert_eq!(
         ProductionAdapter::with_sources(
-            FakeLister::with(Vec::new()),
+            FakeHost::with(Vec::new()),
+            approved_runtime(),
             PathBuf::from("/srv/media-jobs"),
             WORKER,
             PathBuf::from("/proc/self/mountinfo"),
@@ -888,9 +1024,213 @@ fn production_adapter_rejects_an_unusable_mount_root() {
     );
 }
 
+fn world(
+    worker_state: &str,
+    mount_state: Option<&str>,
+    visible_mount: bool,
+    procs: Option<&str>,
+) -> (FakeHost, String, PathBuf) {
+    let mut units = Vec::new();
+    if mount_state.is_some() || visible_mount {
+        units.push(mount_unit(
+            "run-storecore_media-jobs",
+            1,
+            mount_state.unwrap_or("active"),
+        ));
+    }
+    units.push(worker_unit(1, worker_state));
+    let mountinfo = if visible_mount {
+        tmpfs_line(1, &format!("{ROOT}/{}", hex(1)))
+    } else {
+        String::new()
+    };
+    let groups: Vec<(String, &str)> =
+        procs.map_or_else(Vec::new, |procs| vec![(worker_group(1), procs)]);
+    let refs: Vec<(&str, &str, &[&str])> = groups
+        .iter()
+        .map(|(name, procs)| (name.as_str(), *procs, &[][..]))
+        .collect();
+    (FakeHost::with(units), mountinfo, cgroup_root(&refs))
+}
+
+fn state_of_job_one(adapter: &mut ProductionAdapter<FakeHost>) -> Option<RuntimeState> {
+    adapter
+        .enumerate()
+        .expect("enumerate")
+        .into_iter()
+        .find(|observed| observed.job_id() == job(1))
+        .map(ObservedJob::state)
+}
+
 #[test]
-fn production_adapter_does_not_terminate_in_this_slice() {
-    let cgroups = cgroup_root(&[]);
-    let mut adapter = adapter(FakeLister::with(Vec::new()), &tmpfs_line(1, "/x"), &cgroups);
-    assert_eq!(adapter.terminate(job(1)), Err(AdapterError::Unavailable));
+fn terminate_stops_only_the_worker_and_leaves_the_retained_mount() {
+    let (host, mountinfo, cgroups) = world("active", Some("active"), true, Some("77\n"));
+    let mut adapter = adapter(host, &mountinfo, &cgroups);
+    assert_eq!(state_of_job_one(&mut adapter), Some(RuntimeState::Active));
+    assert_eq!(adapter.terminate(job(1)), Ok(RuntimeState::Terminal));
+    assert_eq!(adapter.host().stops, vec![UnitKind::Worker]);
+    assert_eq!(state_of_job_one(&mut adapter), Some(RuntimeState::Retained));
+}
+
+#[test]
+fn terminate_with_the_worker_already_gone_still_verifies_and_never_stops_the_mount() {
+    let (host, mountinfo, cgroups) = world("inactive", Some("active"), true, None);
+    let mut adapter = adapter(host, &mountinfo, &cgroups);
+    assert_eq!(adapter.terminate(job(1)), Ok(RuntimeState::Terminal));
+    assert_eq!(adapter.host().stops, vec![UnitKind::Worker]);
+    assert_eq!(state_of_job_one(&mut adapter), Some(RuntimeState::Retained));
+}
+
+#[test]
+fn terminate_fails_closed_when_the_stop_is_not_proven() {
+    let (mut host, mountinfo, cgroups) = world("active", Some("active"), true, Some("77\n"));
+    host.stop_error = true;
+    assert_eq!(
+        adapter(host, &mountinfo, &cgroups).terminate(job(1)),
+        Err(AdapterError::Unavailable)
+    );
+    for reported in [
+        UnitState::Active,
+        UnitState::Activating,
+        UnitState::Deactivating,
+        UnitState::Unknown,
+    ] {
+        let (mut host, mountinfo, cgroups) = world("active", Some("active"), true, Some("77\n"));
+        host.stop_reports = Some(reported);
+        let mut adapter = adapter(host, &mountinfo, &cgroups);
+        assert_eq!(adapter.terminate(job(1)), Err(AdapterError::Unavailable));
+        assert_eq!(state_of_job_one(&mut adapter), Some(RuntimeState::Active));
+    }
+}
+
+#[test]
+fn terminate_reports_a_residual_when_worker_processes_survive_the_stop() {
+    let (mut host, mountinfo, cgroups) = world("active", Some("active"), true, Some("77\n"));
+    host.leave_processes = true;
+    let mut adapter = adapter(host, &mountinfo, &cgroups);
+    assert_eq!(adapter.terminate(job(1)), Err(AdapterError::Residual));
+    assert_eq!(adapter.host().stops, vec![UnitKind::Worker]);
+}
+
+#[test]
+fn terminate_reports_a_residual_when_an_empty_worker_cgroup_survives() {
+    let (mut host, mountinfo, cgroups) = world("active", Some("active"), true, Some(""));
+    host.leave_processes = true;
+    let mut adapter = adapter(host, &mountinfo, &cgroups);
+    assert_eq!(adapter.terminate(job(1)), Err(AdapterError::Residual));
+    assert_eq!(adapter.host().stops, vec![UnitKind::Worker]);
+}
+
+#[test]
+fn terminate_never_stops_an_orphan_worker_cgroup() {
+    for procs in ["", "77\n"] {
+        let cgroups = cgroup_root(&[(&worker_group(1), procs, &[])]);
+        let mut adapter = adapter(FakeHost::with(Vec::new()), "", &cgroups);
+        assert_eq!(adapter.terminate(job(1)), Err(AdapterError::Unavailable));
+        assert_eq!(adapter.host().stops, Vec::<UnitKind>::new());
+    }
+}
+
+#[test]
+fn terminate_fails_closed_when_the_inventory_cannot_classify_the_job() {
+    let (host, _, cgroups) = world("active", Some("active"), true, Some("77\n"));
+    let anomalous = mount_line(
+        1,
+        &format!("{ROOT}/{}", hex(1)),
+        "rw,nosuid,nodev,noexec,relatime",
+        "tmpfs",
+        "rw,size=1k",
+    );
+    assert_eq!(
+        adapter(host, &anomalous, &cgroups).terminate(job(1)),
+        Err(AdapterError::Unavailable)
+    );
+    let (mut host, mountinfo, cgroups) = world("active", Some("active"), true, Some("77\n"));
+    host.result = Err(InventoryError::Unavailable);
+    assert_eq!(
+        adapter(host, &mountinfo, &cgroups).terminate(job(1)),
+        Err(AdapterError::Unavailable)
+    );
+}
+
+#[test]
+fn cleanup_stops_only_the_mount_of_a_retained_job_and_proves_absence() {
+    let (host, mountinfo, cgroups) = world("inactive", Some("active"), true, None);
+    let mut adapter = adapter(host, &mountinfo, &cgroups);
+    assert_eq!(state_of_job_one(&mut adapter), Some(RuntimeState::Retained));
+    assert_eq!(adapter.cleanup(job(1)), Ok(RuntimeState::Terminal));
+    assert_eq!(adapter.host().stops, vec![UnitKind::Mount]);
+    assert_eq!(state_of_job_one(&mut adapter), Some(RuntimeState::Terminal));
+}
+
+#[test]
+fn cleanup_proves_absence_when_systemd_unloaded_both_units() {
+    let (mut host, mountinfo, cgroups) = world("inactive", Some("active"), true, None);
+    host.unload(&format!("storecore-media-{}.service", hex(1)));
+    let mut adapter = adapter(host, &mountinfo, &cgroups);
+    assert_eq!(adapter.cleanup(job(1)), Ok(RuntimeState::Absent));
+    assert_eq!(state_of_job_one(&mut adapter), None);
+}
+
+#[test]
+fn cleanup_of_an_already_absent_job_stops_nothing() {
+    let mut adapter = adapter(FakeHost::with(Vec::new()), "", &cgroup_root(&[]));
+    assert_eq!(adapter.cleanup(job(1)), Ok(RuntimeState::Absent));
+    assert_eq!(adapter.host().stops, Vec::new());
+}
+
+#[test]
+fn cleanup_never_stops_the_mount_under_a_running_worker() {
+    let (host, mountinfo, cgroups) = world("active", Some("active"), true, Some("77\n"));
+    let mut adapter = adapter(host, &mountinfo, &cgroups);
+    assert_eq!(adapter.cleanup(job(1)), Err(AdapterError::Residual));
+    assert_eq!(adapter.host().stops, Vec::new());
+}
+
+#[test]
+fn cleanup_never_stops_the_mount_with_an_empty_worker_cgroup() {
+    let (host, mountinfo, cgroups) = world("inactive", Some("active"), true, Some(""));
+    let mut adapter = adapter(host, &mountinfo, &cgroups);
+    assert_eq!(adapter.cleanup(job(1)), Err(AdapterError::Residual));
+    assert_eq!(adapter.host().stops, Vec::new());
+}
+
+#[test]
+fn cleanup_never_acts_on_an_unclassifiable_job() {
+    let (host, _, cgroups) = world("inactive", Some("active"), true, None);
+    let anomalous = mount_line(
+        1,
+        &format!("{ROOT}/{}", hex(1)),
+        "rw,nosuid,nodev,noexec,relatime",
+        "tmpfs",
+        "rw,size=1k",
+    );
+    let mut adapter = adapter(host, &anomalous, &cgroups);
+    assert_eq!(adapter.cleanup(job(1)), Err(AdapterError::Unavailable));
+    assert_eq!(adapter.host().stops, Vec::new());
+}
+
+#[test]
+fn cleanup_reports_a_residual_when_the_mount_survives_the_stop() {
+    let (mut host, mountinfo, cgroups) = world("inactive", Some("active"), true, None);
+    host.leave_mount = true;
+    let mut adapter = adapter(host, &mountinfo, &cgroups);
+    assert_eq!(adapter.cleanup(job(1)), Err(AdapterError::Residual));
+    assert_eq!(adapter.host().stops, vec![UnitKind::Mount]);
+}
+
+#[test]
+fn cleanup_fails_closed_when_the_stop_is_not_proven() {
+    let (mut host, mountinfo, cgroups) = world("inactive", Some("active"), true, None);
+    host.stop_error = true;
+    assert_eq!(
+        adapter(host, &mountinfo, &cgroups).cleanup(job(1)),
+        Err(AdapterError::Unavailable)
+    );
+    let (mut host, mountinfo, cgroups) = world("inactive", Some("active"), true, None);
+    host.stop_reports = Some(UnitState::Active);
+    assert_eq!(
+        adapter(host, &mountinfo, &cgroups).cleanup(job(1)),
+        Err(AdapterError::Unavailable)
+    );
 }

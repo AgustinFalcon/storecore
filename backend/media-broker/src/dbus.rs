@@ -433,13 +433,14 @@ mod tests {
         restrict_address_families, worker_properties,
     };
     use crate::budget::{BudgetError, BudgetLimits};
+    use crate::daemon::{BrokerDaemon, DaemonError};
     use crate::inventory::ProductionAdapter;
     use crate::reconcile::{
         AdapterError, ObservedJob, ReconcileStatus, RuntimeAdapter, RuntimeState, reconcile,
     };
     use crate::runtime::{ApprovedRuntime, RuntimeError};
     use crate::snapshot::copy_snapshot;
-    use crate::state::{JobId, JobRecord, JobState, Principal, Reservation};
+    use crate::state::{JobId, JobRecord, JobState, OutputPhase, Principal, Reservation};
     use crate::store::{AdmissionBlock, AdmissionStatus, BrokerStore, StoreError};
     use crate::systemd::{MOUNT_BYTES, MOUNT_INODES, SystemdControl, SystemdError, TransientUnits};
     use crate::unit::{UnitKind, UnitState};
@@ -3398,9 +3399,12 @@ mod tests {
         fs::create_dir_all("/run/storecore_media/jobs").expect("jobs root");
         let worker = Principal::create(2102, 2102);
         let mut systemd = ZbusSystemd::connect_system().expect("system bus");
-        let mut adapter =
-            ProductionAdapter::system(PathBuf::from("/run/storecore_media/jobs"), worker)
-                .expect("adapter");
+        let mut adapter = ProductionAdapter::system(
+            PathBuf::from("/run/storecore_media/jobs"),
+            worker,
+            approved_pid1_runtime(),
+        )
+        .expect("adapter");
         let present = JobId::create([0x31; 16]).expect("present job");
         let absent = JobId::create([0x32; 16]).expect("absent job");
         let spec = TransientUnits::derive(
@@ -3435,9 +3439,12 @@ mod tests {
         fs::create_dir_all("/run/storecore_media/jobs").expect("jobs root");
         let worker = Principal::create(2102, 2102);
         let mut systemd = ZbusSystemd::connect_system().expect("system bus");
-        let mut adapter =
-            ProductionAdapter::system(PathBuf::from("/run/storecore_media/jobs"), worker)
-                .expect("adapter");
+        let mut adapter = ProductionAdapter::system(
+            PathBuf::from("/run/storecore_media/jobs"),
+            worker,
+            approved_pid1_runtime(),
+        )
+        .expect("adapter");
         let job = JobId::create([0x33; 16]).expect("job");
         let runtime = approved_pid1_runtime();
         let spec = start_pid1_self_test_worker(&mut systemd, job, &runtime, worker);
@@ -4233,6 +4240,156 @@ mod tests {
 
     #[test]
     #[ignore = "requires root, systemd PID 1, approved Java/jar, and the system bus"]
+    fn pid1_terminate_stops_only_the_worker_and_retains_the_mount() {
+        pid1_require_root();
+        fs::create_dir_all("/run/storecore_media/jobs").expect("jobs root");
+        let worker = Principal::create(2102, 2102);
+        let mut systemd = ZbusSystemd::connect_system().expect("system bus");
+        let job = JobId::create([0x40; 16]).expect("job");
+        let spec = start_pid1_self_test_worker(&mut systemd, job, &approved_pid1_runtime(), worker);
+        let mut adapter = pid1_adapter();
+        assert_eq!(pid1_observed(&mut adapter, job), Some(RuntimeState::Active));
+        assert_eq!(adapter.terminate(job), Ok(RuntimeState::Terminal));
+        assert_eq!(
+            systemd.attest(UnitKind::Worker, &spec),
+            Err(SystemdError::NotLoaded)
+        );
+        assert_eq!(
+            systemd.attest(UnitKind::Mount, &spec),
+            Ok(UnitState::Active)
+        );
+        assert_eq!(
+            pid1_observed(&mut adapter, job),
+            Some(RuntimeState::Retained)
+        );
+        assert_eq!(adapter.terminate(job), Ok(RuntimeState::Terminal));
+        assert_eq!(
+            systemd.attest(UnitKind::Mount, &spec),
+            Ok(UnitState::Active)
+        );
+        pid1_assert_mount_retained_then_removed(&mut systemd, &spec, job);
+    }
+
+    #[test]
+    #[ignore = "requires root, systemd PID 1, approved Java/jar, and the system bus"]
+    fn pid1_cleanup_removes_the_mount_only_once_the_worker_is_gone() {
+        pid1_require_root();
+        fs::create_dir_all("/run/storecore_media/jobs").expect("jobs root");
+        let worker = Principal::create(2102, 2102);
+        let mut systemd = ZbusSystemd::connect_system().expect("system bus");
+        let job = JobId::create([0x41; 16]).expect("job");
+        let spec = start_pid1_self_test_worker(&mut systemd, job, &approved_pid1_runtime(), worker);
+        let mut adapter = pid1_adapter();
+        assert_eq!(adapter.cleanup(job), Err(AdapterError::Residual));
+        assert_eq!(
+            systemd.attest(UnitKind::Mount, &spec),
+            Ok(UnitState::Active)
+        );
+        assert_eq!(
+            systemd.attest(UnitKind::Worker, &spec),
+            Ok(UnitState::Active)
+        );
+        assert_eq!(adapter.terminate(job), Ok(RuntimeState::Terminal));
+        let proof = adapter.cleanup(job);
+        assert!(
+            matches!(proof, Ok(RuntimeState::Absent | RuntimeState::Terminal)),
+            "{proof:?}"
+        );
+        assert_eq!(
+            systemd.attest(UnitKind::Mount, &spec),
+            Err(SystemdError::NotLoaded)
+        );
+        let mountinfo = fs::read_to_string("/proc/self/mountinfo").expect("mountinfo");
+        let where_path = spec.mount().where_path().to_str().expect("where");
+        assert!(!mountinfo.contains(&format!(" {where_path} ")));
+        assert_eq!(pid1_observed(&mut adapter, job), None);
+        assert_eq!(adapter.cleanup(job), Ok(RuntimeState::Absent));
+    }
+
+    #[test]
+    #[ignore = "requires root, systemd PID 1, approved Java/jar, and the system bus"]
+    fn pid1_daemon_keeps_the_mount_and_budget_until_ack_then_cleans_up() {
+        pid1_require_root();
+        let (journal_root, mut store) = pid1_single_job_store("journal-4b3c-terminate-cleanup");
+        let principal = Principal::create(2101, 2101);
+        let running = pid1_running_job(&mut store, principal, [0x42; 16], [0xbb; 16]);
+        let job_id = running.job_id();
+        let worker = Principal::create(2102, 2102);
+        let mut systemd = ZbusSystemd::connect_system().expect("system bus");
+        let spec =
+            start_pid1_self_test_worker(&mut systemd, job_id, &approved_pid1_runtime(), worker);
+        let usage = store.usage();
+        let mut daemon = BrokerDaemon::new(
+            store,
+            ZbusSystemd::connect_system().expect("daemon bus"),
+            approved_pid1_runtime(),
+            PathBuf::from("/run/storecore_media/jobs"),
+            worker,
+        );
+        let mut adapter = pid1_adapter();
+        let terminal = daemon
+            .terminate(job_id, running.revision(), principal, 5, &mut adapter)
+            .expect("terminate");
+        assert_eq!(terminal.state(), JobState::Terminal);
+        assert_eq!(daemon.store().usage(), usage);
+        assert_eq!(
+            systemd.attest(UnitKind::Worker, &spec),
+            Err(SystemdError::NotLoaded)
+        );
+        assert_eq!(
+            systemd.attest(UnitKind::Mount, &spec),
+            Ok(UnitState::Active)
+        );
+        assert_eq!(
+            daemon.cleanup_after_ack(job_id, principal, 8, &mut adapter),
+            Err(DaemonError::NotAcked)
+        );
+        assert_eq!(
+            systemd.attest(UnitKind::Mount, &spec),
+            Ok(UnitState::Active)
+        );
+        let claimed = daemon
+            .store_mut()
+            .advance_output_phase(
+                job_id,
+                terminal.revision(),
+                principal,
+                terminal.boot_id(),
+                OutputPhase::Claimed,
+                6,
+            )
+            .expect("claim");
+        assert_eq!(
+            daemon.cleanup_after_ack(job_id, principal, 8, &mut adapter),
+            Err(DaemonError::NotAcked)
+        );
+        let acked = daemon
+            .store_mut()
+            .advance_output_phase(
+                job_id,
+                claimed.revision(),
+                principal,
+                claimed.boot_id(),
+                OutputPhase::Acked,
+                7,
+            )
+            .expect("ack");
+        assert!(matches!(
+            daemon.cleanup_after_ack(job_id, principal, 8, &mut adapter),
+            Ok(RuntimeState::Absent | RuntimeState::Terminal)
+        ));
+        assert_eq!(
+            systemd.attest(UnitKind::Mount, &spec),
+            Err(SystemdError::NotLoaded)
+        );
+        assert_eq!(daemon.store().record(job_id), Ok(acked));
+        assert_eq!(daemon.store().usage(), usage);
+        drop(daemon);
+        let _ = fs::remove_dir_all(&journal_root);
+    }
+
+    #[test]
+    #[ignore = "requires root, systemd PID 1, approved Java/jar, and the system bus"]
     fn pid1_stop_kills_extra_cgroup_process() {
         assert_eq!(
             fs::read_to_string("/proc/1/comm")
@@ -4873,6 +5030,70 @@ mod tests {
             .expect("limits")
     }
 
+    fn pid1_running_job(
+        store: &mut BrokerStore,
+        principal: Principal,
+        job: [u8; 16],
+        boot: [u8; 16],
+    ) -> JobRecord {
+        let allocated = store
+            .allocate(
+                job,
+                principal,
+                boot,
+                Reservation::create(MOUNT_BYTES, MOUNT_INODES, 1).expect("reservation"),
+                1,
+            )
+            .expect("allocate");
+        let mut record = allocated;
+        for (offset, next) in [JobState::InputSealed, JobState::Starting, JobState::Running]
+            .into_iter()
+            .enumerate()
+        {
+            record = store
+                .transition(
+                    record.job_id(),
+                    record.revision(),
+                    principal,
+                    record.boot_id(),
+                    next,
+                    2 + offset as u64,
+                )
+                .expect("advance");
+        }
+        record
+    }
+
+    fn pid1_adapter() -> ProductionAdapter<ZbusSystemd> {
+        ProductionAdapter::system(
+            PathBuf::from("/run/storecore_media/jobs"),
+            Principal::create(2102, 2102),
+            approved_pid1_runtime(),
+        )
+        .expect("adapter")
+    }
+
+    fn pid1_assert_mount_retained_then_removed(
+        systemd: &mut ZbusSystemd,
+        spec: &TransientUnits,
+        job_id: JobId,
+    ) {
+        assert_eq!(
+            systemd.attest(UnitKind::Worker, spec),
+            Err(SystemdError::NotLoaded)
+        );
+        assert_eq!(systemd.attest(UnitKind::Mount, spec), Ok(UnitState::Active));
+        assert_eq!(
+            pid1_observed(&mut pid1_adapter(), job_id),
+            Some(RuntimeState::Retained)
+        );
+        assert!(matches!(
+            systemd.stop(UnitKind::Mount, spec),
+            Ok(UnitState::Inactive | UnitState::Failed)
+        ));
+        assert_eq!(pid1_observed(&mut pid1_adapter(), job_id), None);
+    }
+
     fn pid1_assert_expected_active_terminated(
         store: &mut BrokerStore,
         systemd: &mut ZbusSystemd,
@@ -4885,28 +5106,17 @@ mod tests {
             systemd.attest(UnitKind::Worker, spec),
             Ok(UnitState::Active)
         );
-        let mut adapter = Pid1ExpectedActive {
-            systemd,
-            spec,
-            job_id,
-        };
-        let report = reconcile(store, &mut adapter, now_ms).expect("reconcile");
+        let usage = store.usage();
+        let report = reconcile(store, &mut pid1_adapter(), now_ms).expect("reconcile");
         assert_eq!(report.status(), ReconcileStatus::Clean);
         assert_eq!(report.terminated(), 1);
         assert_eq!(report.transitioned(), 1);
         assert_eq!(store.admission_status(), AdmissionStatus::Open);
-        assert_eq!(
-            store.record(job_id).expect("record").state(),
-            JobState::Terminal
-        );
-        assert_eq!(
-            systemd.attest(UnitKind::Mount, spec),
-            Err(SystemdError::NotLoaded)
-        );
-        assert_eq!(
-            systemd.attest(UnitKind::Worker, spec),
-            Err(SystemdError::NotLoaded)
-        );
+        let record = store.record(job_id).expect("record");
+        assert_eq!(record.state(), JobState::Terminal);
+        assert_eq!(record.output_phase(), OutputPhase::None);
+        assert_eq!(store.usage(), usage);
+        pid1_assert_mount_retained_then_removed(systemd, spec, job_id);
     }
 
     fn pid1_assert_unexpected_active_quarantined(
@@ -4921,12 +5131,7 @@ mod tests {
             systemd.attest(UnitKind::Worker, spec),
             Ok(UnitState::Active)
         );
-        let mut adapter = Pid1ExpectedActive {
-            systemd,
-            spec,
-            job_id,
-        };
-        let report = reconcile(store, &mut adapter, now_ms).expect("reconcile");
+        let report = reconcile(store, &mut pid1_adapter(), now_ms).expect("reconcile");
         assert_eq!(report.status(), ReconcileStatus::AdmissionBlocked);
         assert_eq!(report.terminated(), 1);
         assert_eq!(report.mismatches(), 1);
@@ -4938,55 +5143,7 @@ mod tests {
             store.record(job_id).expect("record").state(),
             JobState::Quarantined
         );
-        assert_eq!(
-            systemd.attest(UnitKind::Mount, spec),
-            Err(SystemdError::NotLoaded)
-        );
-        assert_eq!(
-            systemd.attest(UnitKind::Worker, spec),
-            Err(SystemdError::NotLoaded)
-        );
-    }
-
-    struct Pid1ExpectedActive<'a> {
-        systemd: &'a mut ZbusSystemd,
-        spec: &'a TransientUnits,
-        job_id: JobId,
-    }
-
-    impl RuntimeAdapter for Pid1ExpectedActive<'_> {
-        fn enumerate(&mut self) -> Result<Vec<ObservedJob>, AdapterError> {
-            match (
-                self.systemd.attest(UnitKind::Mount, self.spec),
-                self.systemd.attest(UnitKind::Worker, self.spec),
-            ) {
-                (Ok(UnitState::Active), Ok(UnitState::Active)) => {
-                    Ok(vec![ObservedJob::create(self.job_id, RuntimeState::Active)])
-                }
-                _ => Err(AdapterError::Unavailable),
-            }
-        }
-
-        fn terminate(&mut self, job_id: JobId) -> Result<RuntimeState, AdapterError> {
-            if job_id != self.job_id {
-                return Err(AdapterError::Unavailable);
-            }
-            let worker = self
-                .systemd
-                .stop(UnitKind::Worker, self.spec)
-                .map_err(|_| AdapterError::Unavailable)?;
-            let mount = self
-                .systemd
-                .stop(UnitKind::Mount, self.spec)
-                .map_err(|_| AdapterError::Unavailable)?;
-            if matches!(worker, UnitState::Inactive | UnitState::Failed)
-                && matches!(mount, UnitState::Inactive | UnitState::Failed)
-            {
-                Ok(RuntimeState::Terminal)
-            } else {
-                Err(AdapterError::Unavailable)
-            }
-        }
+        pid1_assert_mount_retained_then_removed(systemd, spec, job_id);
     }
 
     struct Pid1AbsentUnits<'a> {
