@@ -43,7 +43,7 @@ class LoyaltyBoundTerminalSettlementSchemaTest {
             assertEquals("50", migration("50").migrate().targetSchemaVersion.toString())
             baselineDefects(db)
             val history = db.queryForList("SELECT version,script,checksum FROM flyway_schema_history ORDER BY installed_rank")
-            assertEquals("53", migration().migrate().targetSchemaVersion?.toString())
+            assertEquals("54", migration().migrate().targetSchemaVersion?.toString())
             assertEquals(history, db.queryForList("SELECT version,script,checksum FROM flyway_schema_history WHERE version::int<=50 ORDER BY installed_rank"))
             residualOneFence(db)
             fenceWaitsForOrderLock(db)
@@ -233,6 +233,7 @@ class LoyaltyBoundTerminalSettlementSchemaTest {
     private fun redemptionEvidence(db: JdbcTemplate) {
         val wrongSource = bound(db)
         rolledBack(db) { tx ->
+            accreditedAuthority(tx, wrongSource)
             val source = UUID.randomUUID()
             tx.update("INSERT INTO loyalty_source_applications(id,wallet_id,source_type,source_id,policy_version,points,accepted_at) VALUES (?,?,'ADMIN_ADJUSTMENT',?,'loyalty-policy-v1',600,?::timestamptz)", source, wrongSource.wallet, source.toString(), AT)
             assertSqlState("23514") { tx.update("INSERT INTO loyalty_ledger(wallet_id,source_application_id,movement,points,recorded_at) VALUES (?,?,'REDEEM',600,?::timestamptz)", wrongSource.wallet, source, AT) }
@@ -252,6 +253,7 @@ class LoyaltyBoundTerminalSettlementSchemaTest {
         val lateSettlement = bound(db)
         val late = "2027-12-01T00:00:00Z"
         inTx(db) { tx ->
+            accreditedAuthority(tx, lateSettlement, late)
             advance(tx, lateSettlement, "COMMITTED", 2, "PAYMENT_PENDING", late)
             val source = UUID.randomUUID()
             tx.update("INSERT INTO loyalty_source_applications(id,wallet_id,source_type,source_id,policy_version,points,accepted_at) VALUES (?,?,'REDEMPTION',?,'loyalty-policy-v1',600,?::timestamptz)", source, lateSettlement.wallet, lateSettlement.reservation.toString(), late)
@@ -462,9 +464,19 @@ class LoyaltyBoundTerminalSettlementSchemaTest {
     private fun commitBound(db: JdbcTemplate, bound: Bound) = inTx(db) { tx -> redeem(tx, bound, 2, "PAYMENT_PENDING") }
 
     private fun redemptionSource(tx: JdbcTemplate, bound: Bound): UUID {
+        accreditedAuthority(tx, bound)
         val source = UUID.randomUUID()
         tx.update("INSERT INTO loyalty_source_applications(id,wallet_id,source_type,source_id,policy_version,points,accepted_at) VALUES (?,?,'REDEMPTION',?,'loyalty-policy-v1',600,?::timestamptz)", source, bound.wallet, bound.reservation.toString(), AT)
         return source
+    }
+
+    private fun accreditedAuthority(tx: JdbcTemplate, bound: Bound, observedAt: String = AT) {
+        val attempt = attempt(tx, bound, "ACCREDITED")
+        val application = application(tx, bound, attempt, "PAYMENT_ACCREDITED")
+        val witness = UUID.randomUUID()
+        tx.update("INSERT INTO loyalty_terminal_authority_witnesses(id,authority,application_id,order_id,customer_id,payment_id,attempt_id,inbox_id,provider_order_id,transition,currency,order_total_minor,confirmed_paid_minor,applied_at,observed_at,evidence_hash) SELECT ?,'ACCREDITED',a.id,a.order_id,?,?,a.attempt_id,a.inbox_id,a.provider_order_id,a.transition,'ARS',8941003,8941003,a.applied_at,?::timestamptz,? FROM mp_order_commercial_applications a WHERE a.id=?",
+            witness, bound.customer, bound.payment, observedAt, "d".repeat(64), application)
+        tx.update("INSERT INTO loyalty_terminal_authority_attempts(witness_id,order_id,attempt_id,payment_id) VALUES (?,?,?,?)", witness, bound.order, attempt, bound.payment)
     }
 
     private fun redeem(tx: JdbcTemplate, bound: Bound, revision: Int, from: String) {
