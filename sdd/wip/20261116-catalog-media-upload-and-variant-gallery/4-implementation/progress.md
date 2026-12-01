@@ -1,5 +1,24 @@
 # Progreso
 
+## 2026-12-01 — PR #533: runtime Active reaparecido se detiene tras cuarentena durable
+
+- La revisión de `68d5ce44` encontró que `Released` + `Active` persistía
+  cuarentena y latch, pero retornaba sin detener el worker. Eso incumplía la
+  reconciliación de runtime activo exigida por ADR-001:204-206. Recibo:
+  `sdd/reviews/20261201-pr533-released-active-stop-changes-required.md`.
+- La reserva y cuarentena se persisten antes de llamar a `stop_worker`. Stop
+  verificado incrementa `terminated`; residual conserva cuarentena y latch;
+  no verificable propaga `TerminationUnverified` con los mismos contadores y
+  evidencia retenidos. Si el efecto se interrumpe, la reapertura ya reconstruye
+  el presupuesto de cuarentena y conserva el cierre durable.
+- RED confirmó que no se llamaba terminate y que el adapter de crash nunca se
+  alcanzaba. GREEN focalizado `released_with_active_runtime`: 2/2 PASS, con
+  stop exitoso, residual, unavailable, unknown y crash/reapertura. Suite Rust
+  completa: 304 PASS, 52 ignored; doctests 3 PASS; formato y Clippy estricto
+  PASS, ejecutados con Rust 1.100 en Docker descartable, uid/gid 1000.
+- No hay push, aprobación propia ni cierre de tareas. Siguen pendientes dos
+  reviews independientes del SHA final, Verify hosted y PID 1.
+
 ## 2026-12-01 — PR #533: cleanup espera la descarga de unidades dentro del plazo
 
 - La revisión de `600c7a0a` encontró el P2: `ProductionAdapter::cleanup` terminaba
