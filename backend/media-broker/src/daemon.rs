@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 
-use crate::reconcile::{RuntimeAdapter, RuntimeState};
+use crate::reconcile::{AdapterError, RuntimeAdapter, RuntimeState};
 use crate::runtime::{ApprovedRuntime, RuntimeError};
-use crate::state::{JobId, JobRecord, JobState, Principal};
+use crate::state::{JobId, JobRecord, JobState, OutputPhase, Principal, StateError};
 use crate::store::{AdmissionStatus, BrokerStore, StoreError};
 use crate::systemd::{SystemdControl, SystemdError, TransientUnits};
 use crate::unit::{UnitKind, UnitState};
@@ -145,13 +145,58 @@ impl<Control: SystemdControl> BrokerDaemon<Control> {
     /// without a verified worker absence.
     pub fn terminate(
         &mut self,
-        _job_id: JobId,
-        _expected_revision: u64,
-        _principal: Principal,
-        _now_ms: u64,
-        _adapter: &mut impl RuntimeAdapter,
+        job_id: JobId,
+        expected_revision: u64,
+        principal: Principal,
+        now_ms: u64,
+        adapter: &mut impl RuntimeAdapter,
     ) -> Result<JobRecord, DaemonError> {
-        Err(DaemonError::NotRunning)
+        let current = self.store.record(job_id).map_err(DaemonError::Store)?;
+        if current.principal() != principal {
+            return Err(DaemonError::Store(StoreError::AuthorityDenied));
+        }
+        if !current.state().expects_runtime() {
+            return Err(DaemonError::NotRunning);
+        }
+        let terminating = if current.state() == JobState::Terminating {
+            if current.revision() != expected_revision {
+                return Err(DaemonError::Store(StoreError::State(
+                    StateError::StaleRevision,
+                )));
+            }
+            current
+        } else {
+            self.store
+                .transition(
+                    job_id,
+                    expected_revision,
+                    principal,
+                    current.boot_id(),
+                    JobState::Terminating,
+                    now_ms,
+                )
+                .map_err(DaemonError::Store)?
+        };
+        match adapter.terminate(job_id) {
+            Ok(RuntimeState::Terminal) => self
+                .store
+                .transition(
+                    job_id,
+                    terminating.revision(),
+                    principal,
+                    terminating.boot_id(),
+                    JobState::Terminal,
+                    now_ms,
+                )
+                .map_err(DaemonError::Store),
+            Err(AdapterError::Residual) => {
+                self.store
+                    .quarantine_and_latch(job_id, terminating.revision(), now_ms)
+                    .map_err(DaemonError::Store)?;
+                Err(DaemonError::TerminationResidual)
+            }
+            _ => Err(DaemonError::TerminationUnverified),
+        }
     }
 
     /// Removes the derived mount of a `Terminal` job whose output is durably
@@ -163,11 +208,28 @@ impl<Control: SystemdControl> BrokerDaemon<Control> {
     /// `Terminal` with durable `OutputPhase::Acked`.
     pub fn cleanup_after_ack(
         &mut self,
-        _job_id: JobId,
-        _principal: Principal,
-        _adapter: &mut impl RuntimeAdapter,
+        job_id: JobId,
+        principal: Principal,
+        now_ms: u64,
+        adapter: &mut impl RuntimeAdapter,
     ) -> Result<RuntimeState, DaemonError> {
-        Err(DaemonError::NotAcked)
+        let current = self.store.record(job_id).map_err(DaemonError::Store)?;
+        if current.principal() != principal {
+            return Err(DaemonError::Store(StoreError::AuthorityDenied));
+        }
+        if current.state() != JobState::Terminal || current.output_phase() != OutputPhase::Acked {
+            return Err(DaemonError::NotAcked);
+        }
+        match adapter.cleanup(job_id) {
+            Ok(proof @ (RuntimeState::Absent | RuntimeState::Terminal)) => Ok(proof),
+            Err(AdapterError::Residual) => {
+                self.store
+                    .quarantine_and_latch(job_id, current.revision(), now_ms)
+                    .map_err(DaemonError::Store)?;
+                Err(DaemonError::CleanupResidual)
+            }
+            _ => Err(DaemonError::CleanupUnverified),
+        }
     }
 
     fn start_kind(&mut self, kind: UnitKind, spec: &TransientUnits) -> Result<(), DaemonError> {
@@ -797,7 +859,7 @@ mod tests {
             ),
             Err(DaemonError::Store(StoreError::AuthorityDenied))
         );
-        assert!(adapter.calls.is_empty());
+        assert_eq!(adapter.calls, Vec::<&str>::new());
         assert_eq!(
             fixture
                 .daemon
@@ -810,6 +872,38 @@ mod tests {
     }
 
     #[test]
+    fn terminate_makes_no_runtime_effect_while_admission_is_closed() {
+        let mut fixture = Fixture::new();
+        let first = start_running(&mut fixture, [32; 16]);
+        let second = start_running(&mut fixture, [33; 16]);
+        let mut residual =
+            Scripted::new(Err(AdapterError::Residual), Err(AdapterError::Unavailable));
+        assert_eq!(
+            fixture.daemon.terminate(
+                first.job_id(),
+                first.revision(),
+                principal(),
+                10,
+                &mut residual,
+            ),
+            Err(DaemonError::TerminationResidual)
+        );
+        let mut adapter = Scripted::new(Ok(RuntimeState::Terminal), Err(AdapterError::Unavailable));
+        assert_eq!(
+            fixture.daemon.terminate(
+                second.job_id(),
+                second.revision(),
+                principal(),
+                11,
+                &mut adapter,
+            ),
+            Err(DaemonError::Store(StoreError::AdmissionClosed))
+        );
+        assert_eq!(adapter.calls, Vec::<&str>::new());
+        assert_eq!(fixture.daemon.store().record(second.job_id()), Ok(second));
+    }
+
+    #[test]
     fn cleanup_is_refused_without_a_durable_ack_and_never_calls_the_adapter() {
         for phase in [OutputPhase::None, OutputPhase::Claimed] {
             let mut fixture = Fixture::new();
@@ -819,10 +913,10 @@ mod tests {
             assert_eq!(
                 fixture
                     .daemon
-                    .cleanup_after_ack(terminal.job_id(), principal(), &mut adapter),
+                    .cleanup_after_ack(terminal.job_id(), principal(), 30, &mut adapter),
                 Err(DaemonError::NotAcked)
             );
-            assert!(adapter.calls.is_empty());
+            assert_eq!(adapter.calls, Vec::<&str>::new());
         }
         let mut fixture = Fixture::new();
         let running = start_running(&mut fixture, [27; 16]);
@@ -830,10 +924,10 @@ mod tests {
         assert_eq!(
             fixture
                 .daemon
-                .cleanup_after_ack(running.job_id(), principal(), &mut adapter),
+                .cleanup_after_ack(running.job_id(), principal(), 30, &mut adapter),
             Err(DaemonError::NotAcked)
         );
-        assert!(adapter.calls.is_empty());
+        assert_eq!(adapter.calls, Vec::<&str>::new());
     }
 
     #[test]
@@ -846,7 +940,7 @@ mod tests {
             assert_eq!(
                 fixture
                     .daemon
-                    .cleanup_after_ack(terminal.job_id(), principal(), &mut adapter),
+                    .cleanup_after_ack(terminal.job_id(), principal(), 30, &mut adapter),
                 Ok(proof)
             );
             assert_eq!(adapter.calls, vec!["cleanup"]);
@@ -872,7 +966,7 @@ mod tests {
         assert_eq!(
             fixture
                 .daemon
-                .cleanup_after_ack(terminal.job_id(), principal(), &mut adapter),
+                .cleanup_after_ack(terminal.job_id(), principal(), 30, &mut adapter),
             Err(DaemonError::CleanupResidual)
         );
         assert_eq!(
@@ -888,7 +982,8 @@ mod tests {
             fixture.daemon.store().admission_status(),
             AdmissionStatus::Blocked(AdmissionBlock::ReconciliationMismatch)
         );
-        assert_eq!(fixture.daemon.store().usage(), usage);
+        assert_eq!(fixture.daemon.store().usage().jobs(), usage.jobs());
+        assert_eq!(fixture.daemon.store().usage().mounts(), usage.mounts());
     }
 
     #[test]
@@ -906,7 +1001,7 @@ mod tests {
             assert_eq!(
                 fixture
                     .daemon
-                    .cleanup_after_ack(terminal.job_id(), principal(), &mut adapter),
+                    .cleanup_after_ack(terminal.job_id(), principal(), 30, &mut adapter),
                 Err(DaemonError::CleanupUnverified)
             );
             assert_eq!(
@@ -930,11 +1025,12 @@ mod tests {
             fixture.daemon.cleanup_after_ack(
                 terminal.job_id(),
                 Principal::create(1001, 1001),
-                &mut adapter,
+                30,
+                &mut adapter
             ),
             Err(DaemonError::Store(StoreError::AuthorityDenied))
         );
-        assert!(adapter.calls.is_empty());
+        assert_eq!(adapter.calls, Vec::<&str>::new());
     }
 
     fn seal(fixture: &mut Fixture, job: [u8; 16]) -> JobRecord {

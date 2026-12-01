@@ -839,11 +839,14 @@ impl SystemdControl for FakeHost {
                     if let Some(path) = &self.mountinfo {
                         let marker = format!(" {} ", spec.mount().where_path().display());
                         let text = fs::read_to_string(path).expect("mountinfo");
-                        let kept: String = text
-                            .lines()
-                            .filter(|line| !line.contains(&marker))
-                            .map(|line| format!("{line}\n"))
-                            .collect();
+                        let kept = text.lines().filter(|line| !line.contains(&marker)).fold(
+                            String::new(),
+                            |mut kept, line| {
+                                kept.push_str(line);
+                                kept.push('\n');
+                                kept
+                            },
+                        );
                         fs::write(path, kept).expect("mountinfo");
                     }
                 }
@@ -885,7 +888,8 @@ fn approved_runtime() -> ApprovedRuntime {
 fn adapter(mut host: FakeHost, mountinfo: &str, cgroups: &Path) -> ProductionAdapter<FakeHost> {
     let dir = fixture_dir();
     let path = dir.join("mountinfo");
-    fs::write(&path, mountinfo).expect("mountinfo");
+    let unrelated = tmpfs_line(99, "/unrelated");
+    fs::write(&path, format!("{unrelated}{mountinfo}")).expect("mountinfo");
     host.mountinfo = Some(path.clone());
     host.cgroup_root = Some(cgroups.to_path_buf());
     ProductionAdapter::with_sources(
@@ -1032,9 +1036,8 @@ fn world(
     } else {
         String::new()
     };
-    let groups: Vec<(String, &str)> = procs
-        .map(|procs| vec![(worker_group(1), procs)])
-        .unwrap_or_default();
+    let groups: Vec<(String, &str)> =
+        procs.map_or_else(Vec::new, |procs| vec![(worker_group(1), procs)]);
     let refs: Vec<(&str, &str, &[&str])> = groups
         .iter()
         .map(|(name, procs)| (name.as_str(), *procs, &[][..]))
@@ -1146,7 +1149,7 @@ fn cleanup_proves_absence_when_systemd_unloaded_both_units() {
 fn cleanup_of_an_already_absent_job_stops_nothing() {
     let mut adapter = adapter(FakeHost::with(Vec::new()), "", &cgroup_root(&[]));
     assert_eq!(adapter.cleanup(job(1)), Ok(RuntimeState::Absent));
-    assert!(adapter.host().stops.is_empty());
+    assert_eq!(adapter.host().stops, Vec::new());
 }
 
 #[test]
@@ -1154,7 +1157,7 @@ fn cleanup_never_stops_the_mount_under_a_running_worker() {
     let (host, mountinfo, cgroups) = world("active", Some("active"), true, Some("77\n"));
     let mut adapter = adapter(host, &mountinfo, &cgroups);
     assert_eq!(adapter.cleanup(job(1)), Err(AdapterError::Residual));
-    assert!(adapter.host().stops.is_empty());
+    assert_eq!(adapter.host().stops, Vec::new());
 }
 
 #[test]
@@ -1169,7 +1172,7 @@ fn cleanup_never_acts_on_an_unclassifiable_job() {
     );
     let mut adapter = adapter(host, &anomalous, &cgroups);
     assert_eq!(adapter.cleanup(job(1)), Err(AdapterError::Unavailable));
-    assert!(adapter.host().stops.is_empty());
+    assert_eq!(adapter.host().stops, Vec::new());
 }
 
 #[test]

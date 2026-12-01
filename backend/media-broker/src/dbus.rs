@@ -4312,45 +4312,7 @@ mod tests {
         pid1_require_root();
         let (journal_root, mut store) = pid1_single_job_store("journal-4b3c-terminate-cleanup");
         let principal = Principal::create(2101, 2101);
-        let allocated = store
-            .allocate(
-                [0x42; 16],
-                principal,
-                [0xbb; 16],
-                Reservation::create(MOUNT_BYTES, MOUNT_INODES, 1).expect("reservation"),
-                1,
-            )
-            .expect("allocate");
-        let sealed = store
-            .transition(
-                allocated.job_id(),
-                1,
-                principal,
-                allocated.boot_id(),
-                JobState::InputSealed,
-                2,
-            )
-            .expect("seal");
-        let starting = store
-            .transition(
-                sealed.job_id(),
-                2,
-                principal,
-                sealed.boot_id(),
-                JobState::Starting,
-                3,
-            )
-            .expect("starting");
-        let running = store
-            .transition(
-                starting.job_id(),
-                3,
-                principal,
-                starting.boot_id(),
-                JobState::Running,
-                4,
-            )
-            .expect("running");
+        let running = pid1_running_job(&mut store, principal, [0x42; 16], [0xbb; 16]);
         let job_id = running.job_id();
         let worker = Principal::create(2102, 2102);
         let mut systemd = ZbusSystemd::connect_system().expect("system bus");
@@ -4379,7 +4341,7 @@ mod tests {
             Ok(UnitState::Active)
         );
         assert_eq!(
-            daemon.cleanup_after_ack(job_id, principal, &mut adapter),
+            daemon.cleanup_after_ack(job_id, principal, 8, &mut adapter),
             Err(DaemonError::NotAcked)
         );
         assert_eq!(
@@ -4398,7 +4360,7 @@ mod tests {
             )
             .expect("claim");
         assert_eq!(
-            daemon.cleanup_after_ack(job_id, principal, &mut adapter),
+            daemon.cleanup_after_ack(job_id, principal, 8, &mut adapter),
             Err(DaemonError::NotAcked)
         );
         let acked = daemon
@@ -4413,7 +4375,7 @@ mod tests {
             )
             .expect("ack");
         assert!(matches!(
-            daemon.cleanup_after_ack(job_id, principal, &mut adapter),
+            daemon.cleanup_after_ack(job_id, principal, 8, &mut adapter),
             Ok(RuntimeState::Absent | RuntimeState::Terminal)
         ));
         assert_eq!(
@@ -5066,6 +5028,40 @@ mod tests {
     fn pid1_budget_limits() -> BudgetLimits {
         BudgetLimits::create(1, 1, MOUNT_BYTES, MOUNT_INODES, MOUNT_BYTES, MOUNT_INODES)
             .expect("limits")
+    }
+
+    fn pid1_running_job(
+        store: &mut BrokerStore,
+        principal: Principal,
+        job: [u8; 16],
+        boot: [u8; 16],
+    ) -> JobRecord {
+        let allocated = store
+            .allocate(
+                job,
+                principal,
+                boot,
+                Reservation::create(MOUNT_BYTES, MOUNT_INODES, 1).expect("reservation"),
+                1,
+            )
+            .expect("allocate");
+        let mut record = allocated;
+        for (offset, next) in [JobState::InputSealed, JobState::Starting, JobState::Running]
+            .into_iter()
+            .enumerate()
+        {
+            record = store
+                .transition(
+                    record.job_id(),
+                    record.revision(),
+                    principal,
+                    record.boot_id(),
+                    next,
+                    2 + offset as u64,
+                )
+                .expect("advance");
+        }
+        record
     }
 
     fn pid1_adapter() -> ProductionAdapter<ZbusSystemd> {

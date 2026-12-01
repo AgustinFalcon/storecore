@@ -19,7 +19,7 @@ use crate::dbus::ZbusSystemd;
 use crate::reconcile::{AdapterError, ObservedJob, RuntimeAdapter, RuntimeState};
 use crate::runtime::ApprovedRuntime;
 use crate::state::{JobId, Principal};
-use crate::systemd::{MOUNT_BYTES, MOUNT_INODES, SystemdControl, TransientUnits};
+use crate::systemd::{MOUNT_BYTES, MOUNT_INODES, SystemdControl, SystemdError, TransientUnits};
 use crate::unit::{UnitKind, UnitState, mount_unit_name};
 
 const WORKER_PATTERN: &str = "storecore-media-*.service";
@@ -609,6 +609,38 @@ impl<H: RuntimeHost> ProductionAdapter<H> {
         &self.host
     }
 
+    fn units_for(&self, job_id: JobId) -> Result<TransientUnits, AdapterError> {
+        TransientUnits::derive(job_id, self.mount_root.clone(), self.worker, &self.runtime)
+            .map_err(|_| AdapterError::Unavailable)
+    }
+
+    fn job_state(&mut self, job_id: JobId) -> Result<RuntimeState, AdapterError> {
+        let observed = self.inventory().map_err(|_| AdapterError::Unavailable)?;
+        Ok(observed
+            .iter()
+            .find(|job| job.job_id() == job_id)
+            .map_or(RuntimeState::Absent, |job| job.state()))
+    }
+
+    /// Re-reads the inventory until `done` accepts the job's state or the
+    /// bounded attempts run out; the last state read is what the caller
+    /// classifies. An unreadable inventory aborts immediately.
+    fn settle(
+        &mut self,
+        job_id: JobId,
+        done: impl Fn(RuntimeState) -> bool,
+    ) -> Result<RuntimeState, AdapterError> {
+        let mut remaining = self.settle_attempts.max(1);
+        loop {
+            let state = self.job_state(job_id)?;
+            remaining -= 1;
+            if remaining == 0 || done(state) {
+                return Ok(state);
+            }
+            thread::sleep(self.settle_interval);
+        }
+    }
+
     fn inventory(&mut self) -> Result<Vec<ObservedJob>, InventoryError> {
         let listed = self.host.list_units_by_patterns(&self.request)?;
         let units = classify_units(&listed, &self.patterns)?;
@@ -624,10 +656,43 @@ impl<H: RuntimeHost> RuntimeAdapter for ProductionAdapter<H> {
         self.inventory().map_err(|_| AdapterError::Unavailable)
     }
 
-    fn terminate(&mut self, _job_id: JobId) -> Result<RuntimeState, AdapterError> {
-        let _ = (&self.runtime, self.settle_attempts, self.settle_interval);
-        let _ = (thread::sleep as fn(Duration), UnitKind::Worker);
-        Err(AdapterError::Unavailable)
+    fn terminate(&mut self, job_id: JobId) -> Result<RuntimeState, AdapterError> {
+        let spec = self.units_for(job_id)?;
+        require_stopped(self.host.stop(UnitKind::Worker, &spec))?;
+        match self.settle(job_id, |state| {
+            !matches!(state, RuntimeState::Active | RuntimeState::Unknown)
+        })? {
+            RuntimeState::Active => Err(AdapterError::Residual),
+            RuntimeState::Unknown => Err(AdapterError::Unavailable),
+            RuntimeState::Absent | RuntimeState::Retained | RuntimeState::Terminal => {
+                Ok(RuntimeState::Terminal)
+            }
+        }
+    }
+
+    fn cleanup(&mut self, job_id: JobId) -> Result<RuntimeState, AdapterError> {
+        let spec = self.units_for(job_id)?;
+        match self.job_state(job_id)? {
+            RuntimeState::Absent => return Ok(RuntimeState::Absent),
+            RuntimeState::Active => return Err(AdapterError::Residual),
+            RuntimeState::Unknown => return Err(AdapterError::Unavailable),
+            RuntimeState::Retained | RuntimeState::Terminal => {}
+        }
+        require_stopped(self.host.stop(UnitKind::Mount, &spec))?;
+        match self.settle(job_id, |state| {
+            matches!(state, RuntimeState::Absent | RuntimeState::Terminal)
+        })? {
+            proof @ (RuntimeState::Absent | RuntimeState::Terminal) => Ok(proof),
+            RuntimeState::Retained | RuntimeState::Active => Err(AdapterError::Residual),
+            RuntimeState::Unknown => Err(AdapterError::Unavailable),
+        }
+    }
+}
+
+fn require_stopped(result: Result<UnitState, SystemdError>) -> Result<(), AdapterError> {
+    match result {
+        Ok(UnitState::Inactive | UnitState::Failed) => Ok(()),
+        _ => Err(AdapterError::Unavailable),
     }
 }
 

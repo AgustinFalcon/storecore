@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::journal::DurableBlockReason;
-use crate::state::{JobId, JobState};
+use crate::state::{JobId, JobState, OutputPhase};
 use crate::store::{AdmissionBlock, BrokerStore, StoreError};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -147,10 +147,7 @@ pub fn reconcile(
     })?;
     let mut inventory = BTreeMap::new();
     for observation in observations {
-        if matches!(
-            observation.state(),
-            RuntimeState::Unknown | RuntimeState::Retained
-        ) {
+        if observation.state() == RuntimeState::Unknown {
             return Err(fail_closed(
                 store,
                 DurableBlockReason::ReconciliationUnavailable,
@@ -192,38 +189,7 @@ pub fn reconcile(
             .copied()
             .unwrap_or(RuntimeState::Absent);
         if record.state().expects_runtime() {
-            match observed {
-                RuntimeState::Active => {
-                    terminate_verified(store, adapter, record.job_id())?;
-                    report.terminated += 1;
-                    transition(
-                        store,
-                        record.job_id(),
-                        record.revision(),
-                        JobState::Terminal,
-                        now_ms,
-                    )?;
-                    report.transitioned += 1;
-                }
-                RuntimeState::Terminal => {
-                    transition(
-                        store,
-                        record.job_id(),
-                        record.revision(),
-                        JobState::Terminal,
-                        now_ms,
-                    )?;
-                    report.transitioned += 1;
-                }
-                RuntimeState::Absent => {
-                    record_mismatch(store, &mut report)?;
-                    quarantine(store, record.job_id(), record.revision(), now_ms)?;
-                    report.transitioned += 1;
-                }
-                RuntimeState::Unknown | RuntimeState::Retained => {
-                    unreachable!("unknown and retained observations are rejected at the boundary")
-                }
-            }
+            reconcile_expected(store, adapter, record, observed, now_ms, &mut report)?;
         } else {
             reconcile_non_running(store, adapter, record, observed, now_ms, &mut report)?;
         }
@@ -235,6 +201,60 @@ pub fn reconcile(
     Ok(report.freeze(admission))
 }
 
+fn reconcile_expected(
+    store: &mut BrokerStore,
+    adapter: &mut impl RuntimeAdapter,
+    record: crate::state::JobRecord,
+    observed: RuntimeState,
+    now_ms: u64,
+    report: &mut MutableReport,
+) -> Result<(), ReconcileError> {
+    match observed {
+        RuntimeState::Active => {
+            terminate_verified(store, adapter, record.job_id())?;
+            report.terminated += 1;
+            transition(
+                store,
+                record.job_id(),
+                record.revision(),
+                JobState::Terminal,
+                now_ms,
+            )?;
+            report.transitioned += 1;
+        }
+        RuntimeState::Retained => {
+            terminate_verified(store, adapter, record.job_id())?;
+            transition(
+                store,
+                record.job_id(),
+                record.revision(),
+                JobState::Terminal,
+                now_ms,
+            )?;
+            report.transitioned += 1;
+        }
+        RuntimeState::Terminal => {
+            transition(
+                store,
+                record.job_id(),
+                record.revision(),
+                JobState::Terminal,
+                now_ms,
+            )?;
+            report.transitioned += 1;
+        }
+        RuntimeState::Absent => {
+            record_mismatch(store, report)?;
+            quarantine(store, record.job_id(), record.revision(), now_ms)?;
+            report.transitioned += 1;
+        }
+        RuntimeState::Unknown => {
+            unreachable!("unknown observations are rejected at the boundary")
+        }
+    }
+    Ok(())
+}
+
 fn reconcile_non_running(
     store: &mut BrokerStore,
     adapter: &mut impl RuntimeAdapter,
@@ -243,6 +263,13 @@ fn reconcile_non_running(
     now_ms: u64,
     report: &mut MutableReport,
 ) -> Result<(), ReconcileError> {
+    if record.state() == JobState::Terminal && observed == RuntimeState::Retained {
+        return if record.output_phase() == OutputPhase::Acked {
+            resume_cleanup(store, adapter, record, now_ms, report)
+        } else {
+            Ok(())
+        };
+    }
     let consistent = matches!(
         (record.state(), observed),
         (
@@ -266,6 +293,30 @@ fn reconcile_non_running(
         report.transitioned += 1;
     }
     Ok(())
+}
+
+fn resume_cleanup(
+    store: &mut BrokerStore,
+    adapter: &mut impl RuntimeAdapter,
+    record: crate::state::JobRecord,
+    now_ms: u64,
+    report: &mut MutableReport,
+) -> Result<(), ReconcileError> {
+    match adapter.cleanup(record.job_id()) {
+        Ok(RuntimeState::Absent | RuntimeState::Terminal) => Ok(()),
+        Err(AdapterError::Residual) => {
+            record_mismatch(store, report)?;
+            quarantine(store, record.job_id(), record.revision(), now_ms)?;
+            report.transitioned += 1;
+            Ok(())
+        }
+        _ => Err(fail_closed(
+            store,
+            DurableBlockReason::ReconciliationUnavailable,
+            AdmissionBlock::ReconciliationUnavailable,
+            ReconcileError::CleanupUnverified,
+        )),
+    }
 }
 
 fn terminate_verified(
@@ -727,8 +778,8 @@ mod tests {
             assert_eq!(report.mismatches(), 0);
             assert_eq!(report.terminated(), 0);
             assert_eq!(report.transitioned(), 0);
-            assert!(adapter.terminate_calls.is_empty());
-            assert!(adapter.cleanup_calls.is_empty());
+            assert_eq!(adapter.terminate_calls, Vec::new());
+            assert_eq!(adapter.cleanup_calls, Vec::new());
             assert_eq!(store.record(terminal.job_id()), Ok(terminal));
             assert_eq!(store.usage(), usage);
             assert_eq!(store.admission_status(), AdmissionStatus::Open);
@@ -749,7 +800,7 @@ mod tests {
             let report = reconcile(&mut store, &mut adapter, 9).expect("reconcile");
             assert_eq!(report.status(), ReconcileStatus::Clean);
             assert_eq!(adapter.cleanup_calls, vec![terminal.job_id()]);
-            assert!(adapter.terminate_calls.is_empty());
+            assert_eq!(adapter.terminate_calls, Vec::new());
             assert_eq!(store.record(terminal.job_id()), Ok(terminal));
             assert_eq!(store.usage(), usage);
             assert_eq!(store.admission_status(), AdmissionStatus::Open);
@@ -765,7 +816,7 @@ mod tests {
         let mut store = fixture.pending_store();
         let mut adapter = FakeAdapter::with(terminal.job_id(), RuntimeState::Retained)
             .cleaning(terminal.job_id(), Err(AdapterError::Residual));
-        let report = reconcile(&mut store, &mut adapter, 9).expect("reconcile");
+        let report = reconcile(&mut store, &mut adapter, 30).expect("reconcile");
         assert_eq!(report.status(), ReconcileStatus::AdmissionBlocked);
         assert_eq!(report.mismatches(), 1);
         assert_eq!(report.transitioned(), 1);
@@ -812,8 +863,8 @@ mod tests {
             let mut adapter = FakeAdapter::with(terminal.job_id(), observed);
             let report = reconcile(&mut store, &mut adapter, 9).expect("reconcile");
             assert_eq!(report.status(), ReconcileStatus::Clean);
-            assert!(adapter.cleanup_calls.is_empty());
-            assert!(adapter.terminate_calls.is_empty());
+            assert_eq!(adapter.cleanup_calls, Vec::new());
+            assert_eq!(adapter.terminate_calls, Vec::new());
             assert_eq!(store.record(terminal.job_id()), Ok(terminal));
         }
     }
@@ -833,7 +884,7 @@ mod tests {
             assert_eq!(report.terminated(), 0);
             assert_eq!(report.transitioned(), 1);
             assert_eq!(adapter.terminate_calls, vec![job.job_id()]);
-            assert!(adapter.cleanup_calls.is_empty());
+            assert_eq!(adapter.cleanup_calls, Vec::new());
             let record = store.record(job.job_id()).expect("record");
             assert_eq!(record.state(), JobState::Terminal);
             assert_eq!(record.output_phase(), OutputPhase::None);
@@ -877,8 +928,8 @@ mod tests {
             let report = reconcile(&mut store, &mut adapter, 9).expect("reconcile");
             assert_eq!(report.status(), ReconcileStatus::AdmissionBlocked);
             assert_eq!(report.mismatches(), 1);
-            assert!(adapter.terminate_calls.is_empty());
-            assert!(adapter.cleanup_calls.is_empty());
+            assert_eq!(adapter.terminate_calls, Vec::new());
+            assert_eq!(adapter.cleanup_calls, Vec::new());
             assert_eq!(
                 store.record(job.job_id()).expect("record").state(),
                 JobState::Quarantined
@@ -900,8 +951,8 @@ mod tests {
         let report = reconcile(&mut store, &mut adapter, 1).expect("reconcile");
         assert_eq!(report.status(), ReconcileStatus::AdmissionBlocked);
         assert_eq!(report.mismatches(), 1);
-        assert!(adapter.terminate_calls.is_empty());
-        assert!(adapter.cleanup_calls.is_empty());
+        assert_eq!(adapter.terminate_calls, Vec::new());
+        assert_eq!(adapter.cleanup_calls, Vec::new());
     }
 
     #[test]
