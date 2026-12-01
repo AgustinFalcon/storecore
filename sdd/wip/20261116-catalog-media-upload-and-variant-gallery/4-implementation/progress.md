@@ -22,7 +22,18 @@
   escribe el worker, no definía el estado tras claim/ACK ni la razón de
   admisión para ACK perdido, y no ataba verificación y lectura a un único
   descriptor ni exigía boot-id; el slice A omitía familia de sockets y
-  namespaces. Se corrigió el plan y se re-gatea el nuevo head.
+  namespaces. Se corrigió el plan (head `4e04806a`, Verify `46538919309`
+  7/7). Esa revisión se llevó por error al árbol los recibos
+  `CHANGES_REQUIRED` de `a9aaae36`; quedan preservados como
+  `sdd/reviews/20261130-sol-pr501-{architecture,security}-a9aaae36-superseded.md`
+  y no cuentan como aprobación.
+- Las re-reviews de `4e04806a` volvieron a pedir cambios: la fase de
+  claim/ACK no tenía codificación durable posible sin una variante nueva de
+  `JobState`, `AckLost` no era una razón durable del gate, el modo del
+  archivo del worker y el caso de reemplazo de ruta eran ambiguos, la copia
+  root `0444` no estaba atada a los descriptores origen/destino, el claim no
+  era de un solo uso y el slice C aceptaba configuración con permisos de
+  grupo. El plan se reescribió de nuevo y se re-gatea el nuevo head.
 
 ## 2026-11-30 — persist reviews PR #490, MEDIA-NORMALIZE-004 sigue abierto
 

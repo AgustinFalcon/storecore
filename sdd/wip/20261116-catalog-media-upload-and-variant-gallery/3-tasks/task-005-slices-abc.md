@@ -62,68 +62,124 @@ job `media-broker-pid1`.
 
 ### Slice B — `ClaimOutput`/`AckOutput` en el broker (fakes de systemd)
 
-Alcance: handlers Rust con CAS de revisión y matriz por estado, sin nuevas
+Alcance: handlers Rust con CAS durable y matriz por estado, sin nuevas
 variantes de `JobState` (el conjunto está congelado por el ADR; `Terminal`
-sólo transiciona a `Quarantined`). Un claim exitoso y su ACK dejan el job en
-`Terminal`; el claim y el ACK se registran junto a ese estado (journal), no
-como un estado nuevo.
+sólo transiciona a `Quarantined`, y `JobState::allows` rechaza
+`Terminal -> Terminal`).
 
-- Sólo un job `Terminal` puede reclamarse. El claim y el ACK exigen el mismo
-  principal y boot-id además de la revisión; un boot-id distinto se rechaza
-  igual que una revisión vieja (el CAS de `store.rs` ya lo hace y los handlers
-  deben conservarlo).
-- Verificación del artefacto sin TOCTOU: rutas derivadas sólo por el broker
-  desde el job; un único `open` con `O_NOFOLLOW`, luego `fstat` y lectura/digest
-  sobre ese mismo descriptor. Se rechazan symlink, directorio, device, fifo y
-  todo archivo no regular, `nlink != 1`, tamaño sobre el límite o distinto del
-  declarado, y digest distinto. El dueño esperado de `output.bin` y `result.bin`
-  es el UID del worker ya ligado al job (los escribe el worker, como prueba el
-  harness PID 1), nunca root ni un valor del cliente.
-- El contrato con el cliente Kotlin (`MediaBrokerArtifactProof`) exige dueño
-  root y modo `0444`. Por eso el claim no entrega el archivo del worker: tras
-  verificar el descriptor único, copia con límite a un inode nuevo
-  `CREATE_EXCL` del broker, `0444` root-owned, vuelve a medir, y la prueba que
-  devuelve describe esa copia (dueño 0, modo `0444`, tamaño y digest). El
-  directorio exacto de la copia lo fija 4B-4; este slice lo modela con un
-  almacén fake inyectable.
-- Una discrepancia en el claim (archivo sustituido, truncado, de otro dueño,
-  modo o digest) pone el job en `Quarantined` **y** cierra la admisión global
-  (`quarantine_and_latch`), no sólo el job.
-- ACK: sólo es válido tras un claim del mismo principal, boot-id y revisión. Un
-  ACK duplicado, viejo o de otro principal se rechaza sin cerrar admisión. Un ACK
-  perdido (evidencia de cliente muerto, modelada por una función explícita de
-  reconciliación sin TTL en este slice) retiene el job y cierra admisión con un
-  `AdmissionBlock` nuevo y exclusivo (`AckLost`), distinto de
-  `ReconciliationMismatch`.
+Registro durable de claim/ACK. El journal pasa a `VERSION = 2` con una fase de
+salida cerrada `OutputPhase { None, Claimed, Acked }` en un byte que hoy es
+reservado. Reglas: un registro v1 se carga como `None`; un valor de fase
+desconocido, o un byte reservado restante distinto de cero, falla como
+`InvalidReservedBytes`; las fases son monótonas (`None -> Claimed -> Acked`) y
+sólo avanzan con un CAS nuevo que conserva el estado `Terminal`, incrementa la
+revisión y mantiene el principal y el boot-id; cualquier otra combinación
+(`Claimed` sobre un job no `Terminal`, retroceso, salto) es
+`InvalidTransition`. El cambio se escribe con el mismo patrón
+fsync/rename/dir-fsync del journal y no usa archivos laterales (un archivo
+extra rompería `BrokerStore::open` con `UnexpectedEntry`). La fase sobrevive al
+reinicio.
+
+- Sólo un job `Terminal` en fase `None` puede reclamarse. El claim y el ACK
+  exigen el mismo principal, boot-id y revisión; un boot-id distinto se rechaza
+  igual que una revisión vieja. El claim es de un solo uso: un segundo claim, o
+  un claim tras el ACK, se rechaza sin nueva prueba y sin cerrar admisión.
+- Verificación sin TOCTOU: rutas derivadas sólo por el broker desde el job
+  (nunca del cliente) y resueltas con `openat` desde un directorio ya abierto;
+  un único `open` con `O_NOFOLLOW` por archivo, luego `fstat` y lectura/digest
+  sobre ese mismo descriptor. Se rechazan symlink, directorio, device, fifo,
+  socket y todo archivo no regular, `nlink != 1`, tamaño sobre el límite o
+  distinto del declarado, y digest distinto. El dueño esperado de `output.bin`
+  y `result.bin` es el UID del worker ya ligado al job (los escribe el worker,
+  como prueba el harness PID 1), nunca root ni un valor del cliente. Del modo
+  del archivo del worker sólo se exige que no tenga escritura de grupo/otros
+  ni setuid, setgid o sticky; el slice no exige `0444` sobre el original. El
+  contenido de `result.bin` lo interpreta 4B-4.
+- Copia para el contrato Kotlin (`MediaBrokerArtifactProof` exige dueño root y
+  modo `0444`). El claim no entrega el archivo del worker. Los bytes salen del
+  descriptor ya verificado; el destino se crea con `O_CREAT|O_EXCL|O_NOFOLLOW`
+  vía `openat` en un directorio del broker, modo `0444`, dueño root, se
+  sincroniza y se vuelve a medir con `fstat` más una segunda lectura de ese
+  descriptor de destino (no con una nueva resolución de ruta). El tamaño y el
+  digest medidos deben ser iguales a los del descriptor origen; una copia
+  corta, un cambio de tamaño o de metadata durante la copia, o cualquier
+  diferencia, no devuelve prueba. La prueba describe la copia (dueño 0, modo
+  `0444`, tamaño y digest); sus demás campos y la ubicación definitiva de la
+  copia los fija 4B-4. El almacén de copia es un fake inyectable cuya API
+  recibe descriptores de directorio y nombres, no rutas completas.
+- Orden y fallos: verificar, copiar, volver a medir, persistir la fase
+  `Claimed` y recién entonces devolver la prueba. Si persistir falla, no se
+  devuelve prueba, se cierra admisión (`JournalFailure`) y la copia se retiene
+  como evidencia (no se borra). Una discrepancia en cualquier paso (archivo
+  sustituido, truncado, de otro dueño, modo prohibido, digest o copia
+  divergente) pone el job en `Quarantined` **y** cierra la admisión global de
+  forma durable (`quarantine_and_latch`), sin devolver prueba.
+- ACK: sólo es válido en fase `Claimed` y del mismo principal, boot-id y
+  revisión; deja el job `Terminal` con fase `Acked`. Un ACK duplicado, viejo, de
+  otro principal o boot-id, o sobre un job no reclamado, se rechaza sin cerrar
+  admisión y sin cambiar la fase.
+- ACK perdido: una función explícita de reconciliación (evidencia de cliente
+  muerto; sin TTL en este slice) sobre un job en fase `Claimed` retiene el job
+  y cierra admisión con un motivo durable nuevo y exclusivo `AckLost`:
+  `DurableBlockReason::AckLost` (nuevo valor de cable) que `admission_reason`
+  traduce a `AdmissionBlock::AckLost`. No se guarda como
+  `ReconciliationMismatch`. El gate sobrevive al reinicio: `BrokerStore::open`
+  más `finish_reconciliation` lo restaura y no abre admisión hasta intervención
+  explícita.
 - Sin cleanup real de mounts: sólo la transición, el registro y la retención.
 
 RED primero: claim de job no `Terminal` rechazado; boot-id distinto rechazado;
-output reemplazado por otro inode, symlink, hardlink, no regular, con otro
-dueño o modo, truncado o de otro digest rechazado, job en cuarentena y
-admisión cerrada; un caso que reemplaza la entrada de directorio después del
-primer `fstat` y antes de la lectura y debe fallar por usar el mismo
-descriptor; la prueba devuelta describe una copia root `0444` y nunca el
-archivo del worker; ACK duplicado, con revisión vieja, boot-id o principal
-distinto rechazado sin cerrar admisión; ACK perdido cierra admisión con
-`AckLost`; ningún camino borra evidencia sin ACK.
+segundo claim y claim tras ACK rechazados sin prueba y sin cerrar admisión;
+output de otro inode, symlink, hardlink, no regular, con otro dueño, con
+escritura de grupo/otros o setuid, truncado o de otro digest rechazado, job en
+cuarentena y admisión cerrada de forma durable (se reabre el store y sigue
+cerrada); un caso que reemplaza la entrada de directorio después del primer
+`fstat` y antes de la lectura y verifica que el digest corresponde a los bytes
+previos al reemplazo y que la ruta reemplazada no se leyó, y otro que
+reemplaza el origen tras el digest y antes de la copia con el mismo resultado;
+un caso que reemplaza la ruta de destino antes de la nueva medición y verifica
+que la prueba describe el descriptor medido; copia corta o con digest
+divergente sin prueba; la prueba devuelta describe una copia root `0444` y nunca
+el archivo del worker; falla al persistir `Claimed` sin prueba, con admisión
+cerrada y copia retenida; ACK duplicado, con revisión vieja, boot-id o
+principal distinto, o sin claim, rechazado sin cerrar admisión; reapertura del
+store que todavía ve la fase `Claimed` y rechaza un segundo ACK; registro v1
+cargado como `None`; fase desconocida rechazada; ACK perdido cierra admisión
+con `AckLost`, también tras reabrir el store; ningún camino borra evidencia sin
+ACK.
 
 Fuera: PID 1, D-Bus real, cleanup/unmount tras ACK, TTL, enumeración de
-unidades, wiring Kotlin, ubicación definitiva de la copia (4B-4).
+unidades, wiring Kotlin, campos de la prueba más allá de dueño/modo/tamaño/digest
+y ubicación definitiva de la copia (4B-4).
 
 ### Slice C — esqueleto de daemon
 
 Alcance: un binario de daemon con loader de configuración root-owned (UID/GID
-backend, rutas, límites; rechaza archivo o directorio no root-owned o
-escribible por otros), bind de socket Unix con modo `0600` root-owned,
+backend, rutas, límites), bind de socket Unix con modo `0600` root-owned,
 `SO_PEERCRED` contra el UID/GID de la configuración, rechazo del UID worker y
 despacho sólo de las operaciones cerradas ya definidas en `protocol.rs`.
 Cualquier operación o framing desconocido falla cerrado antes de efectos.
 
-RED primero: configuración no root-owned o con permisos laxos rechazada;
-socket creado con modo y owner distintos de los esperados rechazado; peer con
-UID worker o desconocido recibe `PeerDenied`; opcode desconocido no produce
-efectos. Pruebas con directorios temporales y `socketpair`/socket en tmp como
-`tests/transport.rs`.
+Confianza de la configuración y del socket: el archivo de configuración y cada
+directorio padre se abren con `O_NOFOLLOW` (`openat` desde un directorio ya
+verificado), deben ser regulares/directorios, dueño root, sin ningún bit de
+permiso de grupo ni de otros (no sólo escritura de otros), igual que el
+journal (que ya rechaza cualquier bit de grupo/otros). El directorio del
+socket cumple la misma regla antes del bind. El socket se crea bajo una
+`umask` restrictiva dentro de ese directorio privado y, tras el bind, se
+verifica con `fstatat` sin seguir symlinks que es un socket de dueño root y
+modo `0600`; si no, el daemon no arranca. Un `chmod` o reemplazo posterior de
+la ruta no relaja la autenticación: cada conexión se autentica por
+`SO_PEERCRED` contra la configuración, nunca por permisos de la ruta.
+
+RED primero: configuración o directorio padre con dueño distinto de root, con
+cualquier bit de grupo/otros (incluido `0660`), symlink o no regular
+rechazado; directorio del socket laxo rechazado; socket creado con modo u
+owner distintos de los esperados rechazado y reemplazo de la ruta entre el
+bind y la verificación detectado; peer con UID worker o desconocido recibe
+`PeerDenied`; una configuración que nombra el UID del worker como backend es
+rechazada; opcode desconocido no produce efectos. Pruebas con directorios
+temporales y `socketpair`/socket en tmp como `tests/transport.rs`.
 
 Fuera: helper cliente `storecore-media-broker-client`, unit systemd de
 instalación, runtime adapter de producción, `Ready`.
