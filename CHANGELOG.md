@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- Show the authenticated customer's private, read-only points wallet summary in checkout, with strict wire translation and session fencing ([#536](https://github.com/AgustinFalcon/storecore/issues/536)).
+
 ## Unreleased — 2026-10-06
 
 - Una única entrada visual `/login` para CUSTOMER y USER, preservando realms,

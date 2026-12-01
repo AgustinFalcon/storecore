@@ -50,11 +50,17 @@ export class LoyaltyRecoveryState {
   static readonly Missing = new LoyaltyRecoveryState('Comprobante no disponible. El comando puede haberse aplicado; conservamos el mismo intento.', true);
   static readonly Corrupt = new LoyaltyRecoveryState('Evidencia no disponible. No se puede iniciar otro comando.', true);
 }
-export interface LoyaltyWallet { readonly walletId: string; readonly revision: string; readonly availablePoints: string; }
+export interface LoyaltyWallet {
+  readonly walletId: string; readonly revision: string; readonly availablePoints: string;
+  readonly heldPoints: string; readonly recoveryPendingPoints: string;
+  readonly nextExpiryAt: string | null; readonly nextExpiryPoints: string;
+}
 export function walletFromWire(raw: unknown): LoyaltyWallet | null {
   if (!exact(raw, 'walletId,revision,policyVersion,availablePoints,heldPoints,recoveryPendingPoints,nextExpiryAt,nextExpiryPoints') || !decimal(raw['walletId'], true) || raw['policyVersion'] !== 'loyalty-policy-v1' || !['revision','availablePoints','heldPoints','recoveryPendingPoints','nextExpiryPoints'].every(key => decimal(raw[key])) || !(raw['nextExpiryAt'] === null || instant(raw['nextExpiryAt']))) return null;
   if (raw['recoveryPendingPoints'] !== '0' || BigInt(raw['nextExpiryPoints'] as string) > BigInt(raw['availablePoints'] as string) || (raw['nextExpiryAt'] === null) !== (raw['nextExpiryPoints'] === '0')) return null;
-  return Object.freeze({ walletId: raw['walletId'], revision: raw['revision'] as string, availablePoints: raw['availablePoints'] as string });
+  return Object.freeze({ walletId: raw['walletId'], revision: raw['revision'] as string, availablePoints: raw['availablePoints'] as string,
+    heldPoints: raw['heldPoints'] as string, recoveryPendingPoints: raw['recoveryPendingPoints'] as string,
+    nextExpiryAt: raw['nextExpiryAt'] as string | null, nextExpiryPoints: raw['nextExpiryPoints'] as string });
 }
 export class LoyaltyReservation {
   static readonly Unknown = new LoyaltyReservation(false, '', '', ReservationState.Unknown, '', null);

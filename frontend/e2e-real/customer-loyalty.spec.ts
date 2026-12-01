@@ -193,12 +193,18 @@ test('D3 lost quote recovers its private receipt on reload without issuing a sec
 
 test('D3 a late real wallet response after logout cannot start a reservation or restore the old context', async ({ page }) => {
   const seeded = await fixture(page);
+  // The informational checkout wallet has its own GET. Wait for it to settle so
+  // this interception holds the quote's wallet read, not the display snapshot.
+  await expect(page.getByRole('region', { name: 'Tu saldo de puntos' })).toContainText('Disponibles');
   let release!: () => void, observed!: () => void;
   const held = new Promise<void>(resolve => { release = resolve; });
   const received = new Promise<void>(resolve => { observed = resolve; });
   let posts = 0;
+  let intercepted = false;
   page.on('request', request => { if (isPost(request, quotePath)) posts++; });
   await page.route('**/api/v1/customer/loyalty', async route => {
+    if (intercepted) return route.continue();
+    intercepted = true;
     const response = await route.fetch(); expect(response.status()).toBe(200); observed(); await held;
     await route.fulfill({ response }).catch(() => { /* Logout cancelled the obsolete browser request. */ });
   });
