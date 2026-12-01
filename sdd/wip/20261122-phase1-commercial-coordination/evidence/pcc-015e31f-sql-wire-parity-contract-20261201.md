@@ -32,10 +32,19 @@ STATUS are outside Phase 1 edits.
 ## Proposed SQL signatures and failure boundary
 
 Candidate forward migration:
-`backend/src/main/resources/db/migration/V54__loyalty_bound_terminal_wire_parity.sql`.
+`backend/src/main/resources/db/migration/V55__loyalty_bound_terminal_wire_parity.sql`.
 V53 is absent from exact base `0342c208` and the local migration directory.
 Recheck current remote HEAD and migration versions immediately before GREEN;
 the number is conditional, never reserved by this document. Phase 1 adds no V53.
+
+## Current migration allocation (2026-12-01)
+
+The historical baseline above records the original RED cut. On current master,
+V53 is published terminal reconciliation and V54 is the published terminal
+authority guard from PR #526. Both stay byte-for-byte unchanged. The E31F pure
+wire helpers therefore take the next forward version, V55. Any operational
+E32/E33 body must use a later version and recheck the migration directory at
+its own implementation gate.
 
 ```sql
 public.loyalty_terminal_frame_hash_v1(p_fields TEXT[]) RETURNS TEXT

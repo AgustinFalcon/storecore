@@ -45,12 +45,12 @@ class LoyaltyBoundTerminalContractMigrationTest {
         migration(pg, "52").validate()
         assertEquals(0, migration(pg, "52").migrate().migrationsExecuted)
         // E31F must also preserve these real V51 scaffold receipts through the pure forward migration.
-        assertEquals("54", migration(pg, "54").migrate().targetSchemaVersion.toString())
-        assertEquals(before, rows(db), "V54 must not adopt or rewrite V51 receipts or evidence")
+        assertEquals("55", migration(pg, "55").migrate().targetSchemaVersion.toString())
+        assertEquals(before, rows(db), "V55 must not adopt or rewrite V51 receipts or evidence")
         assertEquals(oldDefinition, db.queryForMap("SELECT pg_get_functiondef(oid) definition,proconfig::text config,proacl::text acl FROM pg_proc WHERE oid='public.loyalty_terminal_settle(uuid,bigint)'::regprocedure"))
         assertDormant(db, legacyRequest = snapshot)
         assertEquals(before, rows(db))
-        migration(pg, "54").validate()
+        migration(pg, "55").validate()
     }
 
     private fun assertDormant(db: JdbcTemplate, legacyRequest: String = "{}") {
@@ -99,7 +99,7 @@ class LoyaltyBoundTerminalContractMigrationTest {
         db.queryForList("SELECT tablename FROM pg_catalog.pg_tables WHERE schemaname='public' AND starts_with(tablename,'loyalty_') ORDER BY tablename", String::class.java)
             .associateWith { table ->
                 require(table.matches(Regex("[a-z_]+")))
-                // V53 adds contract_generation (default V51_SCAFFOLD, checked); exclude it so V51 snapshots stay comparable across V53/V54.
+                // V53 adds contract_generation (default V51_SCAFFOLD, checked); exclude it so V51 snapshots stay comparable across V53/V55.
                 db.queryForList("SELECT (to_jsonb(t) - 'contract_generation')::text FROM public.\"$table\" t ORDER BY (to_jsonb(t) - 'contract_generation')::text", String::class.java)
             }
 

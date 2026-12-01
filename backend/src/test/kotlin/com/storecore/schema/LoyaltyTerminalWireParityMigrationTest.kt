@@ -109,7 +109,7 @@ class LoyaltyTerminalWireParityMigrationTest {
     }
 
     private fun assertPublishedBlobs() {
-        // Independent Git blob identities from exact pre-V53 master a846da7 (canonical LF checkout bytes).
+        // Published Git blob identities (canonical LF checkout bytes); V53/V54 are from master 1d61c03.
         val expected = mapOf(
             "V41__loyalty_wallet_ledger.sql" to "44015345505cbc224f282365823143c854e41445",
             "V42__loyalty_reservation_evidence.sql" to "81f15b88d61ba989f1381170a0e8fae25db5e16d",
@@ -122,7 +122,9 @@ class LoyaltyTerminalWireParityMigrationTest {
             "V49__loyalty_terminal_settlement_alignment.sql" to "65c1efeb0868cb2dd68ccff262fd4cac7aa1b6bd",
             "V50__loyalty_unbound_earning_projection.sql" to "f2eb386a738ac7cdd67ad0c32a7e3e6ae0ed7576",
             "V51__loyalty_bound_terminal_settlement.sql" to "5f863840123abbe47b17fdcbd7a9d62207eb378d",
-            "V52__loyalty_bound_terminal_inert_entrypoint.sql" to "96b3746fdbd20d047dd5f53e2d1347b385b8092f")
+            "V52__loyalty_bound_terminal_inert_entrypoint.sql" to "96b3746fdbd20d047dd5f53e2d1347b385b8092f",
+            "V53__loyalty_terminal_reconciliation.sql" to "d528881d1aadb95457b41837c0b9e188e7f22b61",
+            "V54__loyalty_terminal_authority_guards.sql" to "0c23cd89f34eee0c944233ae092dda2aed9f6062")
         for ((file, hash) in expected) {
             val bytes = javaClass.getResource("/db/migration/$file")!!.readText().replace("\r\n", "\n").toByteArray(Charsets.UTF_8)
             val digest = MessageDigest.getInstance("SHA-1")

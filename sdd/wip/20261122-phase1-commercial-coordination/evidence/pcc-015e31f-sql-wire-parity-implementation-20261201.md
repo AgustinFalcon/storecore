@@ -13,7 +13,20 @@ or shared STATUS path is changed.
 ## Delivered behavior
 
 The only production change is forward
-`V54__loyalty_bound_terminal_wire_parity.sql`.
+`V55__loyalty_bound_terminal_wire_parity.sql`.
+
+### Reconciliation with published V53/V54 (2026-12-01)
+
+PR #526 published `V54__loyalty_terminal_authority_guards.sql` after the
+original E31F branch was cut. The combined tree retains that published V54
+byte-for-byte and moves only the unpublished wire-helper migration to V55.
+The regression test pins the published V53 and V54 Git blob identities and
+keeps V54's unpaid/wallet authority probes. The focused PostgreSQL 16.14
+migration run applied V53, V54, V55 in order and passed 6 tests with zero
+failures, errors or skips (`mvn -B -Dtest=LoyaltyTerminalWireParityMigrationTest,LoyaltyTerminalReconciliationMigrationTest,LoyaltyBoundTerminalContractMigrationTest,LoyaltyBoundTerminalSettlementSchemaTest test`, completed 2026-12-01 13:25:37 -03:00). The new blob assertions were added during this run and require a fresh run before final gate closure.
+
+This does not approve E31/E3, operational settlement, or activation. Exact-head
+independent reviews, the complete backend suite and hosted Verify remain gates.
 It adds the eight frozen signatures and five owner-only internal helpers:
 ISO parsing, exact field-set checking, closed scalar translation, typed field
 checking and positional row encoding. All thirteen functions are SECURITY

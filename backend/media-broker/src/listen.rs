@@ -170,7 +170,8 @@ fn from_config(error: ConfigError) -> ListenError {
         | ConfigError::Parse
         | ConfigError::RootIdentity
         | ConfigError::WorkerIsBackend
-        | ConfigError::Limits => ListenError::Unavailable,
+        | ConfigError::Limits
+        | ConfigError::Runtime(_) => ListenError::Unavailable,
     }
 }
 
@@ -179,6 +180,11 @@ fn with_umask<T>(
     body: impl FnOnce() -> Result<T, ListenError>,
 ) -> Result<T, ListenError> {
     static LOCK: Mutex<()> = Mutex::new(());
+    #[cfg(test)]
+    assert!(
+        tests::in_isolated_process(),
+        "umask is process-wide: run this test through isolated_test! so it cannot strip the modes of tests running beside it"
+    );
     let _guard = LOCK.lock().unwrap_or_else(PoisonError::into_inner);
     let previous = umask(Mode::from_bits_truncate(mask));
     let restore = RestoreUmask(previous);
@@ -204,9 +210,48 @@ mod tests {
     use std::fs;
     use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt, symlink};
     use std::path::PathBuf;
+    use std::process::Command;
     use std::sync::atomic::{AtomicU64, Ordering};
 
     static NEXT: AtomicU64 = AtomicU64::new(1);
+
+    const ISOLATED: &str = "STORECORE_MEDIA_BROKER_LISTEN_ISOLATED";
+
+    pub(super) fn in_isolated_process() -> bool {
+        std::env::var_os(ISOLATED).is_some()
+    }
+
+    /// Runs `body` in a re-executed copy of the test binary. Binding changes the
+    /// umask of the whole process, so in the shared test process it would strip
+    /// the modes of any other test creating a file or directory at that moment.
+    fn isolated(name: &str, body: impl FnOnce()) {
+        if in_isolated_process() {
+            body();
+            return;
+        }
+        let output = Command::new(std::env::current_exe().expect("test binary"))
+            .args(["--exact", name, "--test-threads=1"])
+            .env(ISOLATED, "1")
+            .output()
+            .expect("spawn isolated test");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "isolated test {name} failed or matched no test\n{stdout}\n{stderr}"
+        );
+    }
+
+    macro_rules! isolated_test {
+        ($(fn $name:ident() $body:block)+) => {
+            $(
+                #[test]
+                fn $name() {
+                    isolated(concat!("listen::tests::", stringify!($name)), || $body);
+                }
+            )+
+        };
+    }
 
     #[test]
     fn the_daemon_entry_rejects_a_runner_owned_socket_directory() {
@@ -226,7 +271,7 @@ mod tests {
         );
     }
 
-    #[test]
+    isolated_test! {
     fn a_private_directory_binds_a_mode_0600_socket_for_its_owner() {
         let fixture = Fixture::new(0o700);
         bind_with_owner(&fixture.socket, fixture.owner).expect("bind");
@@ -236,7 +281,6 @@ mod tests {
         assert_eq!(metadata.uid(), fixture.owner);
     }
 
-    #[test]
     fn a_socket_whose_mode_or_owner_is_not_the_expected_one_is_rejected() {
         let fixture = Fixture::new(0o700);
         let directory =
@@ -257,7 +301,6 @@ mod tests {
         assert_eq!(confirm_bound(&bound, 0), Err(ListenError::Ownership));
     }
 
-    #[test]
     fn replacing_the_socket_path_between_bind_and_confirm_is_detected() {
         let fixture = Fixture::new(0o700);
         let directory =
@@ -273,7 +316,6 @@ mod tests {
         drop(other);
     }
 
-    #[test]
     fn a_symlink_at_the_socket_name_is_not_followed() {
         let fixture = Fixture::new(0o700);
         let target = fixture.root.join("target");
@@ -286,7 +328,6 @@ mod tests {
         assert_eq!(fs::read(&target).expect("target bytes"), b"keep");
     }
 
-    #[test]
     fn chmod_between_bind_and_confirm_is_rejected() {
         let fixture = Fixture::new(0o700);
         let directory =
@@ -297,6 +338,7 @@ mod tests {
             confirm_bound(&bound, fixture.owner),
             Err(ListenError::Permissions)
         );
+    }
     }
 
     struct Fixture {

@@ -14,11 +14,15 @@ import java.sql.SQLException
 import java.util.UUID
 
 /**
- * PCC-015E3 V53. Each defect is proven on published V52, then required after V53.
+ * PCC-015E3 V53/V54. Each defect is proven on its published predecessor.
  * The V49 stub and the V52 inert v1 body stay untouched, and E2 stays unactivated.
  */
 class LoyaltyTerminalReconciliationMigrationTest {
     private class Bound(val order: Long, val payment: Long, val reservation: UUID, val wallet: Long, val lot: Long, val customer: Long)
+    private enum class TerminalAuthority(val wire: String, val confirmedPaidMinor: Long) {
+        ACCREDITED("ACCREDITED", 8941003),
+        VERIFIED_UNPAID("VERIFIED_UNPAID", 0),
+    }
 
     @Test fun `V53 labels V51 scaffolds and closes the remaining reconciliation gaps`() {
         PostgreSQLContainer<Nothing>("postgres:16-alpine").use { pg ->
@@ -45,7 +49,7 @@ class LoyaltyTerminalReconciliationMigrationTest {
             witness(db, expiring, unpaidApplication(db, expiring), EXPIRES)
             assertEquals("23514", sqlState { expire(db, expiring, EXPIRES, expiring.reservation, expiring.lot) })
 
-            assertEquals("54", migration().migrate().targetSchemaVersion.toString())
+            assertEquals("53", migration("53").migrate().targetSchemaVersion.toString())
             assertEquals(4, columns(db))
             assertEquals("23514", sqlState { markOperational(db) })
             assertTrue(scaffoldDefault(db).contains("V51_SCAFFOLD"))
@@ -70,6 +74,40 @@ class LoyaltyTerminalReconciliationMigrationTest {
             assertEquals("23514", (borrowed.mostSpecificCause as SQLException).sqlState)
             assertTrue(borrowed.mostSpecificCause.message!!.contains("fractional"))
             assertTrue(expire(db, due, EXPIRES, due.reservation, due.lot) > 0)
+
+            // Published V53 accepted an unpaid witness for REDEEM and required
+            // every fractional EXPIRE lot to be a reservation allocation.
+            migration("54").migrate()
+            assertEquals("54", db.queryForObject("SELECT max(version::int)::text FROM flyway_schema_history WHERE success", String::class.java))
+            val unpaidRedeem = bound(db)
+            terminalWitness(db, unpaidRedeem, unpaidApplication(db, unpaidRedeem), TerminalAuthority.VERIFIED_UNPAID, FRACTIONAL)
+            assertEquals("23514", sqlState { redeem(db, unpaidRedeem, FRACTIONAL) })
+            val wholeSecondUnpaidRedeem = bound(db)
+            terminalWitness(db, wholeSecondUnpaidRedeem, unpaidApplication(db, wholeSecondUnpaidRedeem), TerminalAuthority.VERIFIED_UNPAID, WHOLE_SECOND)
+            assertEquals("23514", sqlState { redeem(db, wholeSecondUnpaidRedeem, WHOLE_SECOND) })
+            val accreditedRedeem = bound(db)
+            terminalWitness(db, accreditedRedeem, accreditedApplication(db, accreditedRedeem), TerminalAuthority.ACCREDITED, FRACTIONAL)
+            assertTrue(redeem(db, accreditedRedeem, FRACTIONAL) > 0)
+            val accreditedExpiry = bound(db)
+            terminalWitness(db, accreditedExpiry, accreditedApplication(db, accreditedExpiry), TerminalAuthority.ACCREDITED, EXPIRES)
+            val dueFreeLot = extraLot(db, accreditedExpiry)
+            assertTrue(expireFree(db, accreditedExpiry, EXPIRES, dueFreeLot) > 0)
+            val futureExpiry = bound(db)
+            terminalWitness(db, futureExpiry, accreditedApplication(db, futureExpiry), TerminalAuthority.ACCREDITED, EXPIRES)
+            val futureFreeLot = extraLot(db, futureExpiry, "2027-11-26T00:00:00Z")
+            assertEquals("23514", sqlState { expireFree(db, futureExpiry, EXPIRES, futureFreeLot) })
+            val foreignExpiry = bound(db)
+            terminalWitness(db, foreignExpiry, accreditedApplication(db, foreignExpiry), TerminalAuthority.ACCREDITED, EXPIRES)
+            val foreign = bound(db)
+            assertEquals("23514", sqlState { expireFree(db, foreignExpiry, EXPIRES, foreign.lot) })
+            val borrowedAuthority = bound(db)
+            terminalWitness(db, borrowedAuthority, accreditedApplication(db, borrowedAuthority), TerminalAuthority.ACCREDITED, EXPIRES)
+            val foreignWallet = bound(db)
+            assertEquals("23514", sqlState { expireWithBorrowedAuthority(db, borrowedAuthority, foreignWallet, EXPIRES) })
+            val unpaidExpiry = bound(db)
+            terminalWitness(db, unpaidExpiry, unpaidApplication(db, unpaidExpiry), TerminalAuthority.VERIFIED_UNPAID, EXPIRES)
+            assertTrue(expire(db, unpaidExpiry, EXPIRES, unpaidExpiry.reservation, unpaidExpiry.lot) > 0)
+            assertEquals("55", migration().migrate().targetSchemaVersion.toString())
             dormant(db)
             migration().validate()
         }
@@ -130,6 +168,22 @@ class LoyaltyTerminalReconciliationMigrationTest {
         )!!
     }
 
+    private fun accreditedApplication(db: JdbcTemplate, bound: Bound): Long {
+        val provider = UUID.randomUUID().toString()
+        val attempt = db.queryForObject(
+            "INSERT INTO mp_checkout_attempts(order_id,payment_id,attempt_no,external_reference,idempotency_key,request_hash,amount,currency,snapshot,provider_order_id,state) VALUES (?,?,(SELECT coalesce(max(attempt_no),0)+1 FROM mp_checkout_attempts WHERE order_id=?),?,?,?,89410.03,'ARS','{}',?,'ACCREDITED') RETURNING id",
+            Long::class.java, bound.order, bound.payment, bound.order, UUID.randomUUID().toString(), UUID.randomUUID(), "c".repeat(64), provider,
+        )!!
+        val inbox = db.queryForObject(
+            "INSERT INTO mp_order_notification_inbox(raw_topic,query_data_id,provider_order_id_candidate,x_request_id,signature_version,signature_result,envelope_redacted,disposition) VALUES ('order',?,?,?,'v1','ACCEPTED','{}','PROCESSABLE') RETURNING id",
+            Long::class.java, provider, provider, UUID.randomUUID().toString(),
+        )!!
+        return db.queryForObject(
+            "INSERT INTO mp_order_commercial_applications(inbox_id,attempt_id,order_id,provider_order_id,transition,confirmed_amount,confirmed_currency,applied_at) VALUES (?,?,?,?,'PAYMENT_ACCREDITED',89410.03,'ARS','2026-11-28T00:00:00Z') RETURNING id",
+            Long::class.java, inbox, attempt, bound.order, provider,
+        )!!
+    }
+
     private fun fence(db: JdbcTemplate, bound: Bound, application: Long) =
         db.update("INSERT INTO loyalty_unpaid_retry_fences(order_id,reservation_id,application_id) VALUES (?,?,?)", bound.order, bound.reservation, application)
 
@@ -147,22 +201,29 @@ class LoyaltyTerminalReconciliationMigrationTest {
         return db.update("INSERT INTO loyalty_source_applications(id,wallet_id,source_type,source_id,policy_version,points,accepted_at) VALUES (?,?,'PAYMENT_ACCREDITATION',?,'loyalty-policy-v1',1,'2026-11-28T00:00:00Z')", source, wallet, order.toString())
     }
 
-    private fun witness(db: JdbcTemplate, bound: Bound, application: Long, observedAt: String) = inTx(db) { tx ->
-        tx.execute("SET LOCAL session_replication_role='replica'")
+    private fun witness(db: JdbcTemplate, bound: Bound, application: Long, observedAt: String) =
+        terminalWitness(db, bound, application, TerminalAuthority.VERIFIED_UNPAID, observedAt)
+
+    private fun terminalWitness(db: JdbcTemplate, bound: Bound, application: Long, authority: TerminalAuthority, observedAt: String) = inTx(db) { tx ->
+        val witness = UUID.randomUUID()
         tx.update(
-            "INSERT INTO loyalty_terminal_authority_witnesses(id,authority,application_id,order_id,customer_id,payment_id,attempt_id,inbox_id,provider_order_id,transition,currency,order_total_minor,confirmed_paid_minor,applied_at,observed_at,evidence_hash) SELECT ?,'VERIFIED_UNPAID',a.id,a.order_id,?,?,a.attempt_id,a.inbox_id,a.provider_order_id,a.transition,'ARS',8941003,0,a.applied_at,?::timestamptz,? FROM mp_order_commercial_applications a WHERE a.id=?",
-            UUID.randomUUID(), bound.customer, bound.payment, observedAt, "d".repeat(64), application,
+            "INSERT INTO loyalty_terminal_authority_witnesses(id,authority,application_id,order_id,customer_id,payment_id,attempt_id,inbox_id,provider_order_id,transition,currency,order_total_minor,confirmed_paid_minor,applied_at,observed_at,evidence_hash) SELECT ?,?,a.id,a.order_id,?,?,a.attempt_id,a.inbox_id,a.provider_order_id,a.transition,'ARS',8941003,?,a.applied_at,?::timestamptz,? FROM mp_order_commercial_applications a WHERE a.id=?",
+            witness, authority.wire, bound.customer, bound.payment, authority.confirmedPaidMinor, observedAt, "d".repeat(64), application,
+        )
+        tx.update(
+            "INSERT INTO loyalty_terminal_authority_attempts(witness_id,order_id,attempt_id,payment_id) SELECT ?,a.order_id,a.attempt_id,? FROM mp_order_commercial_applications a WHERE a.id=?",
+            witness, bound.payment, application,
         )
     }
 
-    private fun extraLot(db: JdbcTemplate, bound: Bound): Long {
+    private fun extraLot(db: JdbcTemplate, bound: Bound, acceptedAt: String = "2026-11-26T00:00:00Z"): Long {
         var lot = 0L
         inTx(db) { tx ->
             val source = UUID.randomUUID()
-            tx.update("INSERT INTO loyalty_source_applications(id,wallet_id,source_type,source_id,policy_version,points,accepted_at) VALUES (?,?,'ADMIN_ADJUSTMENT',?,'loyalty-policy-v1',600,'2026-11-26T00:00:00Z')", source, bound.wallet, source.toString())
-            val ledger = tx.queryForObject("INSERT INTO loyalty_ledger(wallet_id,source_application_id,movement,direction,points,recorded_at) VALUES (?,?,'MANUAL_ADJUSTMENT','CREDIT',600,'2026-11-26T00:00:00Z') RETURNING id", Long::class.java, bound.wallet, source)!!
-            lot = tx.queryForObject("INSERT INTO loyalty_lots(wallet_id,ledger_id,issued,accepted_at,expires_at) VALUES (?,?,600,'2026-11-26T00:00:00Z','2027-11-26T00:00:00Z') RETURNING id", Long::class.java, bound.wallet, ledger)!!
-            tx.update("INSERT INTO loyalty_allocation_events(id,wallet_id,lot_id,ledger_id,kind,points,recorded_at) VALUES (?,?,?,?,'ISSUE',600,'2026-11-26T00:00:00Z')", UUID.randomUUID(), bound.wallet, lot, ledger)
+            tx.update("INSERT INTO loyalty_source_applications(id,wallet_id,source_type,source_id,policy_version,points,accepted_at) VALUES (?,?,'ADMIN_ADJUSTMENT',?,'loyalty-policy-v1',600,?::timestamptz)", source, bound.wallet, source.toString(), acceptedAt)
+            val ledger = tx.queryForObject("INSERT INTO loyalty_ledger(wallet_id,source_application_id,movement,direction,points,recorded_at) VALUES (?,?,'MANUAL_ADJUSTMENT','CREDIT',600,?::timestamptz) RETURNING id", Long::class.java, bound.wallet, source, acceptedAt)!!
+            lot = tx.queryForObject("INSERT INTO loyalty_lots(wallet_id,ledger_id,issued,accepted_at,expires_at) VALUES (?,?,600,?::timestamptz,?::timestamptz+interval '31536000 seconds') RETURNING id", Long::class.java, bound.wallet, ledger, acceptedAt, acceptedAt)!!
+            tx.update("INSERT INTO loyalty_allocation_events(id,wallet_id,lot_id,ledger_id,kind,points,recorded_at) VALUES (?,?,?,?,'ISSUE',600,?::timestamptz)", UUID.randomUUID(), bound.wallet, lot, ledger, acceptedAt)
             tx.update("INSERT INTO loyalty_lot_partitions(lot_id,wallet_id,issued,free,held,redeemed,expired,reversed) VALUES (?,?,600,600,0,0,0,0)", lot, bound.wallet)
         }
         return lot
@@ -176,6 +237,44 @@ class LoyaltyTerminalReconciliationMigrationTest {
         tx.update("INSERT INTO loyalty_source_applications(id,wallet_id,source_type,source_id,policy_version,points,accepted_at) VALUES (?,?,'EXPIRY',?,'loyalty-policy-v1',600,'2027-11-26T00:00:00Z')", source, bound.wallet, reservation.toString())
         val ledger = tx.queryForObject("INSERT INTO loyalty_ledger(wallet_id,source_application_id,movement,points,recorded_at) VALUES (?,?,'EXPIRE',600,?::timestamptz) RETURNING id", Long::class.java, bound.wallet, source, at)!!
         tx.update("INSERT INTO loyalty_allocation_events(id,wallet_id,lot_id,ledger_id,kind,points,recorded_at) VALUES (?,?,?,?,'EXPIRE',600,?::timestamptz)", UUID.randomUUID(), bound.wallet, lot, ledger, at)
+        1
+    }
+
+    private fun expireFree(db: JdbcTemplate, bound: Bound, at: String, lot: Long): Int = inReturning(db) { tx ->
+        val points = tx.queryForObject("SELECT free FROM loyalty_lot_partitions WHERE lot_id=?", Long::class.java, lot)!!
+        val source = UUID.randomUUID()
+        tx.update(
+            "INSERT INTO loyalty_source_applications(id,wallet_id,source_type,source_id,policy_version,points,accepted_at) VALUES (?,?,'EXPIRY',?,'loyalty-policy-v1',?,date_trunc('second',?::timestamptz))",
+            source, bound.wallet, bound.reservation.toString(), points, at,
+        )
+        val ledger = tx.queryForObject(
+            "INSERT INTO loyalty_ledger(wallet_id,source_application_id,movement,points,recorded_at) VALUES (?,?,'EXPIRE',?,?::timestamptz) RETURNING id",
+            Long::class.java, bound.wallet, source, points, at,
+        )!!
+        tx.update(
+            "INSERT INTO loyalty_allocation_events(id,wallet_id,lot_id,ledger_id,kind,points,recorded_at) VALUES (?,?,?,?,'EXPIRE',?,?::timestamptz)",
+            UUID.randomUUID(), bound.wallet, lot, ledger, points, at,
+        )
+        tx.update("UPDATE loyalty_lot_partitions SET free=0,expired=expired+? WHERE lot_id=?", points, lot)
+        1
+    }
+
+    private fun expireWithBorrowedAuthority(db: JdbcTemplate, authority: Bound, foreign: Bound, at: String): Int = inReturning(db) { tx ->
+        val points = tx.queryForObject("SELECT free FROM loyalty_lot_partitions WHERE lot_id=?", Long::class.java, foreign.lot)!!
+        val source = UUID.randomUUID()
+        tx.update(
+            "INSERT INTO loyalty_source_applications(id,wallet_id,source_type,source_id,policy_version,points,accepted_at) VALUES (?,?,'EXPIRY',?,'loyalty-policy-v1',?,date_trunc('second',?::timestamptz))",
+            source, foreign.wallet, authority.reservation.toString(), points, at,
+        )
+        val ledger = tx.queryForObject(
+            "INSERT INTO loyalty_ledger(wallet_id,source_application_id,movement,points,recorded_at) VALUES (?,?,'EXPIRE',?,?::timestamptz) RETURNING id",
+            Long::class.java, foreign.wallet, source, points, at,
+        )!!
+        tx.update(
+            "INSERT INTO loyalty_allocation_events(id,wallet_id,lot_id,ledger_id,kind,points,recorded_at) VALUES (?,?,?,?,'EXPIRE',?,?::timestamptz)",
+            UUID.randomUUID(), foreign.wallet, foreign.lot, ledger, points, at,
+        )
+        tx.update("UPDATE loyalty_lot_partitions SET free=0,expired=expired+? WHERE lot_id=?", points, foreign.lot)
         1
     }
 
@@ -287,6 +386,7 @@ class LoyaltyTerminalReconciliationMigrationTest {
 
     private companion object {
         const val FRACTIONAL = "2026-11-28T00:00:00.500Z"
+        const val WHOLE_SECOND = "2026-11-28T00:00:00Z"
         const val EXPIRES = "2027-11-26T00:00:00.500Z"
     }
 }

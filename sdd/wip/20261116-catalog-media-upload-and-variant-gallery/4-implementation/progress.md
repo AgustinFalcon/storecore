@@ -1,5 +1,29 @@
 # Progreso
 
+## 2026-12-01 — 003B-4B-3: decisiones D1, D2, D3 y D6 registradas
+
+- #515 (`37aa4740`, head `88ea9713`, Verify `46604885445`) fue el cierre
+  documental de TASK-005 A/B/C. El plan de slices
+  `task-005-4b3-daemon-runtime-slices.md` llegó a `master` con #516
+  (`af23344d`, head `149708a6`, Verify `46635702267` 7/7), que incluye la regla
+  única de mount y ACK. Ambos con dos reviews grok-4.7 `APPROVED` sin P0–P3; los
+  recibos están en `sdd/reviews/20261201-sol-pr515-*.md` y
+  `20261201-sol-pr516-*.md`, con los de cabezas superadas renombrados
+  `-superseded`.
+- El usuario decidió D1, D2, D3 y D6 con la opción (a): opcodes de ciclo de vida
+  en un corte propio con paridad Kotlin en 4B-4; `ListUnitsByPatterns` limitado a
+  `storecore-media-*.service` y `<escape(mount_root)>-*.mount` con revisión de
+  seguridad dedicada; claves de runtime nuevas y root-owned escritas por el
+  instalador; y un estado durable `Released` sólo desde `Terminal` tras ACK y
+  ausencia probada, con migración que no altera las publicadas.
+- Efecto en el plan: se añade 4B-3c2 (`Released`) y 4B-3e se parte en 4B-3e1
+  (opcodes) y 4B-3e2 (cableado). Orden: 4B-3a, 4B-3b, 4B-3c, 4B-3c2, 4B-3d,
+  4B-3e1, 4B-3e2. D4 y D5 siguen abiertas.
+- Este cambio sólo documenta. No marca ningún checkbox ni cambia `plan.md` ni
+  `tasks.json`; `003B-4B-3`, `003B-4B-4`, `003B-4C`, `003B-4`, TASK-005 y
+  MEDIA-NORMALIZE-004 siguen abiertos. No hay HTTP, secretos, deploy,
+  Cloudinary, `Ready`, 4C ni TASK-006 a TASK-015.
+
 ## 2026-12-01 — TASK-005 cierre documental A/B/C
 
 - Los tres slices del plan `task-005-slices-abc.md` están en `master`:
