@@ -1,0 +1,1561 @@
+{
+  "schema": 1,
+  "provenance": "Frozen independent positional byte vectors, SHA-256 checked using .NET, not either production encoder. New expected values require independent calculation and review.",
+  "frames": [
+    {
+      "id": "empty",
+      "fields": [],
+      "bytes": "00000000",
+      "hash": "df3f619804a92fdb4057192dc43dd748ea778adc52bc498ce80524c014b81119"
+    },
+    {
+      "id": "null",
+      "fields": [
+        null
+      ],
+      "bytes": "00000001ffffffff",
+      "hash": "102245a7156595b5282b6e88d1bb9545378aca8e0e067c14b48ca96992977b6e"
+    },
+    {
+      "id": "empty-text",
+      "fields": [
+        ""
+      ],
+      "bytes": "0000000100000000",
+      "hash": "cbbc48750debb8535093b3deaf88ac7f4cff87425576a58de2bac754acdb4616"
+    },
+    {
+      "id": "unicode",
+      "fields": [
+        "é",
+        "😀"
+      ],
+      "bytes": "0000000200000002c3a900000004f09f9880",
+      "hash": "55e0290911661d9c918d8f89d7e3711be034d3b266eaf11515a9e474f38e4dfe"
+    },
+    {
+      "id": "null-empty",
+      "fields": [
+        null,
+        ""
+      ],
+      "bytes": "00000002ffffffff00000000",
+      "hash": "1798aba5220de8e52f1346ba22d1035687c82a7ad2871c5b15b3d5245e76ee3d"
+    }
+  ],
+  "requests": [
+    {
+      "id": "application-fixed",
+      "admission": "ADMITTED",
+      "wire": {
+        "kind": "loyalty-bound-terminal-request-v1",
+        "schema": 1,
+        "requestKind": "BOUND_SETTLEMENT",
+        "commandId": "00000000-0000-0000-0000-000000000001",
+        "actorId": "1",
+        "operation": "TERMINAL_SETTLE",
+        "aggregateType": "ORDER",
+        "orderId": "10",
+        "reservationId": "00000000-0000-0000-0000-000000000002",
+        "policy": "loyalty-policy-v1",
+        "expectedReservationRevision": "1",
+        "sourceKind": "APPLICATION",
+        "applicationId": "20",
+        "observationHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "caseId": null,
+        "expectedCaseRevision": null,
+        "requestHash": "e1726ade48f171c52c7107bc3f901e75daab9dd94a0f5d05af4df32aeb3d4915"
+      },
+      "hash": "e1726ade48f171c52c7107bc3f901e75daab9dd94a0f5d05af4df32aeb3d4915"
+    },
+    {
+      "id": "forged-request-hash",
+      "admission": "REJECTED",
+      "wire": {
+        "kind": "loyalty-bound-terminal-request-v1",
+        "schema": 1,
+        "requestKind": "BOUND_SETTLEMENT",
+        "commandId": "00000000-0000-0000-0000-000000000001",
+        "actorId": "1",
+        "operation": "TERMINAL_SETTLE",
+        "aggregateType": "ORDER",
+        "orderId": "10",
+        "reservationId": "00000000-0000-0000-0000-000000000002",
+        "policy": "loyalty-policy-v1",
+        "expectedReservationRevision": "1",
+        "sourceKind": "APPLICATION",
+        "applicationId": "20",
+        "observationHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "caseId": null,
+        "expectedCaseRevision": null,
+        "requestHash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "hash": null
+    },
+    {
+      "id": "unknown-source",
+      "admission": "REJECTED",
+      "wire": {
+        "kind": "loyalty-bound-terminal-request-v1",
+        "schema": 1,
+        "requestKind": "BOUND_SETTLEMENT",
+        "commandId": "00000000-0000-0000-0000-000000000001",
+        "actorId": "1",
+        "operation": "TERMINAL_SETTLE",
+        "aggregateType": "ORDER",
+        "orderId": "10",
+        "reservationId": "00000000-0000-0000-0000-000000000002",
+        "policy": "loyalty-policy-v1",
+        "expectedReservationRevision": "1",
+        "sourceKind": "FUTURE",
+        "applicationId": "20",
+        "observationHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "caseId": null,
+        "expectedCaseRevision": null,
+        "requestHash": "e1726ade48f171c52c7107bc3f901e75daab9dd94a0f5d05af4df32aeb3d4915"
+      },
+      "hash": null
+    },
+    {
+      "id": "extra-field",
+      "admission": "REJECTED",
+      "wire": {
+        "kind": "loyalty-bound-terminal-request-v1",
+        "schema": 1,
+        "requestKind": "BOUND_SETTLEMENT",
+        "commandId": "00000000-0000-0000-0000-000000000001",
+        "actorId": "1",
+        "operation": "TERMINAL_SETTLE",
+        "aggregateType": "ORDER",
+        "orderId": "10",
+        "reservationId": "00000000-0000-0000-0000-000000000002",
+        "policy": "loyalty-policy-v1",
+        "expectedReservationRevision": "1",
+        "sourceKind": "APPLICATION",
+        "applicationId": "20",
+        "observationHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "caseId": null,
+        "expectedCaseRevision": null,
+        "requestHash": "e1726ade48f171c52c7107bc3f901e75daab9dd94a0f5d05af4df32aeb3d4915",
+        "extra": true
+      },
+      "hash": null
+    },
+    {
+      "id": "numeric-order",
+      "admission": "REJECTED",
+      "wire": {
+        "kind": "loyalty-bound-terminal-request-v1",
+        "schema": 1,
+        "requestKind": "BOUND_SETTLEMENT",
+        "commandId": "00000000-0000-0000-0000-000000000001",
+        "actorId": "1",
+        "operation": "TERMINAL_SETTLE",
+        "aggregateType": "ORDER",
+        "orderId": 10,
+        "reservationId": "00000000-0000-0000-0000-000000000002",
+        "policy": "loyalty-policy-v1",
+        "expectedReservationRevision": "1",
+        "sourceKind": "APPLICATION",
+        "applicationId": "20",
+        "observationHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "caseId": null,
+        "expectedCaseRevision": null,
+        "requestHash": "e1726ade48f171c52c7107bc3f901e75daab9dd94a0f5d05af4df32aeb3d4915"
+      },
+      "hash": null
+    },
+    {
+      "id": "leading-zero",
+      "admission": "REJECTED",
+      "wire": {
+        "kind": "loyalty-bound-terminal-request-v1",
+        "schema": 1,
+        "requestKind": "BOUND_SETTLEMENT",
+        "commandId": "00000000-0000-0000-0000-000000000001",
+        "actorId": "1",
+        "operation": "TERMINAL_SETTLE",
+        "aggregateType": "ORDER",
+        "orderId": "010",
+        "reservationId": "00000000-0000-0000-0000-000000000002",
+        "policy": "loyalty-policy-v1",
+        "expectedReservationRevision": "1",
+        "sourceKind": "APPLICATION",
+        "applicationId": "20",
+        "observationHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "caseId": null,
+        "expectedCaseRevision": null,
+        "requestHash": "e1726ade48f171c52c7107bc3f901e75daab9dd94a0f5d05af4df32aeb3d4915"
+      },
+      "hash": null
+    },
+    {
+      "id": "null-case-recheck",
+      "admission": "REJECTED",
+      "wire": {
+        "kind": "loyalty-bound-terminal-request-v1",
+        "schema": 1,
+        "requestKind": "BOUND_RECHECK",
+        "commandId": "00000000-0000-0000-0000-000000000001",
+        "actorId": "1",
+        "operation": "TERMINAL_SETTLE",
+        "aggregateType": "ORDER",
+        "orderId": "10",
+        "reservationId": "00000000-0000-0000-0000-000000000002",
+        "policy": "loyalty-policy-v1",
+        "expectedReservationRevision": "1",
+        "sourceKind": "APPLICATION",
+        "applicationId": "20",
+        "observationHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "caseId": null,
+        "expectedCaseRevision": null,
+        "requestHash": "e1726ade48f171c52c7107bc3f901e75daab9dd94a0f5d05af4df32aeb3d4915"
+      },
+      "hash": null
+    }
+  ],
+  "observations": [
+    {
+      "id": "no-application",
+      "admission": "ADMITTED",
+      "wire": {
+        "orderId": "10",
+        "binding": {
+          "orderId": "10",
+          "reservationId": "00000000-0000-0000-0000-000000000002",
+          "bindingHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "quoteHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "reservationHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "applications": [],
+        "inboxes": [],
+        "attempts": [],
+        "payments": [],
+        "transactions": [],
+        "reversals": [],
+        "incidents": [],
+        "fence": null
+      },
+      "fields": [
+        "loyalty-terminal-authority-observation-v1",
+        "1",
+        "10",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        null,
+        null,
+        null,
+        "00000000-0000-0000-0000-000000000002",
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "00000000-0000-0000-0000-000000000002",
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "00000000-0000-0000-0000-000000000002",
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ],
+      "hash": "ecd221423fc5abcec1c81660f1e50e8517c08fe1558a9c6626c209c239a9e299",
+      "source": "NO_APPLICATION"
+    },
+    {
+      "id": "complete-contradictory",
+      "admission": "ADMITTED",
+      "wire": {
+        "orderId": "10",
+        "binding": {
+          "orderId": "10",
+          "reservationId": "00000000-0000-0000-0000-000000000002",
+          "bindingHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "quoteHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "reservationHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "applications": [
+          {
+            "id": "20",
+            "transition": "PAYMENT_CANCELLED",
+            "inboxId": "40",
+            "attemptId": "2",
+            "providerOrderId": "référence😀",
+            "currency": "ARS",
+            "confirmed": "0.00",
+            "appliedAt": "2026-11-30T00:00:00.123456Z"
+          }
+        ],
+        "inboxes": [
+          {
+            "id": "40",
+            "disposition": "PROCESSABLE",
+            "queryDataId": "référence😀",
+            "providerOrderCandidate": "référence😀"
+          }
+        ],
+        "attempts": [
+          {
+            "id": "10",
+            "paymentId": "30",
+            "state": "TERMINAL_UNPAID_VERIFIED",
+            "providerOrderId": "sibling",
+            "currency": "ARS",
+            "amount": "1.00"
+          },
+          {
+            "id": "2",
+            "paymentId": "30",
+            "state": "TERMINAL_UNPAID_VERIFIED",
+            "providerOrderId": "référence😀",
+            "currency": "ARS",
+            "amount": "1.00"
+          }
+        ],
+        "payments": [
+          {
+            "id": "30",
+            "orderId": "10",
+            "provider": "MERCADO_PAGO",
+            "externalReference": "local",
+            "providerPaymentId": null,
+            "status": "CANCELLED",
+            "currency": "ARS",
+            "amount": "1.00"
+          }
+        ],
+        "transactions": [
+          {
+            "id": "50",
+            "attemptId": "2",
+            "providerPaymentId": "remote-pay",
+            "providerOrderId": "référence😀",
+            "status": "canceled",
+            "detail": null,
+            "currency": "ARS",
+            "total": "1.00",
+            "paid": "0.00"
+          }
+        ],
+        "reversals": [
+          {
+            "id": "60",
+            "attemptId": "2",
+            "providerOrderId": "référence😀",
+            "providerPaymentId": null,
+            "refundId": null,
+            "chargebackId": null,
+            "kind": "REFUND_TOTAL",
+            "review": "REJECTED"
+          }
+        ],
+        "incidents": [
+          {
+            "id": "70",
+            "attemptId": "999",
+            "orderId": "10",
+            "kind": "DUPLICATE_REMOTE_CREDIT",
+            "review": "OPEN"
+          }
+        ],
+        "fence": {
+          "orderId": "10",
+          "reservationId": "00000000-0000-0000-0000-000000000002",
+          "applicationId": "20"
+        }
+      },
+      "fields": [
+        "loyalty-terminal-authority-observation-v1",
+        "1",
+        "10",
+        "1",
+        "20",
+        "PAYMENT_CANCELLED",
+        "40",
+        "2",
+        "référence😀",
+        "ARS",
+        "0",
+        "2026-11-30T00:00:00.123456Z",
+        "1",
+        "40",
+        "PROCESSABLE",
+        "référence😀",
+        "référence😀",
+        "2",
+        "2",
+        "30",
+        "TERMINAL_UNPAID_VERIFIED",
+        "référence😀",
+        "ARS",
+        "100",
+        "10",
+        "30",
+        "TERMINAL_UNPAID_VERIFIED",
+        "sibling",
+        "ARS",
+        "100",
+        "1",
+        "30",
+        "10",
+        "MERCADO_PAGO",
+        "local",
+        null,
+        "CANCELLED",
+        "ARS",
+        "100",
+        "1",
+        "50",
+        "2",
+        "remote-pay",
+        "référence😀",
+        "canceled",
+        null,
+        "100",
+        "0",
+        "1",
+        "60",
+        "2",
+        "référence😀",
+        null,
+        null,
+        null,
+        "REFUND_TOTAL",
+        "REJECTED",
+        "1",
+        "70",
+        "999",
+        "10",
+        "DUPLICATE_REMOTE_CREDIT",
+        "OPEN",
+        "10",
+        "00000000-0000-0000-0000-000000000002",
+        "20",
+        "00000000-0000-0000-0000-000000000002",
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "00000000-0000-0000-0000-000000000002",
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "00000000-0000-0000-0000-000000000002",
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ],
+      "hash": "5ce602b45b652162edba93c334e072c5735a4069137f715729774ce17011086b",
+      "source": "CONTRADICTORY_SET"
+    },
+    {
+      "id": "duplicate-attempt",
+      "admission": "REJECTED",
+      "wire": {
+        "orderId": "10",
+        "binding": {
+          "orderId": "10",
+          "reservationId": "00000000-0000-0000-0000-000000000002",
+          "bindingHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "quoteHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "reservationHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "applications": [
+          {
+            "id": "20",
+            "transition": "PAYMENT_CANCELLED",
+            "inboxId": "40",
+            "attemptId": "2",
+            "providerOrderId": "référence😀",
+            "currency": "ARS",
+            "confirmed": "0.00",
+            "appliedAt": "2026-11-30T00:00:00.123456Z"
+          }
+        ],
+        "inboxes": [
+          {
+            "id": "40",
+            "disposition": "PROCESSABLE",
+            "queryDataId": "référence😀",
+            "providerOrderCandidate": "référence😀"
+          }
+        ],
+        "attempts": [
+          {
+            "id": "10",
+            "paymentId": "30",
+            "state": "TERMINAL_UNPAID_VERIFIED",
+            "providerOrderId": "sibling",
+            "currency": "ARS",
+            "amount": "1.00"
+          },
+          {
+            "id": "2",
+            "paymentId": "30",
+            "state": "TERMINAL_UNPAID_VERIFIED",
+            "providerOrderId": "référence😀",
+            "currency": "ARS",
+            "amount": "1.00"
+          },
+          {
+            "id": "10",
+            "paymentId": "30",
+            "state": "TERMINAL_UNPAID_VERIFIED",
+            "providerOrderId": "sibling",
+            "currency": "ARS",
+            "amount": "1.00"
+          }
+        ],
+        "payments": [
+          {
+            "id": "30",
+            "orderId": "10",
+            "provider": "MERCADO_PAGO",
+            "externalReference": "local",
+            "providerPaymentId": null,
+            "status": "CANCELLED",
+            "currency": "ARS",
+            "amount": "1.00"
+          }
+        ],
+        "transactions": [
+          {
+            "id": "50",
+            "attemptId": "2",
+            "providerPaymentId": "remote-pay",
+            "providerOrderId": "référence😀",
+            "status": "canceled",
+            "detail": null,
+            "currency": "ARS",
+            "total": "1.00",
+            "paid": "0.00"
+          }
+        ],
+        "reversals": [
+          {
+            "id": "60",
+            "attemptId": "2",
+            "providerOrderId": "référence😀",
+            "providerPaymentId": null,
+            "refundId": null,
+            "chargebackId": null,
+            "kind": "REFUND_TOTAL",
+            "review": "REJECTED"
+          }
+        ],
+        "incidents": [
+          {
+            "id": "70",
+            "attemptId": "999",
+            "orderId": "10",
+            "kind": "DUPLICATE_REMOTE_CREDIT",
+            "review": "OPEN"
+          }
+        ],
+        "fence": {
+          "orderId": "10",
+          "reservationId": "00000000-0000-0000-0000-000000000002",
+          "applicationId": "20"
+        }
+      },
+      "hash": null
+    },
+    {
+      "id": "unknown-payment",
+      "admission": "REJECTED",
+      "wire": {
+        "orderId": "10",
+        "binding": {
+          "orderId": "10",
+          "reservationId": "00000000-0000-0000-0000-000000000002",
+          "bindingHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "quoteHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "reservationHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "applications": [
+          {
+            "id": "20",
+            "transition": "PAYMENT_CANCELLED",
+            "inboxId": "40",
+            "attemptId": "2",
+            "providerOrderId": "référence😀",
+            "currency": "ARS",
+            "confirmed": "0.00",
+            "appliedAt": "2026-11-30T00:00:00.123456Z"
+          }
+        ],
+        "inboxes": [
+          {
+            "id": "40",
+            "disposition": "PROCESSABLE",
+            "queryDataId": "référence😀",
+            "providerOrderCandidate": "référence😀"
+          }
+        ],
+        "attempts": [
+          {
+            "id": "10",
+            "paymentId": "30",
+            "state": "TERMINAL_UNPAID_VERIFIED",
+            "providerOrderId": "sibling",
+            "currency": "ARS",
+            "amount": "1.00"
+          },
+          {
+            "id": "2",
+            "paymentId": "30",
+            "state": "TERMINAL_UNPAID_VERIFIED",
+            "providerOrderId": "référence😀",
+            "currency": "ARS",
+            "amount": "1.00"
+          }
+        ],
+        "payments": [
+          {
+            "id": "30",
+            "orderId": "10",
+            "provider": "MERCADO_PAGO",
+            "externalReference": "local",
+            "providerPaymentId": null,
+            "status": "FUTURE",
+            "currency": "ARS",
+            "amount": "1.00"
+          }
+        ],
+        "transactions": [
+          {
+            "id": "50",
+            "attemptId": "2",
+            "providerPaymentId": "remote-pay",
+            "providerOrderId": "référence😀",
+            "status": "canceled",
+            "detail": null,
+            "currency": "ARS",
+            "total": "1.00",
+            "paid": "0.00"
+          }
+        ],
+        "reversals": [
+          {
+            "id": "60",
+            "attemptId": "2",
+            "providerOrderId": "référence😀",
+            "providerPaymentId": null,
+            "refundId": null,
+            "chargebackId": null,
+            "kind": "REFUND_TOTAL",
+            "review": "REJECTED"
+          }
+        ],
+        "incidents": [
+          {
+            "id": "70",
+            "attemptId": "999",
+            "orderId": "10",
+            "kind": "DUPLICATE_REMOTE_CREDIT",
+            "review": "OPEN"
+          }
+        ],
+        "fence": {
+          "orderId": "10",
+          "reservationId": "00000000-0000-0000-0000-000000000002",
+          "applicationId": "20"
+        }
+      },
+      "hash": null
+    },
+    {
+      "id": "missing-membership",
+      "admission": "REJECTED",
+      "wire": {
+        "orderId": "10",
+        "binding": {
+          "orderId": "10",
+          "reservationId": "00000000-0000-0000-0000-000000000002",
+          "bindingHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "quoteHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "reservationHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "applications": [],
+        "inboxes": [],
+        "attempts": [],
+        "payments": [],
+        "reversals": [],
+        "incidents": [],
+        "fence": null
+      },
+      "hash": null
+    }
+  ],
+  "money": [
+    {
+      "id": "zero",
+      "amount": "0.00",
+      "currency": "ARS",
+      "minor": "0"
+    },
+    {
+      "id": "cent",
+      "amount": "1.23",
+      "currency": "ARS",
+      "minor": "123"
+    },
+    {
+      "id": "max",
+      "amount": "92233720368547758.07",
+      "currency": "ARS",
+      "minor": "9223372036854775807"
+    },
+    {
+      "id": "overflow",
+      "amount": "92233720368547758.08",
+      "currency": "ARS",
+      "minor": null
+    },
+    {
+      "id": "fraction",
+      "amount": "1.001",
+      "currency": "ARS",
+      "minor": null
+    },
+    {
+      "id": "negative",
+      "amount": "-1",
+      "currency": "ARS",
+      "minor": null
+    },
+    {
+      "id": "currency",
+      "amount": "1",
+      "currency": "USD",
+      "minor": null
+    }
+  ],
+  "instants": [
+    {
+      "id": "micros",
+      "input": "2026-11-30T00:00:00.123456Z",
+      "canonical": "2026-11-30T00:00:00.123456Z"
+    },
+    {
+      "id": "whole",
+      "input": "2026-11-30T00:00:00Z",
+      "canonical": "2026-11-30T00:00:00.000000Z"
+    }
+  ],
+  "snapshots": [
+    {
+      "id": "commit-zero",
+      "admission": "ADMITTED",
+      "request": {
+        "kind": "loyalty-bound-terminal-request-v1",
+        "schema": 1,
+        "requestKind": "BOUND_SETTLEMENT",
+        "commandId": "00000000-0000-0000-0000-000000000001",
+        "actorId": "1",
+        "operation": "TERMINAL_SETTLE",
+        "aggregateType": "ORDER",
+        "orderId": "10",
+        "reservationId": "00000000-0000-0000-0000-000000000002",
+        "policy": "loyalty-policy-v1",
+        "expectedReservationRevision": "1",
+        "sourceKind": "APPLICATION",
+        "applicationId": "20",
+        "observationHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "caseId": null,
+        "expectedCaseRevision": null,
+        "requestHash": "e1726ade48f171c52c7107bc3f901e75daab9dd94a0f5d05af4df32aeb3d4915"
+      },
+      "wire": {
+        "kind": "loyalty-bound-terminal-snapshot-v1",
+        "schema": 1,
+        "commandId": "00000000-0000-0000-0000-000000000001",
+        "requestHash": "e1726ade48f171c52c7107bc3f901e75daab9dd94a0f5d05af4df32aeb3d4915",
+        "orderId": "10",
+        "customerId": "90",
+        "reservationId": "00000000-0000-0000-0000-000000000002",
+        "policy": "loyalty-policy-v1",
+        "sourceKind": "APPLICATION",
+        "observationHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "beforeState": "PAYMENT_PENDING",
+        "beforeRevision": "1",
+        "afterState": "COMMITTED",
+        "afterRevision": "2",
+        "result": "COMMITTED",
+        "walletEffect": "REDEEMED",
+        "earningEffect": "ZERO_ELIGIBLE_EARNING",
+        "issuedPoints": "0",
+        "selectedPoints": "5",
+        "releasedPoints": null,
+        "wallet": {
+          "walletId": "60",
+          "before": "0",
+          "after": "1"
+        },
+        "commitProof": {
+          "accreditedWitnessId": "00000000-0000-0000-0000-000000000007",
+          "checkoutSnapshotId": "10",
+          "checkoutSnapshotHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "bindingId": "00000000-0000-0000-0000-000000000002",
+          "redeemLedgerId": "80",
+          "allocationSetHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "releaseProof": null,
+        "caseBefore": null,
+        "caseAfter": null,
+        "recordedAt": "2026-11-30T00:00:00.123456Z"
+      }
+    },
+    {
+      "id": "commit-positive",
+      "admission": "ADMITTED",
+      "request": {
+        "kind": "loyalty-bound-terminal-request-v1",
+        "schema": 1,
+        "requestKind": "BOUND_SETTLEMENT",
+        "commandId": "00000000-0000-0000-0000-000000000001",
+        "actorId": "1",
+        "operation": "TERMINAL_SETTLE",
+        "aggregateType": "ORDER",
+        "orderId": "10",
+        "reservationId": "00000000-0000-0000-0000-000000000002",
+        "policy": "loyalty-policy-v1",
+        "expectedReservationRevision": "1",
+        "sourceKind": "APPLICATION",
+        "applicationId": "20",
+        "observationHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "caseId": null,
+        "expectedCaseRevision": null,
+        "requestHash": "e1726ade48f171c52c7107bc3f901e75daab9dd94a0f5d05af4df32aeb3d4915"
+      },
+      "wire": {
+        "kind": "loyalty-bound-terminal-snapshot-v1",
+        "schema": 1,
+        "commandId": "00000000-0000-0000-0000-000000000001",
+        "requestHash": "e1726ade48f171c52c7107bc3f901e75daab9dd94a0f5d05af4df32aeb3d4915",
+        "orderId": "10",
+        "customerId": "90",
+        "reservationId": "00000000-0000-0000-0000-000000000002",
+        "policy": "loyalty-policy-v1",
+        "sourceKind": "APPLICATION",
+        "observationHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "beforeState": "PAYMENT_PENDING",
+        "beforeRevision": "1",
+        "afterState": "COMMITTED",
+        "afterRevision": "2",
+        "result": "COMMITTED",
+        "walletEffect": "REDEEMED_AND_CREDITED",
+        "earningEffect": "CREDITED",
+        "issuedPoints": "7",
+        "selectedPoints": "5",
+        "releasedPoints": null,
+        "wallet": {
+          "walletId": "60",
+          "before": "0",
+          "after": "1"
+        },
+        "commitProof": {
+          "accreditedWitnessId": "00000000-0000-0000-0000-000000000007",
+          "checkoutSnapshotId": "10",
+          "checkoutSnapshotHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "bindingId": "00000000-0000-0000-0000-000000000002",
+          "redeemLedgerId": "80",
+          "allocationSetHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "releaseProof": null,
+        "caseBefore": null,
+        "caseAfter": null,
+        "recordedAt": "2026-11-30T00:00:00.123456Z"
+      }
+    },
+    {
+      "id": "release",
+      "admission": "ADMITTED",
+      "request": {
+        "kind": "loyalty-bound-terminal-request-v1",
+        "schema": 1,
+        "requestKind": "BOUND_SETTLEMENT",
+        "commandId": "00000000-0000-0000-0000-000000000001",
+        "actorId": "1",
+        "operation": "TERMINAL_SETTLE",
+        "aggregateType": "ORDER",
+        "orderId": "10",
+        "reservationId": "00000000-0000-0000-0000-000000000002",
+        "policy": "loyalty-policy-v1",
+        "expectedReservationRevision": "1",
+        "sourceKind": "APPLICATION",
+        "applicationId": "20",
+        "observationHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "caseId": null,
+        "expectedCaseRevision": null,
+        "requestHash": "e1726ade48f171c52c7107bc3f901e75daab9dd94a0f5d05af4df32aeb3d4915"
+      },
+      "wire": {
+        "kind": "loyalty-bound-terminal-snapshot-v1",
+        "schema": 1,
+        "commandId": "00000000-0000-0000-0000-000000000001",
+        "requestHash": "e1726ade48f171c52c7107bc3f901e75daab9dd94a0f5d05af4df32aeb3d4915",
+        "orderId": "10",
+        "customerId": "90",
+        "reservationId": "00000000-0000-0000-0000-000000000002",
+        "policy": "loyalty-policy-v1",
+        "sourceKind": "APPLICATION",
+        "observationHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "beforeState": "PAYMENT_PENDING",
+        "beforeRevision": "1",
+        "afterState": "RELEASED",
+        "afterRevision": "2",
+        "result": "RELEASED",
+        "walletEffect": "RELEASED",
+        "earningEffect": "NONE",
+        "issuedPoints": "0",
+        "selectedPoints": "5",
+        "releasedPoints": "5",
+        "wallet": {
+          "walletId": "60",
+          "before": "0",
+          "after": "1"
+        },
+        "commitProof": null,
+        "releaseProof": {
+          "verifiedUnpaidWitnessId": "00000000-0000-0000-0000-000000000007",
+          "completeAttemptMembershipHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "unpaidApplicationId": "20",
+          "bindingId": "00000000-0000-0000-0000-000000000002",
+          "quoteId": "00000000-0000-0000-0000-000000000009",
+          "quoteHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "allocationSetHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "fenceOrderId": "10",
+          "releaseDispositionHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "caseBefore": null,
+        "caseAfter": null,
+        "recordedAt": "2026-11-30T00:00:00.123456Z"
+      }
+    },
+    {
+      "id": "reconciliation",
+      "admission": "ADMITTED",
+      "request": {
+        "kind": "loyalty-bound-terminal-request-v1",
+        "schema": 1,
+        "requestKind": "BOUND_SETTLEMENT",
+        "commandId": "00000000-0000-0000-0000-000000000001",
+        "actorId": "1",
+        "operation": "TERMINAL_SETTLE",
+        "aggregateType": "ORDER",
+        "orderId": "10",
+        "reservationId": "00000000-0000-0000-0000-000000000002",
+        "policy": "loyalty-policy-v1",
+        "expectedReservationRevision": "1",
+        "sourceKind": "APPLICATION",
+        "applicationId": "20",
+        "observationHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "caseId": null,
+        "expectedCaseRevision": null,
+        "requestHash": "e1726ade48f171c52c7107bc3f901e75daab9dd94a0f5d05af4df32aeb3d4915"
+      },
+      "wire": {
+        "kind": "loyalty-bound-terminal-snapshot-v1",
+        "schema": 1,
+        "commandId": "00000000-0000-0000-0000-000000000001",
+        "requestHash": "e1726ade48f171c52c7107bc3f901e75daab9dd94a0f5d05af4df32aeb3d4915",
+        "orderId": "10",
+        "customerId": "90",
+        "reservationId": "00000000-0000-0000-0000-000000000002",
+        "policy": "loyalty-policy-v1",
+        "sourceKind": "APPLICATION",
+        "observationHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "beforeState": "PAYMENT_PENDING",
+        "beforeRevision": "1",
+        "afterState": "RECONCILIATION_REQUIRED",
+        "afterRevision": "2",
+        "result": "RECONCILIATION",
+        "walletEffect": "NONE",
+        "earningEffect": "NONE",
+        "issuedPoints": "0",
+        "selectedPoints": null,
+        "releasedPoints": null,
+        "wallet": null,
+        "commitProof": null,
+        "releaseProof": null,
+        "caseBefore": null,
+        "caseAfter": {
+          "id": "00000000-0000-0000-0000-000000000004",
+          "orderId": "10",
+          "reservationId": "00000000-0000-0000-0000-000000000002",
+          "state": "OPEN",
+          "reason": "AUTHORITY_PENDING",
+          "resolution": "NONE",
+          "revision": "1",
+          "observationHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "recordedAt": "2026-11-30T00:00:00.123456Z"
+      }
+    },
+    {
+      "id": "release-with-redeem",
+      "admission": "REJECTED",
+      "request": {
+        "kind": "loyalty-bound-terminal-request-v1",
+        "schema": 1,
+        "requestKind": "BOUND_SETTLEMENT",
+        "commandId": "00000000-0000-0000-0000-000000000001",
+        "actorId": "1",
+        "operation": "TERMINAL_SETTLE",
+        "aggregateType": "ORDER",
+        "orderId": "10",
+        "reservationId": "00000000-0000-0000-0000-000000000002",
+        "policy": "loyalty-policy-v1",
+        "expectedReservationRevision": "1",
+        "sourceKind": "APPLICATION",
+        "applicationId": "20",
+        "observationHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "caseId": null,
+        "expectedCaseRevision": null,
+        "requestHash": "e1726ade48f171c52c7107bc3f901e75daab9dd94a0f5d05af4df32aeb3d4915"
+      },
+      "wire": {
+        "kind": "loyalty-bound-terminal-snapshot-v1",
+        "schema": 1,
+        "commandId": "00000000-0000-0000-0000-000000000001",
+        "requestHash": "e1726ade48f171c52c7107bc3f901e75daab9dd94a0f5d05af4df32aeb3d4915",
+        "orderId": "10",
+        "customerId": "90",
+        "reservationId": "00000000-0000-0000-0000-000000000002",
+        "policy": "loyalty-policy-v1",
+        "sourceKind": "APPLICATION",
+        "observationHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "beforeState": "PAYMENT_PENDING",
+        "beforeRevision": "1",
+        "afterState": "RELEASED",
+        "afterRevision": "2",
+        "result": "RELEASED",
+        "walletEffect": "RELEASED",
+        "earningEffect": "NONE",
+        "issuedPoints": "0",
+        "selectedPoints": "5",
+        "releasedPoints": "5",
+        "wallet": {
+          "walletId": "60",
+          "before": "0",
+          "after": "1"
+        },
+        "commitProof": {
+          "accreditedWitnessId": "00000000-0000-0000-0000-000000000007",
+          "checkoutSnapshotId": "10",
+          "checkoutSnapshotHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "bindingId": "00000000-0000-0000-0000-000000000002",
+          "redeemLedgerId": "80",
+          "allocationSetHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "releaseProof": {
+          "verifiedUnpaidWitnessId": "00000000-0000-0000-0000-000000000007",
+          "completeAttemptMembershipHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "unpaidApplicationId": "20",
+          "bindingId": "00000000-0000-0000-0000-000000000002",
+          "quoteId": "00000000-0000-0000-0000-000000000009",
+          "quoteHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "allocationSetHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "fenceOrderId": "10",
+          "releaseDispositionHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "caseBefore": null,
+        "caseAfter": null,
+        "recordedAt": "2026-11-30T00:00:00.123456Z"
+      }
+    },
+    {
+      "id": "wallet-no-advance",
+      "admission": "REJECTED",
+      "request": {
+        "kind": "loyalty-bound-terminal-request-v1",
+        "schema": 1,
+        "requestKind": "BOUND_SETTLEMENT",
+        "commandId": "00000000-0000-0000-0000-000000000001",
+        "actorId": "1",
+        "operation": "TERMINAL_SETTLE",
+        "aggregateType": "ORDER",
+        "orderId": "10",
+        "reservationId": "00000000-0000-0000-0000-000000000002",
+        "policy": "loyalty-policy-v1",
+        "expectedReservationRevision": "1",
+        "sourceKind": "APPLICATION",
+        "applicationId": "20",
+        "observationHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "caseId": null,
+        "expectedCaseRevision": null,
+        "requestHash": "e1726ade48f171c52c7107bc3f901e75daab9dd94a0f5d05af4df32aeb3d4915"
+      },
+      "wire": {
+        "kind": "loyalty-bound-terminal-snapshot-v1",
+        "schema": 1,
+        "commandId": "00000000-0000-0000-0000-000000000001",
+        "requestHash": "e1726ade48f171c52c7107bc3f901e75daab9dd94a0f5d05af4df32aeb3d4915",
+        "orderId": "10",
+        "customerId": "90",
+        "reservationId": "00000000-0000-0000-0000-000000000002",
+        "policy": "loyalty-policy-v1",
+        "sourceKind": "APPLICATION",
+        "observationHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "beforeState": "PAYMENT_PENDING",
+        "beforeRevision": "1",
+        "afterState": "COMMITTED",
+        "afterRevision": "2",
+        "result": "COMMITTED",
+        "walletEffect": "REDEEMED",
+        "earningEffect": "ZERO_ELIGIBLE_EARNING",
+        "issuedPoints": "0",
+        "selectedPoints": "5",
+        "releasedPoints": null,
+        "wallet": {
+          "walletId": "60",
+          "before": "0",
+          "after": "0"
+        },
+        "commitProof": {
+          "accreditedWitnessId": "00000000-0000-0000-0000-000000000007",
+          "checkoutSnapshotId": "10",
+          "checkoutSnapshotHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "bindingId": "00000000-0000-0000-0000-000000000002",
+          "redeemLedgerId": "80",
+          "allocationSetHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "releaseProof": null,
+        "caseBefore": null,
+        "caseAfter": null,
+        "recordedAt": "2026-11-30T00:00:00.123456Z"
+      }
+    }
+  ],
+  "results": [
+    {
+      "id": "commit-zero",
+      "admission": "ADMITTED",
+      "request": {
+        "kind": "loyalty-bound-terminal-request-v1",
+        "schema": 1,
+        "requestKind": "BOUND_SETTLEMENT",
+        "commandId": "00000000-0000-0000-0000-000000000001",
+        "actorId": "1",
+        "operation": "TERMINAL_SETTLE",
+        "aggregateType": "ORDER",
+        "orderId": "10",
+        "reservationId": "00000000-0000-0000-0000-000000000002",
+        "policy": "loyalty-policy-v1",
+        "expectedReservationRevision": "1",
+        "sourceKind": "APPLICATION",
+        "applicationId": "20",
+        "observationHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "caseId": null,
+        "expectedCaseRevision": null,
+        "requestHash": "e1726ade48f171c52c7107bc3f901e75daab9dd94a0f5d05af4df32aeb3d4915"
+      },
+      "wire": {
+        "kind": "loyalty-bound-terminal-command-result-v1",
+        "schema": 1,
+        "commandId": "00000000-0000-0000-0000-000000000001",
+        "requestHash": "e1726ade48f171c52c7107bc3f901e75daab9dd94a0f5d05af4df32aeb3d4915",
+        "outcome": "APPLIED",
+        "rejection": null,
+        "snapshot": {
+          "kind": "loyalty-bound-terminal-snapshot-v1",
+          "schema": 1,
+          "commandId": "00000000-0000-0000-0000-000000000001",
+          "requestHash": "e1726ade48f171c52c7107bc3f901e75daab9dd94a0f5d05af4df32aeb3d4915",
+          "orderId": "10",
+          "customerId": "90",
+          "reservationId": "00000000-0000-0000-0000-000000000002",
+          "policy": "loyalty-policy-v1",
+          "sourceKind": "APPLICATION",
+          "observationHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "beforeState": "PAYMENT_PENDING",
+          "beforeRevision": "1",
+          "afterState": "COMMITTED",
+          "afterRevision": "2",
+          "result": "COMMITTED",
+          "walletEffect": "REDEEMED",
+          "earningEffect": "ZERO_ELIGIBLE_EARNING",
+          "issuedPoints": "0",
+          "selectedPoints": "5",
+          "releasedPoints": null,
+          "wallet": {
+            "walletId": "60",
+            "before": "0",
+            "after": "1"
+          },
+          "commitProof": {
+            "accreditedWitnessId": "00000000-0000-0000-0000-000000000007",
+            "checkoutSnapshotId": "10",
+            "checkoutSnapshotHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "bindingId": "00000000-0000-0000-0000-000000000002",
+            "redeemLedgerId": "80",
+            "allocationSetHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "releaseProof": null,
+          "caseBefore": null,
+          "caseAfter": null,
+          "recordedAt": "2026-11-30T00:00:00.123456Z"
+        },
+        "caseBefore": null,
+        "caseAfter": null,
+        "recordedAt": "2026-11-30T00:00:00.123456Z"
+      }
+    },
+    {
+      "id": "commit-positive",
+      "admission": "ADMITTED",
+      "request": {
+        "kind": "loyalty-bound-terminal-request-v1",
+        "schema": 1,
+        "requestKind": "BOUND_SETTLEMENT",
+        "commandId": "00000000-0000-0000-0000-000000000001",
+        "actorId": "1",
+        "operation": "TERMINAL_SETTLE",
+        "aggregateType": "ORDER",
+        "orderId": "10",
+        "reservationId": "00000000-0000-0000-0000-000000000002",
+        "policy": "loyalty-policy-v1",
+        "expectedReservationRevision": "1",
+        "sourceKind": "APPLICATION",
+        "applicationId": "20",
+        "observationHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "caseId": null,
+        "expectedCaseRevision": null,
+        "requestHash": "e1726ade48f171c52c7107bc3f901e75daab9dd94a0f5d05af4df32aeb3d4915"
+      },
+      "wire": {
+        "kind": "loyalty-bound-terminal-command-result-v1",
+        "schema": 1,
+        "commandId": "00000000-0000-0000-0000-000000000001",
+        "requestHash": "e1726ade48f171c52c7107bc3f901e75daab9dd94a0f5d05af4df32aeb3d4915",
+        "outcome": "APPLIED",
+        "rejection": null,
+        "snapshot": {
+          "kind": "loyalty-bound-terminal-snapshot-v1",
+          "schema": 1,
+          "commandId": "00000000-0000-0000-0000-000000000001",
+          "requestHash": "e1726ade48f171c52c7107bc3f901e75daab9dd94a0f5d05af4df32aeb3d4915",
+          "orderId": "10",
+          "customerId": "90",
+          "reservationId": "00000000-0000-0000-0000-000000000002",
+          "policy": "loyalty-policy-v1",
+          "sourceKind": "APPLICATION",
+          "observationHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "beforeState": "PAYMENT_PENDING",
+          "beforeRevision": "1",
+          "afterState": "COMMITTED",
+          "afterRevision": "2",
+          "result": "COMMITTED",
+          "walletEffect": "REDEEMED_AND_CREDITED",
+          "earningEffect": "CREDITED",
+          "issuedPoints": "7",
+          "selectedPoints": "5",
+          "releasedPoints": null,
+          "wallet": {
+            "walletId": "60",
+            "before": "0",
+            "after": "1"
+          },
+          "commitProof": {
+            "accreditedWitnessId": "00000000-0000-0000-0000-000000000007",
+            "checkoutSnapshotId": "10",
+            "checkoutSnapshotHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "bindingId": "00000000-0000-0000-0000-000000000002",
+            "redeemLedgerId": "80",
+            "allocationSetHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "releaseProof": null,
+          "caseBefore": null,
+          "caseAfter": null,
+          "recordedAt": "2026-11-30T00:00:00.123456Z"
+        },
+        "caseBefore": null,
+        "caseAfter": null,
+        "recordedAt": "2026-11-30T00:00:00.123456Z"
+      }
+    },
+    {
+      "id": "release",
+      "admission": "ADMITTED",
+      "request": {
+        "kind": "loyalty-bound-terminal-request-v1",
+        "schema": 1,
+        "requestKind": "BOUND_SETTLEMENT",
+        "commandId": "00000000-0000-0000-0000-000000000001",
+        "actorId": "1",
+        "operation": "TERMINAL_SETTLE",
+        "aggregateType": "ORDER",
+        "orderId": "10",
+        "reservationId": "00000000-0000-0000-0000-000000000002",
+        "policy": "loyalty-policy-v1",
+        "expectedReservationRevision": "1",
+        "sourceKind": "APPLICATION",
+        "applicationId": "20",
+        "observationHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "caseId": null,
+        "expectedCaseRevision": null,
+        "requestHash": "e1726ade48f171c52c7107bc3f901e75daab9dd94a0f5d05af4df32aeb3d4915"
+      },
+      "wire": {
+        "kind": "loyalty-bound-terminal-command-result-v1",
+        "schema": 1,
+        "commandId": "00000000-0000-0000-0000-000000000001",
+        "requestHash": "e1726ade48f171c52c7107bc3f901e75daab9dd94a0f5d05af4df32aeb3d4915",
+        "outcome": "APPLIED",
+        "rejection": null,
+        "snapshot": {
+          "kind": "loyalty-bound-terminal-snapshot-v1",
+          "schema": 1,
+          "commandId": "00000000-0000-0000-0000-000000000001",
+          "requestHash": "e1726ade48f171c52c7107bc3f901e75daab9dd94a0f5d05af4df32aeb3d4915",
+          "orderId": "10",
+          "customerId": "90",
+          "reservationId": "00000000-0000-0000-0000-000000000002",
+          "policy": "loyalty-policy-v1",
+          "sourceKind": "APPLICATION",
+          "observationHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "beforeState": "PAYMENT_PENDING",
+          "beforeRevision": "1",
+          "afterState": "RELEASED",
+          "afterRevision": "2",
+          "result": "RELEASED",
+          "walletEffect": "RELEASED",
+          "earningEffect": "NONE",
+          "issuedPoints": "0",
+          "selectedPoints": "5",
+          "releasedPoints": "5",
+          "wallet": {
+            "walletId": "60",
+            "before": "0",
+            "after": "1"
+          },
+          "commitProof": null,
+          "releaseProof": {
+            "verifiedUnpaidWitnessId": "00000000-0000-0000-0000-000000000007",
+            "completeAttemptMembershipHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "unpaidApplicationId": "20",
+            "bindingId": "00000000-0000-0000-0000-000000000002",
+            "quoteId": "00000000-0000-0000-0000-000000000009",
+            "quoteHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "allocationSetHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "fenceOrderId": "10",
+            "releaseDispositionHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "caseBefore": null,
+          "caseAfter": null,
+          "recordedAt": "2026-11-30T00:00:00.123456Z"
+        },
+        "caseBefore": null,
+        "caseAfter": null,
+        "recordedAt": "2026-11-30T00:00:00.123456Z"
+      }
+    },
+    {
+      "id": "reconciliation",
+      "admission": "ADMITTED",
+      "request": {
+        "kind": "loyalty-bound-terminal-request-v1",
+        "schema": 1,
+        "requestKind": "BOUND_SETTLEMENT",
+        "commandId": "00000000-0000-0000-0000-000000000001",
+        "actorId": "1",
+        "operation": "TERMINAL_SETTLE",
+        "aggregateType": "ORDER",
+        "orderId": "10",
+        "reservationId": "00000000-0000-0000-0000-000000000002",
+        "policy": "loyalty-policy-v1",
+        "expectedReservationRevision": "1",
+        "sourceKind": "APPLICATION",
+        "applicationId": "20",
+        "observationHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "caseId": null,
+        "expectedCaseRevision": null,
+        "requestHash": "e1726ade48f171c52c7107bc3f901e75daab9dd94a0f5d05af4df32aeb3d4915"
+      },
+      "wire": {
+        "kind": "loyalty-bound-terminal-command-result-v1",
+        "schema": 1,
+        "commandId": "00000000-0000-0000-0000-000000000001",
+        "requestHash": "e1726ade48f171c52c7107bc3f901e75daab9dd94a0f5d05af4df32aeb3d4915",
+        "outcome": "APPLIED",
+        "rejection": null,
+        "snapshot": {
+          "kind": "loyalty-bound-terminal-snapshot-v1",
+          "schema": 1,
+          "commandId": "00000000-0000-0000-0000-000000000001",
+          "requestHash": "e1726ade48f171c52c7107bc3f901e75daab9dd94a0f5d05af4df32aeb3d4915",
+          "orderId": "10",
+          "customerId": "90",
+          "reservationId": "00000000-0000-0000-0000-000000000002",
+          "policy": "loyalty-policy-v1",
+          "sourceKind": "APPLICATION",
+          "observationHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "beforeState": "PAYMENT_PENDING",
+          "beforeRevision": "1",
+          "afterState": "RECONCILIATION_REQUIRED",
+          "afterRevision": "2",
+          "result": "RECONCILIATION",
+          "walletEffect": "NONE",
+          "earningEffect": "NONE",
+          "issuedPoints": "0",
+          "selectedPoints": null,
+          "releasedPoints": null,
+          "wallet": null,
+          "commitProof": null,
+          "releaseProof": null,
+          "caseBefore": null,
+          "caseAfter": {
+            "id": "00000000-0000-0000-0000-000000000004",
+            "orderId": "10",
+            "reservationId": "00000000-0000-0000-0000-000000000002",
+            "state": "OPEN",
+            "reason": "AUTHORITY_PENDING",
+            "resolution": "NONE",
+            "revision": "1",
+            "observationHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "recordedAt": "2026-11-30T00:00:00.123456Z"
+        },
+        "caseBefore": null,
+        "caseAfter": null,
+        "recordedAt": "2026-11-30T00:00:00.123456Z"
+      }
+    },
+    {
+      "id": "first-stale-no-case",
+      "admission": "ADMITTED",
+      "request": {
+        "kind": "loyalty-bound-terminal-request-v1",
+        "schema": 1,
+        "requestKind": "BOUND_SETTLEMENT",
+        "commandId": "00000000-0000-0000-0000-000000000001",
+        "actorId": "1",
+        "operation": "TERMINAL_SETTLE",
+        "aggregateType": "ORDER",
+        "orderId": "10",
+        "reservationId": "00000000-0000-0000-0000-000000000002",
+        "policy": "loyalty-policy-v1",
+        "expectedReservationRevision": "1",
+        "sourceKind": "APPLICATION",
+        "applicationId": "20",
+        "observationHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "caseId": null,
+        "expectedCaseRevision": null,
+        "requestHash": "e1726ade48f171c52c7107bc3f901e75daab9dd94a0f5d05af4df32aeb3d4915"
+      },
+      "wire": {
+        "kind": "loyalty-bound-terminal-command-result-v1",
+        "schema": 1,
+        "commandId": "00000000-0000-0000-0000-000000000001",
+        "requestHash": "e1726ade48f171c52c7107bc3f901e75daab9dd94a0f5d05af4df32aeb3d4915",
+        "outcome": "REJECTED",
+        "rejection": "STALE_OBSERVATION",
+        "snapshot": null,
+        "caseBefore": null,
+        "caseAfter": null,
+        "recordedAt": "2026-11-30T00:00:00.123456Z"
+      }
+    },
+    {
+      "id": "first-stale-fabricated-case",
+      "admission": "REJECTED",
+      "request": {
+        "kind": "loyalty-bound-terminal-request-v1",
+        "schema": 1,
+        "requestKind": "BOUND_SETTLEMENT",
+        "commandId": "00000000-0000-0000-0000-000000000001",
+        "actorId": "1",
+        "operation": "TERMINAL_SETTLE",
+        "aggregateType": "ORDER",
+        "orderId": "10",
+        "reservationId": "00000000-0000-0000-0000-000000000002",
+        "policy": "loyalty-policy-v1",
+        "expectedReservationRevision": "1",
+        "sourceKind": "APPLICATION",
+        "applicationId": "20",
+        "observationHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "caseId": null,
+        "expectedCaseRevision": null,
+        "requestHash": "e1726ade48f171c52c7107bc3f901e75daab9dd94a0f5d05af4df32aeb3d4915"
+      },
+      "wire": {
+        "kind": "loyalty-bound-terminal-command-result-v1",
+        "schema": 1,
+        "commandId": "00000000-0000-0000-0000-000000000001",
+        "requestHash": "e1726ade48f171c52c7107bc3f901e75daab9dd94a0f5d05af4df32aeb3d4915",
+        "outcome": "REJECTED",
+        "rejection": "STALE_OBSERVATION",
+        "snapshot": null,
+        "caseBefore": null,
+        "caseAfter": {
+          "id": "00000000-0000-0000-0000-000000000004",
+          "orderId": "10",
+          "reservationId": "00000000-0000-0000-0000-000000000002",
+          "state": "OPEN",
+          "reason": "AUTHORITY_PENDING",
+          "resolution": "NONE",
+          "revision": "1",
+          "observationHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "recordedAt": "2026-11-30T00:00:00.123456Z"
+      }
+    },
+    {
+      "id": "unknown-rejection",
+      "admission": "REJECTED",
+      "request": {
+        "kind": "loyalty-bound-terminal-request-v1",
+        "schema": 1,
+        "requestKind": "BOUND_SETTLEMENT",
+        "commandId": "00000000-0000-0000-0000-000000000001",
+        "actorId": "1",
+        "operation": "TERMINAL_SETTLE",
+        "aggregateType": "ORDER",
+        "orderId": "10",
+        "reservationId": "00000000-0000-0000-0000-000000000002",
+        "policy": "loyalty-policy-v1",
+        "expectedReservationRevision": "1",
+        "sourceKind": "APPLICATION",
+        "applicationId": "20",
+        "observationHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "caseId": null,
+        "expectedCaseRevision": null,
+        "requestHash": "e1726ade48f171c52c7107bc3f901e75daab9dd94a0f5d05af4df32aeb3d4915"
+      },
+      "wire": {
+        "kind": "loyalty-bound-terminal-command-result-v1",
+        "schema": 1,
+        "commandId": "00000000-0000-0000-0000-000000000001",
+        "requestHash": "e1726ade48f171c52c7107bc3f901e75daab9dd94a0f5d05af4df32aeb3d4915",
+        "outcome": "REJECTED",
+        "rejection": "FUTURE",
+        "snapshot": null,
+        "caseBefore": null,
+        "caseAfter": null,
+        "recordedAt": "2026-11-30T00:00:00.123456Z"
+      }
+    }
+  ],
+  "cases": [
+    {
+      "id": "open",
+      "admission": "ADMITTED",
+      "wire": {
+        "id": "00000000-0000-0000-0000-000000000004",
+        "orderId": "10",
+        "reservationId": "00000000-0000-0000-0000-000000000002",
+        "state": "OPEN",
+        "reason": "AUTHORITY_PENDING",
+        "resolution": "NONE",
+        "revision": "1",
+        "observationHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "id": "unknown",
+      "admission": "REJECTED",
+      "wire": {
+        "id": "00000000-0000-0000-0000-000000000004",
+        "orderId": "10",
+        "reservationId": "00000000-0000-0000-0000-000000000002",
+        "state": "FUTURE",
+        "reason": "AUTHORITY_PENDING",
+        "resolution": "NONE",
+        "revision": "1",
+        "observationHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    }
+  ]
+}
