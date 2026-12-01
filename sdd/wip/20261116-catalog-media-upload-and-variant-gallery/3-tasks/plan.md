@@ -97,6 +97,7 @@
 
 TASK-005 sólo se cierra cuando los cuatro subcortes queden aprobados. Ninguno
 habilita HTTP, proveedor live, secretos, deploy u homologación.
+Plan de slices A/B/C del broker: `task-005-slices-abc.md`.
 
 ### Subcorte aprobado — alta atómica local
 

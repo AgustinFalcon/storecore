@@ -1,5 +1,53 @@
 # Progreso
 
+## 2026-11-30 — plan TASK-005 slices A/B/C y recibos de #499
+
+- Merge #499 `cd03d5df4ab297329233eb55d35610dacc1a0290` sobre head
+  `653c69d8ccdf85b96cdd1c4d965a4f7036ebee40` (Verify `46526675944` 7/7). Las
+  dos reviews de `15afa581` pidieron cambios (P3: atribución de commits en
+  STATUS/progress); se corrigió en `653c69d8` y ambas re-reviews aprobaron sin
+  P0–P3. Este corte reemplaza los recibos `CHANGES_REQUIRED` de `15afa581`
+  por los aprobatorios de `653c69d8` en
+  `sdd/reviews/20261130-sol-pr499-{architecture,security}.md` y conserva los
+  anteriores como `...-15afa581-superseded.md`; no cuentan como aprobación.
+- Se agrega `3-tasks/task-005-slices-abc.md` con el plan de los slices A
+  (attestation efectiva Rust pura), B (`ClaimOutput`/`AckOutput`) y C
+  (esqueleto de daemon), derivado de una auditoría de sólo lectura que
+  encontró que el broker Rust no tiene `main`, bind de socket ni manejo de
+  claim/ACK y que la attestation de producción sólo evalúa cuota CPU y
+  familias de direcciones. Sólo documentación: ninguna casilla cambia y
+  `Ready`, la factory y HTTP siguen cerrados.
+- Las dos primeras reviews del plan (head `a9aaae36`, Verify `46532814565`
+  7/7) pidieron cambios: el slice B exigía dueño root al `output.bin` que
+  escribe el worker, no definía el estado tras claim/ACK ni la razón de
+  admisión para ACK perdido, y no ataba verificación y lectura a un único
+  descriptor ni exigía boot-id; el slice A omitía familia de sockets y
+  namespaces. Se corrigió el plan (head `4e04806a`, Verify `46538919309`
+  7/7). Esa revisión se llevó por error al árbol los recibos
+  `CHANGES_REQUIRED` de `a9aaae36`; quedan preservados como
+  `sdd/reviews/20261130-sol-pr501-{architecture,security}-a9aaae36-superseded.md`
+  y no cuentan como aprobación.
+- Las re-reviews de `4e04806a` volvieron a pedir cambios: la fase de
+  claim/ACK no tenía codificación durable posible sin una variante nueva de
+  `JobState`, `AckLost` no era una razón durable del gate, el modo del
+  archivo del worker y el caso de reemplazo de ruta eran ambiguos, la copia
+  root `0444` no estaba atada a los descriptores origen/destino, el claim no
+  era de un solo uso y el slice C aceptaba configuración con permisos de
+  grupo. El plan se reescribió (head `2eb7c5f2`, Verify `46544947839` 7/7).
+- La tercera pasada sobre `2eb7c5f2`: seguridad `APPROVED` sin P0–P3;
+  arquitectura `CHANGES_REQUIRED` con tres P3 (el rechazo de fase debía ser un
+  `OutputRejected` sin efecto sobre admisión y no `InvalidTransition`, el gate
+  `admission.blocked` conserva su versión 1 y el tamaño/digest de la request
+  sólo aplican a `output.bin`). Se corrigió en el head siguiente y se re-gatea
+  con las dos reviews, porque una aprobación sobre un head anterior no cuenta.
+- Cuarta pasada sobre `883c35a6` (Verify `46550743633` 7/7): seguridad
+  `APPROVED`; arquitectura `CHANGES_REQUIRED` con un P3: el test sin
+  privilegios del slice B no puede producir un archivo con dueño root, de modo
+  que la prueba y su re-medición con `fstat` se contradecían. El plan ahora
+  separa el contrato del fake (owner 0/modo `0444`) de la verificación real del
+  owner con `fstat`, que queda para 4B-4/4C. Se re-gatea el nuevo head con
+  ambas reviews.
+
 ## 2026-11-30 — persist reviews PR #490, MEDIA-NORMALIZE-004 sigue abierto
 
 - Merge #490 `9d8c8fb2da1a4aedd252fe4f9c0c32f5500b93d6` sobre candidato
