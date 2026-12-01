@@ -58,3 +58,16 @@ closeout or activation. The reviewer read AGENTS, E30, V42/V48/V53/V54/V55,
 Kotlin codecs and the exact diff; `git diff --check` passed and migration diff
 was empty. No database tests or hosted CI were personally run. Approval is
 documentation only; the final receipt-only head needs an incremental gate.
+
+## Re-review after #528 merged into master
+
+VERDICT: APPROVED on rebased head `602fd086dbef10f0ac4833f7cb6f5d05ac66a659`
+against master `534b2eefa5fca6a743d5bbcfc3b33a4620787256`.
+No P0–P3 findings. The range-diff preserves the approved plan patch; the
+five-file PR diff is documentation only, `git diff --check` clean, migration
+diff empty. Both E33-L and E34-A2 remain pending in the task ledger. V56
+belongs to E32/E33; the older conditional V57 mention in the merged E34-A2
+plan allocates no executable migration and requires a reviewed amendment.
+No DB tests or hosted CI personally run. Requested GPT-6.1 Sol medium;
+runtime identity not independently verified. Final receipt-head incremental
+review and hosted Verify are separate gates.

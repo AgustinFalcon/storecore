@@ -59,3 +59,16 @@ the worker, checked the exact diff and `git diff --check`; migration diff was
 empty. No database tests, hosted CI or specialized security-review runtime
 were personally executed. Approval is documentation only; the final
 receipt-only head needs an incremental gate.
+
+## Re-review after #528 merged into master
+
+VERDICT: APPROVED on rebased head `602fd086dbef10f0ac4833f7cb6f5d05ac66a659`
+against master `534b2eefa5fca6a743d5bbcfc3b33a4620787256`.
+No P0–P3 findings. Approved spec, plan and receipts remain semantically
+unchanged; five documentation files only, backend/migration diff empty,
+`tasks.json` parses and `git diff --check` passes. E34-A2 and E33-L are both
+pending. V56 is allocated to E32/E33; further numbering needs a separately
+reviewed amendment, irrespective of a historical conditional V57 reference.
+No database tests or hosted CI personally run. Requested GPT-6.1 Sol medium;
+runtime identity not independently verified. Final receipt-head incremental
+review and hosted Verify remain separate gates.
