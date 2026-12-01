@@ -834,10 +834,12 @@ class MpOrdersCheckoutIntegrationTest(
         assertEquals(checkoutUrl, attempts.startForLocalOrder(orderId))
         val creates = Fakes.createRequests.size
         val stateDuringSearch = AtomicReference<String?>(null)
+        val markerDuringSearch = AtomicReference<String?>(null)
         val urlDuringSearch = AtomicReference<String?>("unset")
         val postDuringSearch = AtomicReference<Map<String, Any?>?>(null)
         Fakes.searchHandler.set({ _: OfficialOrderSearchQuery ->
             stateDuringSearch.set(jdbc.queryForObject("SELECT state FROM mp_checkout_attempts WHERE id=?", String::class.java, attemptId))
+            markerDuringSearch.set(jdbc.queryForObject("SELECT error_sanitized FROM mp_checkout_attempts WHERE id=?", String::class.java, attemptId))
             urlDuringSearch.set(attempts.startForLocalOrder(orderId))
             postDuringSearch.set(attempts.postAndBind(attemptId))
             com.storecore.commerce.application.port.output.OfficialOrderSearchResult(emptyList(), 1, true)
@@ -849,6 +851,7 @@ class MpOrdersCheckoutIntegrationTest(
         }
 
         assertEquals("RECOVERY_REQUIRED", stateDuringSearch.get(), "recovery must be admitted before the remote search")
+        assertEquals("RECOVER_SEARCH_IN_FLIGHT", markerDuringSearch.get(), "the admitted recovery must persist the closed search marker")
         assertEquals(null, urlDuringSearch.get(), "an in-flight recovery must not republish the cached checkout url")
         assertEquals(null, postDuringSearch.get()?.get("checkoutUrl"))
         assertEquals(creates, Fakes.createRequests.size, "an in-flight recovery must refuse create admission")
