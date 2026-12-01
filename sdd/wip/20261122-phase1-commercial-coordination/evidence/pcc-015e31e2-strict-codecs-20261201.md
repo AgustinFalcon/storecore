@@ -74,3 +74,19 @@ No SQL/JDBC/Spring registration, caller, grant or activation changes. Financial
 proof references are receipts, not evidence of database membership, conservation
 or transaction commit. SQL wire parity and E32/E33 remain future work. Exact-head
 independent reviews, hosted verification and merge are pending; E31/E3 remain open.
+
+## Rebase verification after E31E1 merge
+
+After PR #510 merged, this candidate was rebased without conflicts from the
+superseded stacked base onto exact StoreCore `master`
+`c8950ee13fad2918de5047ea4b6476681d7e98e6`. The resulting code head was
+`8f5df9d722266456bec5619b8d33f67e9d21bba3` before this evidence-only update.
+The same affected regression command completed again with BUILD SUCCESS:
+102 tests, 0 failures/errors/skips, 02:10, finished
+2026-12-01T02:23:42-03:00. This rerun again included real PostgreSQL 16 clean
+installation and V51-to-V52 upgrade coverage.
+
+Repository hygiene reran on the rebased tree: 11/11 tests passed and the scanner
+passed over 2,819 tracked files. `git diff --check HEAD^..HEAD` was clean. Two
+independent exact-range reviews must still approve the rebased candidate before
+the PR is eligible for hosted CI or merge; this section does not close E31/E3.
