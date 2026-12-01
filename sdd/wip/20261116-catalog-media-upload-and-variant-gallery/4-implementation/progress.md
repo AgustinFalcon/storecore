@@ -1,5 +1,27 @@
 # Progreso
 
+## 2026-12-01 — PR #533: Released con runtime Unknown recupera cuarentena y presupuesto
+
+- Una segunda revisión del PR completo sobre el candidato `82b40570` detectó
+  que el filtro global de observaciones `Unknown` abortaba antes de procesar
+  `Released`. El latch cerraba admisión, pero el job seguía `Released` con
+  presupuesto cero, contrario al contrato de 4B-3c2. Recibo del hallazgo y de
+  la corrección pendiente de revisión:
+  `sdd/reviews/20261201-pr533-unknown-runtime-changes-required.md`.
+- El filtro permite pasar `Unknown` únicamente si corresponde a un registro
+  durable `Released`. La rama existente de `Released` con runtime no ausente
+  persiste intervención, mueve a `Quarantined` y recupera jobs/mounts y el pool
+  de cuarentena. Un orphan o cualquier otro estado mantiene el error cerrado
+  previo `UnknownObservation`, sin efectos sobre runtime.
+- RED ejecutado: `released_with_unknown_runtime` falló por estado `Released`
+  frente a `Quarantined`. GREEN focalizado `unknown_runtime`: 2/2 PASS, con
+  seis estados no liberados cubiertos y reapertura que conserva cuarentena,
+  presupuesto y rechazo de nuevas asignaciones. Formato y Clippy estricto PASS;
+  suite Rust completa como uid/gid 1000 en Docker `rust:1.100.0`: 296 PASS,
+  52 ignored, 0 FAIL. Todos los contenedores de prueba usan `--rm`.
+- No hay push, PR nuevo, aprobación propia ni cierre de tareas. El head final
+  requiere dos revisiones independientes y los gates hosted/PID 1.
+
 ## 2026-12-01 — PR #533: cierre durable ante fallo de persistencia de Released
 
 - La revisión de `9d466ae01a284f8f4a88d47e590ef6aabb4f3ef3` detectó un P2:
