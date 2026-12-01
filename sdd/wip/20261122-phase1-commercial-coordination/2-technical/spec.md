@@ -393,3 +393,78 @@ Template is the closed `OPERATIONAL_ALERT_V1`. Renderer output is generic and co
 
 For every slice: domain/unit tests, PostgreSQL 16 clean/upgrade tests, HTTP authorization/idempotency/concurrency tests, Angular component/store tests, real browser journeys, build, repository hygiene, two independent GPT-6.1 Sol reviews on exact head, hosted CI and post-merge evidence. External activation remains a separate future gate.
 
+
+## PCC-015E30 clarification — exact terminal history and orphan closure (2026-12-01)
+
+For each APPLIED command that advances a bound reservation revision, the
+immutable E30 operational receipt and matching audit carry the same command,
+order, reservation, prior/new state, new revision and fresh post-lock
+full-precision instant. They are the authoritative transition history. A final
+COMMITTED/RELEASED transition has an exact immutable authority witness; initial
+NO_APPLICATION reconciliation has no V48 witness and instead carries its
+admitted observation hash. A changed case-only recheck or late conflict can be
+APPLIED without advancing the reservation: it has a receipt/audit and case
+event, but no fabricated V42 history or revision claim. The published V42
+`loyalty_reservation_history.recorded_at` CHECK accepts whole seconds only, so
+an actual transition's row is a correlated projection at
+`date_trunc('second', observed_at)`. Exact time governs expiry and terminal
+authority. Existing V48 positive-earning `accepted_at` and any outcome fields
+whose published constraints require whole seconds remain at their defined
+precision; this clarification does not relax them.
+
+At actual COMMIT, forward deferred closure on newly inserted E30 r2/r3 history
+and REDEEM ledger/allocation rows requires matching E30 receipt/audit. Only a
+COMMITTED transition requires the exact original-allocation REDEEM bijection;
+RELEASED and reconciliation require zero REDEEM rows. The inverse closure
+requires the matching new history row for every reservation-changing APPLIED
+command, plus REDEEM effects only for COMMITTED. Owner-only trigger-created claims
+record each fresh legacy row identity and `pg_current_xact_id()` as `xid8`.
+The receipt/audit record their own DB-derived creation xid. Closure correlates
+row identity, command, reservation/revision, witness when applicable, exact
+time, cardinality and same transaction xid; xid alone does not disambiguate
+multiple commands in one transaction. Old V54 rows have no claims and cannot
+be adopted by a fresh E30 receipt. Triggers affect only future inserts;
+previously committed V41–V55 rows are untouched. This retains the E30 orphan
+effect-at-COMMIT requirement without rewriting published data.
+
+V55's request envelope has no caller-supplied recovery-magnitude field; an
+extra key is malformed before receipt. The statement that an untrusted
+magnitude is refused as `RECOVERY_UNSUPPORTED` applies only if a future typed
+internal port introduces that field. The current V56 writer derives
+`SUPPORTED_ZERO` under lock from persisted obligations, including E30 REDEEM;
+it does not reuse V50's earlier positive-only recovery whitelist.
+
+### E33-L delivery prerequisite for terminal late conflicts
+
+The V55 v1 request/snapshot/result grammar only describes BOUND_SETTLEMENT
+from PAYMENT_PENDING r1 and BOUND_RECHECK from RECONCILIATION_REQUIRED r2.
+V56 may implement these dormant nonterminal flows and must reject a fresh v1
+command against COMMITTED/RELEASED r2/r3 after checking authorized exact
+replay, before writing receipt, case or effect. It must not encode a terminal
+reservation as PAYMENT_PENDING or RECONCILIATION_REQUIRED merely to obtain an
+APPLIED result.
+
+V55's codec retains both late-conflict reasons for compatibility, but V56
+cannot use either one as authority. The V56 writer rejects
+`LATE_CREDIT_AFTER_RELEASE` and `LATE_UNPAID_AFTER_COMMIT` on any new v1
+receipt, case or event, including commands against nonterminal reservations.
+Forward deferred database closure also rejects owner-inserted v1 rows with
+either reason at actual COMMIT. A forged but otherwise internally consistent
+receipt/audit/case/event bundle therefore rolls back. E33-L is the only
+positive path for these reasons after immutable directional commerce evidence
+and a versioned wire have been reviewed.
+
+The E30 requirement to record an APPLIED directional late conflict in both
+directions remains mandatory and open. Current guarded worker quarantine
+changes a mutable processing row with a generic conflict reason; it is not
+immutable directional authority, and the V55 observation hash does not cover
+it. E33-L requires separately reviewed immutable commerce provenance emitted
+under the guarded order lock with zero loyalty DML and zero commercial effect,
+plus an additive, versioned SQL/Kotlin request/observation/snapshot/result
+contract. It must cover LATE_CREDIT_AFTER_RELEASE and
+LATE_UNPAID_AFTER_COMMIT for direct terminal r2 and reconciled terminal r3,
+without reopening a reservation or changing wallet/stock/payment. Replay,
+case episode, stale hash, race, least-privilege and actual-COMMIT evidence are
+required. No forward migration number is assigned yet. E32/E33 end-to-end
+closure, E35 and activation remain blocked until E33-L is implemented and
+verified; a V56 partial writer is never reported as full E3 completion.
