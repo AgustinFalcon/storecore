@@ -203,12 +203,17 @@ impl<Control: SystemdControl> BrokerDaemon<Control> {
     }
 
     /// Removes the derived mount of a `Terminal` job whose output is durably
-    /// acknowledged and proves its absence. Never releases the budget.
+    /// acknowledged. Persists [`JobState::Released`] and frees the budget only
+    /// when cleanup returns [`RuntimeState::Absent`]. A loaded-but-inactive
+    /// [`RuntimeState::Terminal`] proof leaves the job `Terminal`, retains the
+    /// budget, and closes admission before returning.
     ///
     /// # Errors
     ///
-    /// Returns a closed [`DaemonError`] without effects unless the job is
-    /// `Terminal` with durable `OutputPhase::Acked`.
+    /// Returns [`DaemonError::NotAcked`] without adapter effects unless the job
+    /// is `Terminal` with durable `OutputPhase::Acked`. Other closed errors may
+    /// still latch admission (`CleanupUnverified` after a `Terminal` proof, or
+    /// `CleanupResidual` after a residual mount).
     pub fn cleanup_after_ack(
         &mut self,
         job_id: JobId,
