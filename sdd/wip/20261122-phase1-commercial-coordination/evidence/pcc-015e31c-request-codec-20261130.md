@@ -35,3 +35,25 @@ Result: BUILD SUCCESS, 23 tests, zero failures/errors/skips, 02:04, finished 202
 `node --test .github/scripts/repository-hygiene.test.mjs`: 11/11 passed. `node .github/scripts/repository-hygiene.mjs`: PASS, 2,792 indexed files, including these three staged additions. `git diff --check` and `git diff --cached --check`: clean. The change adds only the infrastructure codec/result, its tests and this evidence; published migrations and all existing files remain unchanged.
 
 Local E31C implementation is verified within this boundary. No full backend regression, PostgreSQL/SQL parity, final snapshot codec, live-authority recomputation, E31/E3 closure, hosted CI, independent exact-head review, push, PR or merge is claimed. Those remain separate gates/cuts. No runtime registration, caller, grant or activation was added.
+
+## Post-E31B rebase verification (2026-12-01)
+
+After PR #506 merged, this slice was rebased without conflict onto `master` merge
+`89c0ab1a73e3827fa134ec126f67492d287b0d80` (published V52 inert entrypoint).
+The rebased implementation head before this evidence-only amendment was
+`30f4a5f95e287e5b155f8e147c4cfbc9dfeeaf48`.
+
+Command:
+`mvn -B -f backend/pom.xml "-Dtest=LoyaltyTerminalRequestCodecTest,LoyaltyTerminalRequestTest,LoyaltyTerminalObservationTest,LoyaltyTerminalCommandResultTest,LoyaltyEarningProjectionSnapshotCodecTest,ArchitectureBoundaryTest,LoyaltyBoundTerminalContractMigrationTest" test`.
+
+Result: `BUILD SUCCESS`, 25 tests, zero failures/errors/skips, 02:10, finished
+2026-12-01T00:21:35-03:00. This includes the real PostgreSQL 16 V52 clean and
+V51-to-V52 migration contract tests in addition to the strict request boundary.
+The first sandboxed invocation did not reach Maven because Java could not resolve
+the worktree real path; the identical command was rerun outside that filesystem
+isolation and is the only run counted as GREEN.
+
+Repository hygiene: 11/11 tests passed; scanner PASS over 2,802 tracked files.
+`git diff --check origin/master...HEAD` passed and the worktree was clean before
+this evidence-only amendment. Hosted CI, exact final-head receipts and merge remain
+pending and are not claimed by this section.
