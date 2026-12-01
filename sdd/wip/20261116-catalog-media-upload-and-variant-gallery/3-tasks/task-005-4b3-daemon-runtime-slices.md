@@ -192,6 +192,13 @@ no se resuelven por defecto.
     persiste `Released`, liberando job, mount, bytes e inodes. Si no puede
     probar ausencia o persistir, el job queda `Terminal`, el presupuesto
     retenido y la admisión cerrada.
+  - `Terminal` + runtime `Terminal` (unidades todavía cargadas pero inactivas,
+    sin mount `Retained`) con `Acked` durable: el cleanup se reanuda igual que
+    con `Retained`; `reconcile` detiene lo que quede, vuelve a verificar
+    ausencia por systemd y `mountinfo`, construye la prueba y persiste `Released`
+    con el mismo criterio que la fila anterior. Sin `Acked`, esta observación
+    nunca se convierte en `Released`: queda `Terminal` consistente, con el
+    presupuesto retenido, como hoy.
   - `Running`, `Starting` o `Terminating` + `Retained`: `terminate` verifica worker
     ausente y no toca el mount; luego `Terminal` con `Retained`.
   - `Allocated` o `InputSealed` + `Retained`: mismatch, cuarentena y admisión
@@ -361,6 +368,13 @@ RED primero:
   a verificar ausencia y a construir la prueba en el cleanup) y libera job, mount,
   bytes e inodes; si la verificación o la persistencia fallan, el job sigue
   `Terminal` con presupuesto retenido y admisión cerrada;
+- un journal `Terminal` + `Acked` con runtime `Terminal` (unidades cargadas pero
+  inactivas, sin mount `Retained`) reanuda el cleanup al reabrir: detiene las
+  unidades restantes, re-prueba ausencia y persiste `Released`; si queda alguna
+  unidad cargada o la persistencia falla, el job sigue `Terminal` con presupuesto
+  retenido y admisión cerrada;
+- un journal `Terminal` + runtime `Terminal` sin `Acked` no se convierte en
+  `Released` en ningún reinicio (rechazo sin efecto, presupuesto retenido);
 - un `Released` con unidades presentes en el inventario (`Active`, `Retained`,
   `Terminal` o `Unknown`) no se acepta: `reconcile` lo pasa a `Quarantined`,
   conserva la evidencia y cierra admisión; mientras ese registro está en
@@ -399,6 +413,9 @@ RED primero:
   `RecoveryPending` espurio ni cuarentena);
 - reinicio con systemd y `mountinfo` en desacuerdo (unidad sin mount visible, o
   mount visible sin unidad) cierra admisión;
+- reinicio con job `Terminal` + `Acked` y runtime `Terminal` (`pid1_` o con
+  `FakeAdapter`) reanuda el cleanup y libera el presupuesto sólo si la ausencia
+  se re-prueba; sin `Acked` el mismo estado no se libera;
 - la reapertura tras cleanup con ACK libera el presupuesto: con el job ya
   `Released`, o con un journal `Terminal` + `Acked` y unidades ausentes que
   `reconcile` pasa a `Released`, un job nuevo cabe y la admisión sigue abierta
