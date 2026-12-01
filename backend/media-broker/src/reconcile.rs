@@ -9,6 +9,9 @@ pub enum RuntimeState {
     Absent,
     Active,
     Terminal,
+    /// Worker and worker cgroup absent, derived mount present and attested by
+    /// systemd and `mountinfo`.
+    Retained,
     Unknown,
 }
 
@@ -196,8 +199,8 @@ pub fn reconcile(
                     quarantine(store, record.job_id(), record.revision(), now_ms)?;
                     report.transitioned += 1;
                 }
-                RuntimeState::Unknown => {
-                    unreachable!("unknown observations are rejected at the boundary")
+                RuntimeState::Unknown | RuntimeState::Retained => {
+                    todo!("retained is consumed by 4B-3c")
                 }
             }
         } else {
@@ -685,6 +688,22 @@ mod tests {
         assert_eq!(
             store.admission_status(),
             AdmissionStatus::Blocked(AdmissionBlock::ReconciliationMismatch)
+        );
+    }
+
+    #[test]
+    fn retained_inventory_fails_closed_until_the_restart_matrix_consumes_it() {
+        let fixture = Fixture::new();
+        let mut store = fixture.pending_store();
+        let orphan = JobId::create([3; 16]).expect("job id");
+        let mut adapter = FakeAdapter::with(orphan, RuntimeState::Retained);
+        assert_eq!(
+            reconcile(&mut store, &mut adapter, 1),
+            Err(ReconcileError::UnknownObservation)
+        );
+        assert_eq!(
+            store.admission_status(),
+            AdmissionStatus::Blocked(AdmissionBlock::ReconciliationUnavailable)
         );
     }
 
