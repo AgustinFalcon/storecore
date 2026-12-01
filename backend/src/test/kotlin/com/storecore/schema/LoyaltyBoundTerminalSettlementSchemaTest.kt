@@ -43,7 +43,7 @@ class LoyaltyBoundTerminalSettlementSchemaTest {
             assertEquals("50", migration("50").migrate().targetSchemaVersion.toString())
             baselineDefects(db)
             val history = db.queryForList("SELECT version,script,checksum FROM flyway_schema_history ORDER BY installed_rank")
-            assertEquals("52", migration().migrate().targetSchemaVersion?.toString())
+            assertEquals("53", migration().migrate().targetSchemaVersion?.toString())
             assertEquals(history, db.queryForList("SELECT version,script,checksum FROM flyway_schema_history WHERE version::int<=50 ORDER BY installed_rank"))
             residualOneFence(db)
             fenceWaitsForOrderLock(db)
