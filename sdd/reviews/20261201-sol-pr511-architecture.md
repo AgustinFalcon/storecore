@@ -14,4 +14,3 @@ No P0, P1, P2 or P3 findings. The tree was clean, the merge base exact and
 zero failures, errors or skips, including 11 new codec tests and PostgreSQL
 migration coverage. SQL/JDBC/callers/activation are absent by design. E31/E3
 remain open; SQL parity is not claimed.
-
