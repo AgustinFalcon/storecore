@@ -1,16 +1,53 @@
 #![allow(clippy::similar_names)]
 //! Root-owned daemon configuration.
 //!
-//! RED: the loader does not trust or parse a config yet.
+//! [`DaemonConfig::load`] is the production entry and always requires uid 0.
+//! The walk opens `/` and every later component with `openat` and `O_NOFOLLOW`.
+//! The config file, its immediate parent, and every directory from the first
+//! private directory downward must be owned by that uid and must not grant any
+//! group or other permission bit (`st_mode & 0o077`), the same mask as
+//! [`crate::journal::Journal::open`]. Directories above that private parent are
+//! only ancestors: `/` and `/run` are mode `0755` on Linux and cannot satisfy
+//! the journal mask, so they must be owned by root or the expected uid and must
+//! not be group- or other-writable unless the sticky bit stops replacement
+//! (`/tmp` is `1777`). A later chmod of the path is not how peers authenticate.
 
-use std::path::{Path, PathBuf};
+use std::collections::BTreeMap;
+use std::path::{Component, Path, PathBuf};
+
+use rustix::fs::{FileType, Mode, OFlags, fstat, open, openat};
+use rustix::io::Errno;
 
 use crate::budget::BudgetLimits;
 
-/// Uid the production daemon requires. [`DaemonConfig::load`] passes this value.
+/// Uid the production daemon requires for the config file, its private parent,
+/// and the socket directory. [`DaemonConfig::load`] always passes this value.
 pub const ROOT_OWNER: u32 = 0;
 
-/// Closed failures of the config loader.
+const MAX_CONFIG_BYTES: usize = 4096;
+const KEYS: [&str; 13] = [
+    "backend_uid",
+    "backend_gid",
+    "worker_uid",
+    "worker_gid",
+    "socket_path",
+    "journal_path",
+    "mount_root",
+    "jobs",
+    "mounts",
+    "bytes",
+    "inodes",
+    "quarantine_bytes",
+    "quarantine_inodes",
+];
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Leaf {
+    RegularFile,
+    Directory,
+}
+
+/// Closed failures of the config loader. Callers do not receive a path.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ConfigError {
     Unavailable,
@@ -44,13 +81,59 @@ impl DaemonConfig {
     ///
     /// # Errors
     ///
-    /// Returns [`ConfigError::Unavailable`] until the trust walk exists.
+    /// Returns a closed [`ConfigError`] when the file, its private parent, or a
+    /// referenced directory fails the trust walk, or when the text names the
+    /// worker uid as the backend, names uid or gid 0, or is not the closed key
+    /// set.
     pub fn load(path: &Path) -> Result<Self, ConfigError> {
         Self::open_with_owner(path, ROOT_OWNER)
     }
 
-    fn open_with_owner(_path: &Path, _expected_owner: u32) -> Result<Self, ConfigError> {
-        Err(ConfigError::Unavailable)
+    /// Shared checker. Production [`Self::load`] fixes the owner at uid 0.
+    /// In-crate tests pass the fixture uid so the unprivileged job can reach
+    /// the mode, symlink and identity checks. No other production caller uses it.
+    fn open_with_owner(path: &Path, expected_owner: u32) -> Result<Self, ConfigError> {
+        let file = open_trusted(path, expected_owner, Leaf::RegularFile)?;
+        let before = fstat(&file).map_err(|_| ConfigError::Unavailable)?;
+        let bytes = read_exact(&file, before.st_size)?;
+        let after = fstat(&file).map_err(|_| ConfigError::Unavailable)?;
+        if after.st_dev != before.st_dev
+            || after.st_ino != before.st_ino
+            || after.st_size != before.st_size
+        {
+            return Err(ConfigError::Unavailable);
+        }
+        let text = str::from_utf8(&bytes).map_err(|_| ConfigError::Parse)?;
+        let parsed = parse(text)?;
+        check_identity(
+            parsed.backend_uid,
+            parsed.backend_gid,
+            parsed.worker_uid,
+            parsed.worker_gid,
+        )?;
+        let limits = BudgetLimits::create(
+            parsed.jobs,
+            parsed.mounts,
+            parsed.bytes,
+            parsed.inodes,
+            parsed.quarantine_bytes,
+            parsed.quarantine_inodes,
+        )
+        .ok_or(ConfigError::Limits)?;
+        let socket_parent = parent_path(&parsed.socket_path)?;
+        open_trusted(&socket_parent, expected_owner, Leaf::Directory)?;
+        open_trusted(&parsed.journal_path, expected_owner, Leaf::Directory)?;
+        open_trusted(&parsed.mount_root, expected_owner, Leaf::Directory)?;
+        Ok(Self {
+            backend_uid: parsed.backend_uid,
+            backend_gid: parsed.backend_gid,
+            worker_uid: parsed.worker_uid,
+            worker_gid: parsed.worker_gid,
+            socket_path: parsed.socket_path,
+            journal_path: parsed.journal_path,
+            mount_root: parsed.mount_root,
+            limits,
+        })
     }
 
     #[must_use]
@@ -94,11 +177,296 @@ impl DaemonConfig {
     }
 }
 
+struct Parsed {
+    backend_uid: u32,
+    backend_gid: u32,
+    worker_uid: u32,
+    worker_gid: u32,
+    socket_path: PathBuf,
+    journal_path: PathBuf,
+    mount_root: PathBuf,
+    jobs: u32,
+    mounts: u32,
+    bytes: u64,
+    inodes: u64,
+    quarantine_bytes: u64,
+    quarantine_inodes: u64,
+}
+
 pub(crate) fn open_trusted_directory(
-    _path: &Path,
-    _expected_owner: u32,
+    path: &Path,
+    expected_owner: u32,
 ) -> Result<std::os::fd::OwnedFd, ConfigError> {
-    Err(ConfigError::Unavailable)
+    open_trusted(path, expected_owner, Leaf::Directory)
+}
+
+fn open_trusted(
+    path: &Path,
+    expected_owner: u32,
+    leaf: Leaf,
+) -> Result<std::os::fd::OwnedFd, ConfigError> {
+    let names = path_names(path)?;
+    let root = open(
+        "/",
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .map_err(|_| ConfigError::Unavailable)?;
+    let root_meta = fstat(&root).map_err(|_| ConfigError::Unavailable)?;
+    if names.len() == 1 {
+        trust_directory(&root_meta, expected_owner, true)?;
+    } else {
+        trust_directory(&root_meta, expected_owner, false)?;
+    }
+    let mut current = root;
+    let mut strict_tree = names.len() == 1;
+    let last = names.len() - 1;
+    for (index, name) in names.iter().enumerate() {
+        let is_leaf = index == last;
+        let flags = if is_leaf && matches!(leaf, Leaf::RegularFile) {
+            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC
+        } else {
+            OFlags::RDONLY
+                | OFlags::NOFOLLOW
+                | OFlags::DIRECTORY
+                | OFlags::NONBLOCK
+                | OFlags::CLOEXEC
+        };
+        let next = match openat(&current, name, flags, Mode::empty()) {
+            Ok(next) => next,
+            Err(error) => return Err(classify_open(&current, name, error)),
+        };
+        let metadata = fstat(&next).map_err(|_| ConfigError::Unavailable)?;
+        if is_leaf {
+            match leaf {
+                Leaf::RegularFile => trust_file(&metadata, expected_owner)?,
+                Leaf::Directory => trust_directory(&metadata, expected_owner, true)?,
+            }
+        } else {
+            // A config file's parent is the private directory. A directory
+            // leaf (socket, journal, mount) is itself that private directory,
+            // so its parent stays an ancestor: `/run` and `/tmp` cannot be `0700`.
+            let file_parent = matches!(leaf, Leaf::RegularFile) && index + 1 == last;
+            let strict = strict_tree || file_parent;
+            trust_directory(&metadata, expected_owner, strict)?;
+            if strict || is_private_directory(&metadata, expected_owner) {
+                strict_tree = true;
+            }
+        }
+        current = next;
+    }
+    Ok(current)
+}
+
+fn trust_directory(
+    metadata: &rustix::fs::Stat,
+    expected_owner: u32,
+    strict: bool,
+) -> Result<(), ConfigError> {
+    if FileType::from_raw_mode(metadata.st_mode) != FileType::Directory {
+        return Err(ConfigError::NotDirectory);
+    }
+    if strict {
+        if metadata.st_mode & 0o077 != 0 {
+            return Err(ConfigError::Permissions);
+        }
+        if metadata.st_uid != expected_owner {
+            return Err(ConfigError::Ownership);
+        }
+        return Ok(());
+    }
+    if metadata.st_uid != 0 && metadata.st_uid != expected_owner {
+        return Err(ConfigError::Ownership);
+    }
+    let group_or_other_write = metadata.st_mode & 0o022 != 0;
+    let sticky = metadata.st_mode & 0o1000 != 0;
+    if group_or_other_write && !sticky {
+        return Err(ConfigError::Permissions);
+    }
+    Ok(())
+}
+
+fn trust_file(metadata: &rustix::fs::Stat, expected_owner: u32) -> Result<(), ConfigError> {
+    if FileType::from_raw_mode(metadata.st_mode) != FileType::RegularFile {
+        return Err(ConfigError::NotRegular);
+    }
+    if metadata.st_mode & 0o077 != 0 {
+        return Err(ConfigError::Permissions);
+    }
+    if metadata.st_uid != expected_owner {
+        return Err(ConfigError::Ownership);
+    }
+    if metadata.st_nlink != 1 {
+        return Err(ConfigError::LinkCount);
+    }
+    Ok(())
+}
+
+#[allow(clippy::verbose_bit_mask)]
+fn is_private_directory(metadata: &rustix::fs::Stat, expected_owner: u32) -> bool {
+    FileType::from_raw_mode(metadata.st_mode) == FileType::Directory
+        && metadata.st_uid == expected_owner
+        && metadata.st_mode & 0o077 == 0
+}
+
+fn classify_open(
+    directory: &std::os::fd::OwnedFd,
+    name: &std::ffi::OsStr,
+    error: Errno,
+) -> ConfigError {
+    if error == Errno::LOOP {
+        return ConfigError::Symlink;
+    }
+    if error == Errno::NOTDIR
+        && rustix::fs::statat(directory, name, rustix::fs::AtFlags::SYMLINK_NOFOLLOW)
+            .is_ok_and(|metadata| FileType::from_raw_mode(metadata.st_mode) == FileType::Symlink)
+    {
+        return ConfigError::Symlink;
+    }
+    if error == Errno::NOTDIR {
+        return ConfigError::NotDirectory;
+    }
+    ConfigError::Unavailable
+}
+
+fn read_exact(fd: &std::os::fd::OwnedFd, size: i64) -> Result<Vec<u8>, ConfigError> {
+    if size <= 0 || size > i64::try_from(MAX_CONFIG_BYTES).unwrap_or(i64::MAX) {
+        return Err(ConfigError::Parse);
+    }
+    let size = usize::try_from(size).map_err(|_| ConfigError::Parse)?;
+    let mut buffer = vec![0_u8; size];
+    let mut filled = 0;
+    while filled < size {
+        match rustix::io::read(fd, &mut buffer[filled..]) {
+            Ok(0) => return Err(ConfigError::Parse),
+            Ok(count) => filled += count,
+            Err(_) => return Err(ConfigError::Unavailable),
+        }
+    }
+    Ok(buffer)
+}
+
+fn parse(text: &str) -> Result<Parsed, ConfigError> {
+    let mut lines: Vec<&str> = text.split('\n').collect();
+    if lines.last() == Some(&"") {
+        lines.pop();
+    }
+    if lines.len() != KEYS.len() {
+        return Err(ConfigError::Parse);
+    }
+    let mut values = BTreeMap::new();
+    for line in lines {
+        if line.is_empty() || line.contains('\r') {
+            return Err(ConfigError::Parse);
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            return Err(ConfigError::Parse);
+        };
+        if !KEYS.contains(&key) || value.is_empty() || values.insert(key, value).is_some() {
+            return Err(ConfigError::Parse);
+        }
+    }
+    if values.len() != KEYS.len() {
+        return Err(ConfigError::Parse);
+    }
+    Ok(Parsed {
+        backend_uid: parse_u32(values["backend_uid"])?,
+        backend_gid: parse_u32(values["backend_gid"])?,
+        worker_uid: parse_u32(values["worker_uid"])?,
+        worker_gid: parse_u32(values["worker_gid"])?,
+        socket_path: parse_path(values["socket_path"])?,
+        journal_path: parse_path(values["journal_path"])?,
+        mount_root: parse_path(values["mount_root"])?,
+        jobs: parse_u32(values["jobs"])?,
+        mounts: parse_u32(values["mounts"])?,
+        bytes: parse_u64(values["bytes"])?,
+        inodes: parse_u64(values["inodes"])?,
+        quarantine_bytes: parse_u64(values["quarantine_bytes"])?,
+        quarantine_inodes: parse_u64(values["quarantine_inodes"])?,
+    })
+}
+
+fn check_identity(
+    backend_uid: u32,
+    backend_gid: u32,
+    worker_uid: u32,
+    worker_gid: u32,
+) -> Result<(), ConfigError> {
+    if backend_uid == 0 || backend_gid == 0 || worker_uid == 0 || worker_gid == 0 {
+        return Err(ConfigError::RootIdentity);
+    }
+    if backend_uid == worker_uid {
+        return Err(ConfigError::WorkerIsBackend);
+    }
+    Ok(())
+}
+
+fn parse_u32(value: &str) -> Result<u32, ConfigError> {
+    parse_u64(value)?.try_into().map_err(|_| ConfigError::Parse)
+}
+
+fn parse_u64(value: &str) -> Result<u64, ConfigError> {
+    if value.bytes().any(|byte| !byte.is_ascii_digit())
+        || (value.len() > 1 && value.starts_with('0'))
+    {
+        return Err(ConfigError::Parse);
+    }
+    value.parse().map_err(|_| ConfigError::Parse)
+}
+
+fn parse_path(value: &str) -> Result<PathBuf, ConfigError> {
+    if !value.starts_with('/') || value.contains('\0') || value.len() > 1024 {
+        return Err(ConfigError::Parse);
+    }
+    let mut names = value.split('/');
+    if names.next() != Some("") {
+        return Err(ConfigError::Parse);
+    }
+    let parts: Vec<&str> = names.collect();
+    if parts.is_empty()
+        || parts
+            .iter()
+            .any(|part| part.is_empty() || *part == "." || *part == "..")
+    {
+        return Err(ConfigError::Parse);
+    }
+    let mut path = PathBuf::from("/");
+    for part in parts {
+        path.push(part);
+    }
+    Ok(path)
+}
+
+fn path_names(path: &Path) -> Result<Vec<std::ffi::OsString>, ConfigError> {
+    if !path.is_absolute() {
+        return Err(ConfigError::Parse);
+    }
+    let mut names = Vec::new();
+    for component in path.components() {
+        match component {
+            Component::RootDir => {}
+            Component::Normal(name) => names.push(name.to_os_string()),
+            Component::Prefix(_) | Component::CurDir | Component::ParentDir => {
+                return Err(ConfigError::Parse);
+            }
+        }
+    }
+    if names.is_empty() {
+        return Err(ConfigError::Parse);
+    }
+    Ok(names)
+}
+
+fn parent_path(path: &Path) -> Result<PathBuf, ConfigError> {
+    let names = path_names(path)?;
+    if names.len() < 2 {
+        return Err(ConfigError::Parse);
+    }
+    let mut parent = PathBuf::from("/");
+    for name in &names[..names.len() - 1] {
+        parent.push(name);
+    }
+    Ok(parent)
 }
 
 #[cfg(test)]

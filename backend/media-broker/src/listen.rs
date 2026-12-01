@@ -1,12 +1,30 @@
 //! Unix socket bind for the daemon.
 //!
-//! RED: bind and the post-bind check are not implemented.
+//! The socket directory is the same trusted directory the config loader accepts.
+//! The socket is created inside that held directory through `/proc/self/fd`,
+//! under a restrictive umask, then forced to mode `0600`. Linux `fstat` on a
+//! Unix socket descriptor returns the sockfs node, not the directory entry, so
+//! the identity that detects a path replacement is the `statat(AT_SYMLINK_NOFOLLOW)`
+//! inode captured on the directory fd immediately after bind and checked again
+//! before `listen`. A different inode, a non-socket, or a mode or owner other
+//! than the expected `0600` refuses startup. Umask is restored immediately so a
+//! later `0444` copy is not stripped.
 
-use std::ffi::OsStr;
-use std::os::fd::OwnedFd;
+use std::ffi::{CString, OsStr};
+use std::os::fd::{AsFd, AsRawFd, OwnedFd};
 use std::path::Path;
+use std::sync::{Mutex, PoisonError};
 
-use crate::config::{ConfigError, ROOT_OWNER};
+use rustix::fs::{AtFlags, FileType, Mode, fchmod, statat};
+use rustix::io::Errno;
+use rustix::net::{AddressFamily, SocketFlags, SocketType, bind, listen, socket_with};
+use rustix::process::umask;
+
+use crate::config::{self, ConfigError, ROOT_OWNER};
+
+const SOCKET_MODE: u32 = 0o600;
+const BIND_UMASK: u32 = 0o177;
+const BACKLOG: i32 = 16;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ListenError {
@@ -20,45 +38,160 @@ pub(crate) enum ListenError {
     Exists,
 }
 
-pub(crate) struct BoundSocket;
+pub(crate) struct BoundSocket {
+    fd: OwnedFd,
+    directory: OwnedFd,
+    name: CString,
+    dev: u64,
+    ino: u64,
+}
 
 /// Binds the daemon socket and requires a root-owned mode `0600` inode.
 ///
 /// # Errors
 ///
-/// Returns [`ListenError::Unavailable`] until bind and the `fstatat` check exist.
+/// Returns a closed [`ListenError`] when the directory is not trusted, the
+/// name already exists, or the bound inode is not the root-owned `0600` socket
+/// still linked at that name.
 pub(crate) fn bind_for_daemon(socket_path: &Path) -> Result<OwnedFd, ListenError> {
     bind_with_owner(socket_path, ROOT_OWNER)
 }
 
-fn bind_with_owner(_socket_path: &Path, _expected_owner: u32) -> Result<OwnedFd, ListenError> {
-    Err(ListenError::Unavailable)
+fn bind_with_owner(socket_path: &Path, expected_owner: u32) -> Result<OwnedFd, ListenError> {
+    let (parent, name) = split_socket(socket_path)?;
+    let directory = config::open_trusted_directory(&parent, expected_owner).map_err(from_config)?;
+    let bound = create_bound(&directory, &name)?;
+    confirm_bound(&bound, expected_owner)?;
+    listen(&bound.fd, BACKLOG).map_err(|_| ListenError::Unavailable)?;
+    confirm_bound(&bound, expected_owner)?;
+    Ok(bound.fd)
 }
 
-pub(crate) fn confirm_bound(_bound: &BoundSocket, _expected_owner: u32) -> Result<(), ListenError> {
-    Err(ListenError::Unavailable)
+pub(crate) fn confirm_bound(bound: &BoundSocket, expected_owner: u32) -> Result<(), ListenError> {
+    let named = statat(&bound.directory, &bound.name, AtFlags::SYMLINK_NOFOLLOW)
+        .map_err(|_| ListenError::Replaced)?;
+    if named.st_dev != bound.dev || named.st_ino != bound.ino {
+        return Err(ListenError::Replaced);
+    }
+    if FileType::from_raw_mode(named.st_mode) != FileType::Socket {
+        return Err(ListenError::NotSocket);
+    }
+    if named.st_mode & 0o7777 != SOCKET_MODE {
+        return Err(ListenError::Permissions);
+    }
+    if named.st_uid != expected_owner {
+        return Err(ListenError::Ownership);
+    }
+    Ok(())
 }
 
-fn create_bound(_directory: &OwnedFd, _name: &OsStr) -> Result<BoundSocket, ListenError> {
-    Err(ListenError::Unavailable)
+fn create_bound(directory: &OwnedFd, name: &OsStr) -> Result<BoundSocket, ListenError> {
+    create_bound_with(directory, name, true)
 }
 
 #[cfg(test)]
-fn create_bound_permissive(
-    _directory: &OwnedFd,
-    _name: &OsStr,
-) -> Result<BoundSocket, ListenError> {
-    Err(ListenError::Unavailable)
+fn create_bound_permissive(directory: &OwnedFd, name: &OsStr) -> Result<BoundSocket, ListenError> {
+    create_bound_with(directory, name, false)
 }
 
-#[allow(dead_code)]
+fn create_bound_with(
+    directory: &OwnedFd,
+    name: &OsStr,
+    lock_mode: bool,
+) -> Result<BoundSocket, ListenError> {
+    let name_text = name.to_str().ok_or(ListenError::Unavailable)?;
+    if name_text.is_empty()
+        || name_text.contains('/')
+        || name_text.contains('\0')
+        || name_text == "."
+        || name_text == ".."
+    {
+        return Err(ListenError::Unavailable);
+    }
+    let proc_path = format!("/proc/self/fd/{}/{name_text}", directory.as_raw_fd());
+    let address = rustix::net::SocketAddrUnix::new(proc_path.as_str())
+        .map_err(|_| ListenError::Unavailable)?;
+    let fd = socket_with(
+        AddressFamily::UNIX,
+        SocketType::SEQPACKET,
+        SocketFlags::CLOEXEC,
+        None::<rustix::net::Protocol>,
+    )
+    .map_err(|_| ListenError::Unavailable)?;
+    let mask = if lock_mode { BIND_UMASK } else { 0 };
+    with_umask(mask, || {
+        bind(fd.as_fd(), &address).map_err(|error| {
+            if error == Errno::ADDRINUSE || error == Errno::EXIST {
+                ListenError::Exists
+            } else {
+                ListenError::Unavailable
+            }
+        })?;
+        if lock_mode {
+            fchmod(fd.as_fd(), Mode::from_bits_truncate(SOCKET_MODE))
+                .map_err(|_| ListenError::Unavailable)?;
+        }
+        Ok(())
+    })?;
+    let name = CString::new(name_text).map_err(|_| ListenError::Unavailable)?;
+    let named = statat(directory, &name, AtFlags::SYMLINK_NOFOLLOW)
+        .map_err(|_| ListenError::Unavailable)?;
+    if FileType::from_raw_mode(named.st_mode) != FileType::Socket {
+        return Err(ListenError::NotSocket);
+    }
+    let directory = rustix::io::dup(directory).map_err(|_| ListenError::Unavailable)?;
+    Ok(BoundSocket {
+        fd,
+        directory,
+        name,
+        dev: named.st_dev,
+        ino: named.st_ino,
+    })
+}
+
+fn split_socket(path: &Path) -> Result<(std::path::PathBuf, std::ffi::OsString), ListenError> {
+    let parent = path.parent().ok_or(ListenError::Unavailable)?;
+    let name = path.file_name().ok_or(ListenError::Unavailable)?;
+    if parent.as_os_str().is_empty() || name.is_empty() {
+        return Err(ListenError::Unavailable);
+    }
+    Ok((parent.to_path_buf(), name.to_os_string()))
+}
+
 fn from_config(error: ConfigError) -> ListenError {
     match error {
         ConfigError::Ownership => ListenError::Ownership,
         ConfigError::Permissions => ListenError::Permissions,
         ConfigError::Symlink => ListenError::Symlink,
         ConfigError::NotDirectory => ListenError::NotDirectory,
-        _ => ListenError::Unavailable,
+        ConfigError::Unavailable
+        | ConfigError::NotRegular
+        | ConfigError::LinkCount
+        | ConfigError::Parse
+        | ConfigError::RootIdentity
+        | ConfigError::WorkerIsBackend
+        | ConfigError::Limits => ListenError::Unavailable,
+    }
+}
+
+fn with_umask<T>(
+    mask: u32,
+    body: impl FnOnce() -> Result<T, ListenError>,
+) -> Result<T, ListenError> {
+    static LOCK: Mutex<()> = Mutex::new(());
+    let _guard = LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    let previous = umask(Mode::from_bits_truncate(mask));
+    let restore = RestoreUmask(previous);
+    let result = body();
+    drop(restore);
+    result
+}
+
+struct RestoreUmask(Mode);
+
+impl Drop for RestoreUmask {
+    fn drop(&mut self) {
+        umask(self.0);
     }
 }
 

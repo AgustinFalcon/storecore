@@ -1,11 +1,34 @@
 //! Daemon accept loop.
 //!
-//! RED: peer checks and opcode dispatch are not implemented. `reconcile_lost_ack`
-//! is not an opcode.
+//! Each connection is authenticated with `SO_PEERCRED` against the configured
+//! backend uid and gid before the frame is read. The worker uid is rejected
+//! with [`BrokerResult::PeerDenied`] and the request is left queued. Only
+//! [`BrokerOperation::SealInput`], [`BrokerOperation::ClaimOutput`] and
+//! [`BrokerOperation::AckOutput`] reach an [`Effect`]. `reconcile_lost_ack` is
+//! not an opcode. Unknown framing is answered [`BrokerResult::Rejected`] and
+//! does not call the effect. The binary's effect is [`ClosedDispatcher`]: this
+//! slice does not wire the production runtime adapter, so a recognized
+//! operation still has no store, mount or systemd effect.
 
-use std::os::fd::AsFd;
+use std::mem::MaybeUninit;
+use std::os::fd::{AsFd, OwnedFd};
+use std::path::Path;
 
-use crate::protocol::{BrokerRequest, BrokerResult};
+use rustix::io::IoSliceMut;
+use rustix::net::sockopt::socket_peercred;
+use rustix::net::{
+    RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, ReturnFlags, SocketFlags, accept_with,
+    recvmsg,
+};
+
+use crate::config::DaemonConfig;
+use crate::listen::bind_for_daemon;
+use crate::protocol::{
+    BrokerOperation, BrokerRequest, BrokerResponse, BrokerResult, REQUEST_LENGTH,
+};
+use crate::transport::{TransportError, send_response};
+
+const DENIAL_REVISION: u64 = 1;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ServeError {
@@ -14,14 +37,16 @@ pub enum ServeError {
     RejectedFrame,
 }
 
-/// Closed operations a connection may invoke.
+/// Closed operations a connection may invoke. Anything else never reaches this
+/// trait.
 pub trait Effect {
     fn seal(&mut self, request: BrokerRequest, input: impl AsFd) -> BrokerResult;
     fn claim(&mut self, request: BrokerRequest) -> BrokerResult;
     fn acknowledge(&mut self, request: BrokerRequest) -> BrokerResult;
 }
 
-/// Fail-closed effect used by the daemon binary.
+/// Fail-closed effect used by the daemon binary. Recognized operations are
+/// answered `Rejected` and do not touch the journal, mounts or systemd.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ClosedDispatcher;
 
@@ -39,28 +64,161 @@ impl Effect for ClosedDispatcher {
     }
 }
 
-/// Runs the daemon from one config path.
+struct Running {
+    config: DaemonConfig,
+    listener: OwnedFd,
+}
+
+/// Runs the daemon from one config path. The owner check is [`crate::config::ROOT_OWNER`].
 ///
 /// # Errors
 ///
-/// Returns `1` once startup exists. The RED stub returns `0`.
-pub fn run<I, S>(_args: I) -> i32
+/// Returns `1` when the arguments, the config or the socket bind fail. A
+/// listening daemon returns `1` only when `accept` itself fails. One rejected
+/// connection does not stop the process.
+pub fn run<I, S>(args: I) -> i32
 where
     I: IntoIterator<Item = S>,
     S: AsRef<std::ffi::OsStr>,
 {
-    0
+    let mut args = args.into_iter();
+    let Some(path) = args.next() else {
+        return 1;
+    };
+    if args.next().is_some() {
+        return 1;
+    }
+    let Ok(running) = prepare(Path::new(path.as_ref())) else {
+        return 1;
+    };
+    serve_forever(&running)
+}
+
+fn prepare(path: &Path) -> Result<Running, ServeError> {
+    let config = DaemonConfig::load(path).map_err(|_| ServeError::Unavailable)?;
+    let listener = bind_for_daemon(config.socket_path()).map_err(|_| ServeError::Unavailable)?;
+    Ok(Running { config, listener })
+}
+
+fn serve_forever(running: &Running) -> i32 {
+    loop {
+        let Ok(connection) = accept_with(&running.listener, SocketFlags::CLOEXEC) else {
+            return 1;
+        };
+        let mut effect = ClosedDispatcher;
+        // A denied or malformed client must not stop the listener.
+        let _ = serve_connection(
+            &connection,
+            running.config.backend_uid(),
+            running.config.backend_gid(),
+            running.config.worker_uid(),
+            &mut effect,
+        );
+    }
 }
 
 #[allow(clippy::similar_names)]
 pub(crate) fn serve_connection(
-    _socket: impl AsFd,
-    _backend_uid: u32,
-    _backend_gid: u32,
-    _worker_uid: u32,
-    _effect: &mut impl Effect,
+    socket: impl AsFd,
+    backend_uid: u32,
+    backend_gid: u32,
+    worker_uid: u32,
+    effect: &mut impl Effect,
 ) -> Result<BrokerResult, ServeError> {
-    Err(ServeError::Unavailable)
+    let peer = socket_peercred(socket.as_fd()).map_err(|_| ServeError::Unavailable)?;
+    if peer.uid.as_raw() == worker_uid
+        || peer.uid.as_raw() != backend_uid
+        || peer.gid.as_raw() != backend_gid
+    {
+        send_fixed(socket.as_fd(), BrokerResult::PeerDenied)?;
+        return Err(ServeError::PeerDenied);
+    }
+
+    let mut payload = [0_u8; REQUEST_LENGTH + 1];
+    let mut slices = [IoSliceMut::new(&mut payload)];
+    let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(2))];
+    let mut ancillary = RecvAncillaryBuffer::new(&mut space);
+    let received = recvmsg(
+        socket.as_fd(),
+        &mut slices,
+        &mut ancillary,
+        RecvFlags::CMSG_CLOEXEC,
+    )
+    .map_err(|_| ServeError::Unavailable)?;
+    if received
+        .flags
+        .intersects(ReturnFlags::TRUNC | ReturnFlags::CTRUNC)
+    {
+        return reject_frame(socket.as_fd());
+    }
+    let mut descriptors = Vec::new();
+    let mut unexpected = false;
+    for message in ancillary.drain() {
+        match message {
+            RecvAncillaryMessage::ScmRights(rights) => descriptors.extend(rights),
+            _ => unexpected = true,
+        }
+    }
+    if unexpected || received.bytes != REQUEST_LENGTH {
+        return reject_frame(socket.as_fd());
+    }
+    let Ok(request) = BrokerRequest::decode(&payload[..REQUEST_LENGTH]) else {
+        return reject_frame(socket.as_fd());
+    };
+    let result = match request.operation() {
+        BrokerOperation::SealInput => {
+            if descriptors.len() != 1 {
+                return reject_frame(socket.as_fd());
+            }
+            let input = descriptors.remove(0);
+            effect.seal(request, input)
+        }
+        BrokerOperation::ClaimOutput => {
+            if !descriptors.is_empty() {
+                return reject_frame(socket.as_fd());
+            }
+            effect.claim(request)
+        }
+        BrokerOperation::AckOutput => {
+            if !descriptors.is_empty() {
+                return reject_frame(socket.as_fd());
+            }
+            effect.acknowledge(request)
+        }
+        BrokerOperation::Unknown => return reject_frame(socket.as_fd()),
+    };
+    let result = if result == BrokerResult::Unknown {
+        BrokerResult::Rejected
+    } else {
+        result
+    };
+    let response = BrokerResponse::create(result, request.job_id(), request.revision())
+        .ok_or(ServeError::Unavailable)?;
+    send_response(socket.as_fd(), response).map_err(|error| from_transport(&error))?;
+    Ok(result)
+}
+
+fn reject_frame(socket: impl AsFd) -> Result<BrokerResult, ServeError> {
+    send_fixed(socket, BrokerResult::Rejected)?;
+    Err(ServeError::RejectedFrame)
+}
+
+fn send_fixed(socket: impl AsFd, result: BrokerResult) -> Result<(), ServeError> {
+    let response =
+        BrokerResponse::create(result, [0; 16], DENIAL_REVISION).ok_or(ServeError::Unavailable)?;
+    send_response(socket, response).map_err(|error| from_transport(&error))
+}
+
+fn from_transport(error: &TransportError) -> ServeError {
+    match error {
+        TransportError::PeerDenied => ServeError::PeerDenied,
+        TransportError::Io | TransportError::PartialWrite => ServeError::Unavailable,
+        TransportError::Truncated
+        | TransportError::InvalidFrame
+        | TransportError::MissingFileDescriptor
+        | TransportError::ExcessFileDescriptors
+        | TransportError::UnexpectedAncillary => ServeError::RejectedFrame,
+    }
 }
 
 #[cfg(test)]
