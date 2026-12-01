@@ -27,8 +27,19 @@
   y la copia se retiene.
 - RED primero: el commit de pruebas (comportamiento stub) dejó 31 de 160 pruebas
   lib en rojo; el siguiente implementa y deja `cargo +1.100.0 fmt --check`,
-  `clippy --all-targets -D warnings` y `test --all-targets` en verde (160
+  `clippy --all-targets -D warnings` y `test --all-targets` en verde (162
   pruebas lib, 46 ignoradas de PID 1 sin cambios).
+- Ronda 1 de reviews sobre `d032485b` (Verify `46586240599` 7/7): arquitectura
+  `APPROVED` sin P0–P3; seguridad `CHANGES_REQUIRED` con un P3: el puerto
+  `CopyStore::create(JobId)` no imponía en producción `O_CREAT|O_EXCL|O_NOFOLLOW`
+  ni el `fsync` del directorio. Ambos recibos se preservan como
+  `...-d032485b-superseded.md`. Corrección: `CopyStore` expone sólo el
+  descriptor del directorio de copias (`directory()`), el handler crea
+  `<job hex>.out` con `openat` (`CREATE|EXCL|NOFOLLOW`, `0444`), exige por
+  `fstat` archivo regular, `nlink 1`, modo `0444` y tamaño 0 antes de escribir,
+  y hace `fsync` del directorio antes de persistir `Claimed`; pruebas nuevas para
+  symlink en el nombre de la copia, directorio de copias ausente y la
+  verificación de copia fresca.
 - Residual declarado: el fake no hace `fchown`; el `fstat` real de owner root
   sobre la copia se verifica en 4B-4/4C. No hay cableado a daemon/socket.
   Ninguna casilla de `plan.md`/`tasks.json` se marca.

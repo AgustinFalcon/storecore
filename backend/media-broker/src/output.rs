@@ -13,7 +13,7 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::path::PathBuf;
 
-use rustix::fs::{FileType, Mode, OFlags, Stat, fstat, open, openat};
+use rustix::fs::{FileType, Mode, OFlags, Stat, fstat, fsync, open, openat};
 use sha2::{Digest, Sha256};
 
 use crate::journal::DurableBlockReason;
@@ -26,6 +26,7 @@ const OUTPUT_NAME: &str = "output.bin";
 const RESULT_NAME: &str = "result.bin";
 const COPY_MODE: u32 = 0o444;
 const COPY_OWNER: u32 = 0;
+const COPY_SUFFIX: &[u8] = b".out";
 const FORBIDDEN_SOURCE_MODE: u32 = 0o7022;
 const CHUNK: usize = 8192;
 
@@ -97,13 +98,11 @@ pub struct StoredCopy {
 }
 
 pub trait CopyStore {
-    /// Creates the broker copy for `job_id` exclusively, without following
-    /// links, with mode 0444. The descriptor is writable and readable.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`CopyError`] when the destination cannot be created.
-    fn create(&mut self, job_id: JobId) -> Result<OwnedFd, CopyError>;
+    /// The broker-owned copy directory, opened once by the adapter. The
+    /// handler creates `<job hex>.out` in it with `openat`
+    /// (`O_CREAT|O_EXCL|O_NOFOLLOW`, mode 0444), so the port never receives a
+    /// full path and cannot hand back a pre-existing or followed inode.
+    fn directory(&self) -> BorrowedFd<'_>;
 
     /// Attests owner, mode, size and digest of the stored copy.
     ///
@@ -336,16 +335,21 @@ impl<Copies: CopyStore> OutputBroker<Copies> {
         observe(Stage::SourceMeasured);
         open_worker_file(&job_dir, RESULT_NAME, uid)?;
 
-        let destination = self
-            .copies
-            .create(record.job_id())
-            .map_err(|CopyError| Failure::CopyUnavailable)?;
+        let destination = openat(
+            self.copies.directory(),
+            copy_name(record.job_id()).as_slice(),
+            OFlags::RDWR | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::from_bits_truncate(COPY_MODE),
+        )
+        .map_err(|_| Failure::CopyUnavailable)?;
         let mut destination = File::from(destination);
+        check_fresh_copy(&fstat(&destination).map_err(|_| ArtifactFault::CopyIo)?)?;
         let (copied, copied_digest) = copy_exact(&mut output, &mut destination, request.size())?;
         if copied != length || copied_digest != digest {
             return Err(ArtifactFault::SourceChanged.into());
         }
         destination.sync_all().map_err(|_| ArtifactFault::CopyIo)?;
+        fsync(self.copies.directory()).map_err(|_| ArtifactFault::CopyIo)?;
         observe(Stage::CopyWritten);
         let after = fstat(&output).map_err(|_| ArtifactFault::SourceUnavailable)?;
         if identity(&after) != identity(&first) {
@@ -477,6 +481,28 @@ fn open_worker_file(
         return Err(ArtifactFault::Mode);
     }
     Ok((descriptor, metadata))
+}
+
+fn copy_name(job_id: JobId) -> Vec<u8> {
+    let mut name = encode_job_hex(job_id).to_vec();
+    name.extend_from_slice(COPY_SUFFIX);
+    name
+}
+
+fn check_fresh_copy(metadata: &Stat) -> Result<(), ArtifactFault> {
+    if FileType::from_raw_mode(metadata.st_mode) != FileType::RegularFile {
+        return Err(ArtifactFault::NotRegular);
+    }
+    if metadata.st_nlink != 1 {
+        return Err(ArtifactFault::LinkCount);
+    }
+    if metadata.st_mode & 0o7777 != COPY_MODE {
+        return Err(ArtifactFault::CopyMode);
+    }
+    if metadata.st_size != 0 {
+        return Err(ArtifactFault::CopyMismatch);
+    }
+    Ok(())
 }
 
 fn size_of(metadata: &Stat) -> Option<u64> {
@@ -1203,12 +1229,12 @@ mod tests {
     }
 
     #[test]
-    fn a_port_that_cannot_create_the_copy_changes_nothing() {
+    fn a_copy_directory_that_cannot_create_the_copy_changes_nothing() {
         let world = World::new();
         let mut store = world.store();
         let staged = world.stage(&mut store, 1, CONTENT);
-        let mut copies = world.copies();
-        copies.fail_create = true;
+        let copies = world.copies();
+        fs::remove_dir_all(&world.copies).expect("remove copy directory");
         let mut broker = OutputBroker::new(world.mounts.clone(), world.principal(), copies);
         let before = snapshot(&store);
         assert_eq!(
@@ -1224,6 +1250,71 @@ mod tests {
             Err(OutputError::CopyUnavailable)
         );
         assert_untouched(&store, &before);
+    }
+
+    #[test]
+    fn a_symlink_at_the_copy_name_is_never_followed() {
+        let world = World::new();
+        let mut store = world.store();
+        let staged = world.stage(&mut store, 1, CONTENT);
+        let target = world.base.join("victim");
+        fs::write(&target, b"victim").expect("victim");
+        symlink(&target, world.copy_path(staged.id)).expect("symlink");
+        let mut broker = world.broker();
+        let before = snapshot(&store);
+        assert_eq!(
+            broker
+                .claim(
+                    &mut store,
+                    world.claim(&staged),
+                    world.principal(),
+                    boot(),
+                    NOW
+                )
+                .map(|_| ()),
+            Err(OutputError::CopyUnavailable)
+        );
+        assert_untouched(&store, &before);
+        assert_eq!(fs::read(&target).expect("victim"), b"victim");
+    }
+
+    #[test]
+    fn a_fresh_copy_must_be_an_empty_single_link_regular_0444_file() {
+        let world = World::new();
+        let stat = |path: &Path| {
+            let file = File::open(path).expect("open");
+            fstat(&file).expect("fstat")
+        };
+        let fresh = world.base.join("fresh");
+        fs::write(&fresh, b"").expect("fresh");
+        fs::set_permissions(&fresh, fs::Permissions::from_mode(0o444)).expect("mode");
+        assert_eq!(check_fresh_copy(&stat(&fresh)), Ok(()));
+
+        let writable = world.base.join("writable");
+        fs::write(&writable, b"").expect("writable");
+        fs::set_permissions(&writable, fs::Permissions::from_mode(0o644)).expect("mode");
+        assert_eq!(
+            check_fresh_copy(&stat(&writable)),
+            Err(ArtifactFault::CopyMode)
+        );
+
+        let used = world.base.join("used");
+        fs::write(&used, b"x").expect("used");
+        fs::set_permissions(&used, fs::Permissions::from_mode(0o444)).expect("mode");
+        assert_eq!(
+            check_fresh_copy(&stat(&used)),
+            Err(ArtifactFault::CopyMismatch)
+        );
+
+        fs::hard_link(&fresh, world.base.join("alias")).expect("link");
+        assert_eq!(
+            check_fresh_copy(&stat(&fresh)),
+            Err(ArtifactFault::LinkCount)
+        );
+        assert_eq!(
+            check_fresh_copy(&stat(&world.base)),
+            Err(ArtifactFault::NotRegular)
+        );
     }
 
     #[test]
@@ -1638,7 +1729,6 @@ mod tests {
             FakeCopies {
                 directory,
                 report: Report::default(),
-                fail_create: false,
                 fail_inspect: false,
             }
         }
@@ -1648,7 +1738,7 @@ mod tests {
         }
 
         fn copy_path(&self, id: JobId) -> PathBuf {
-            self.copies.join(copy_name(id))
+            self.copies.join(copy_file_name(id))
         }
 
         fn copy_names(&self) -> Vec<String> {
@@ -1830,7 +1920,7 @@ mod tests {
         fs::set_permissions(path, fs::Permissions::from_mode(0o444)).expect("read only");
     }
 
-    fn copy_name(id: JobId) -> String {
+    fn copy_file_name(id: JobId) -> String {
         format!(
             "{}.out",
             String::from_utf8(encode_job_hex(id).to_vec()).expect("hex")
@@ -1848,22 +1938,12 @@ mod tests {
     struct FakeCopies {
         directory: OwnedFd,
         report: Report,
-        fail_create: bool,
         fail_inspect: bool,
     }
 
     impl CopyStore for FakeCopies {
-        fn create(&mut self, job_id: JobId) -> Result<OwnedFd, CopyError> {
-            if self.fail_create {
-                return Err(CopyError);
-            }
-            openat(
-                &self.directory,
-                copy_name(job_id).as_str(),
-                OFlags::RDWR | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-                Mode::from_bits_truncate(0o444),
-            )
-            .map_err(|_| CopyError)
+        fn directory(&self) -> BorrowedFd<'_> {
+            self.directory.as_fd()
         }
 
         fn inspect(
