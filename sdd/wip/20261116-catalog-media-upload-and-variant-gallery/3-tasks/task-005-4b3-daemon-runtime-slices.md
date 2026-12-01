@@ -188,10 +188,12 @@ no se resuelven por defecto.
   - `Allocated` o `InputSealed` + `Retained`: mismatch, cuarentena y admisión
     cerrada, mount conservado.
   - `Released` (4B-3c2) + `Absent`: consistente, admisión abierta, sin terminate
-    ni cleanup. `Released` + `Active`, `Retained` o `Unknown`: discrepancia;
-    `reconcile` lo pasa a `Quarantined` (único sucesor de `Released`), conserva
-    la evidencia, cierra admisión y el registro vuelve a contar en el pool de
-    cuarentena de `BudgetUsage`.
+    ni cleanup. `Released` + `Active`, `Retained`, `Terminal` (unidades todavía
+    cargadas pero inactivas) o `Unknown`: discrepancia; `reconcile` lo pasa a
+    `Quarantined` (único sucesor de `Released`), conserva la evidencia y cierra
+    admisión. El registro vuelve a contar como cualquier `Quarantined` en
+    `BudgetUsage::with_record`: ocupa job y mount en los contadores globales y
+    bytes e inodes sólo en el pool de cuarentena.
 - La misma regla vale en todas las rutas de reinicio. Un job sin ACK (`Allocated`
   o `Running`) con unidades activas se termina sólo en su worker y el mount se
   retiene, y el job se cuarentena o termina según corresponda. Un discrepancy
@@ -327,8 +329,9 @@ prueba de ausencia del worker y del mount producida por el cleanup de 4B-3c (un
 valor que sólo el cleanup construye tras verificar ausencia por systemd y por
 `mountinfo`; sin esa prueba la transición no existe). `Released` tiene un único
 sucesor, `Quarantined`, que sólo usa `reconcile` si las unidades reaparecen.
-`BudgetUsage::from_records` no cuenta `Released`; el registro vuelve a contar si
-pasa a `Quarantined`. El cambio de formato lleva una migración explícita que no
+`BudgetUsage::from_records` no cuenta `Released`; si pasa a `Quarantined`, el
+registro vuelve a contar según `with_record` (job y mount globales, bytes e
+inodes en el pool de cuarentena). El cambio de formato lleva una migración explícita que no
 altera ninguna migración ya publicada: las migraciones existentes quedan
 byte a byte iguales y un journal anterior se abre sin pérdida.
 
@@ -344,10 +347,12 @@ RED primero:
   inodes que ocupaba el anterior, también tras reabrir el journal;
 - un journal escrito antes de la migración se abre y reconstruye el mismo
   presupuesto; una migración ya publicada no cambia (comparación byte a byte);
-- un `Released` con unidades presentes en el inventario (`Active`, `Retained` o
-  `Unknown`) no se acepta: `reconcile` lo pasa a `Quarantined`, conserva la
-  evidencia, cierra admisión y el registro vuelve a contar en el pool de
-  cuarentena;
+- un `Released` con unidades presentes en el inventario (`Active`, `Retained`,
+  `Terminal` o `Unknown`) no se acepta: `reconcile` lo pasa a `Quarantined`,
+  conserva la evidencia y cierra admisión; mientras ese registro está en
+  cuarentena, un job nuevo es rechazado con `JobLimit` y `MountLimit` cuando
+  esos límites están agotados, y sus bytes e inodes cuentan sólo en el pool de
+  cuarentena, no en los contadores activos;
 - un fallo al persistir `Released` retiene el job y el presupuesto, y cierra
   admisión durable.
 
