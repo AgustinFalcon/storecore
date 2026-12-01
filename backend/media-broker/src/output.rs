@@ -225,8 +225,46 @@ impl<Copies: CopyStore> OutputBroker<Copies> {
         now_ms: u64,
         observe: &mut dyn FnMut(Stage),
     ) -> Result<ClaimOutcome, OutputError> {
-        let _ = (store, request, principal, boot_id, now_ms, observe);
-        Err(OutputError::Rejected(OutputRejection::WrongOperation))
+        if request.operation() != BrokerOperation::ClaimOutput {
+            return Err(OutputError::Rejected(OutputRejection::WrongOperation));
+        }
+        let record = admit(store, request, principal, boot_id)?;
+        match record.output_phase() {
+            OutputPhase::None => {}
+            OutputPhase::Claimed => {
+                return Err(OutputError::Rejected(OutputRejection::AlreadyClaimed));
+            }
+            OutputPhase::Acked => {
+                return Err(OutputError::Rejected(OutputRejection::AlreadyAcked));
+            }
+        }
+        if record.revision() != request.revision() {
+            return Err(OutputError::Rejected(OutputRejection::StaleRevision));
+        }
+        let proof = match self.verify_and_copy(record, request, observe) {
+            Ok(proof) => proof,
+            Err(Failure::CopyUnavailable) => return Err(OutputError::CopyUnavailable),
+            Err(Failure::Fault(fault)) => {
+                return Err(
+                    match store.quarantine_and_latch(record.job_id(), record.revision(), now_ms) {
+                        Ok(_) => OutputError::Quarantined(fault),
+                        Err(error) => OutputError::Store(error),
+                    },
+                );
+            }
+        };
+        let claimed = store
+            .advance_output_phase(
+                record.job_id(),
+                record.revision(),
+                principal,
+                boot_id,
+                OutputPhase::Claimed,
+                now_ms,
+            )
+            .map_err(OutputError::Store)?;
+        let response = response(BrokerResult::ArtifactReady, claimed)?;
+        Ok(ClaimOutcome { proof, response })
     }
 
     /// Accepts the ACK of a claimed output; the job stays `Terminal`.
@@ -245,8 +283,33 @@ impl<Copies: CopyStore> OutputBroker<Copies> {
         boot_id: BootId,
         now_ms: u64,
     ) -> Result<BrokerResponse, OutputError> {
-        let _ = (store, request, principal, boot_id, now_ms);
-        Err(OutputError::Rejected(OutputRejection::WrongOperation))
+        if request.operation() != BrokerOperation::AckOutput {
+            return Err(OutputError::Rejected(OutputRejection::WrongOperation));
+        }
+        let record = admit(store, request, principal, boot_id)?;
+        match record.output_phase() {
+            OutputPhase::None => {
+                return Err(OutputError::Rejected(OutputRejection::NotClaimed));
+            }
+            OutputPhase::Claimed => {}
+            OutputPhase::Acked => {
+                return Err(OutputError::Rejected(OutputRejection::AlreadyAcked));
+            }
+        }
+        if record.revision() != request.revision() {
+            return Err(OutputError::Rejected(OutputRejection::StaleRevision));
+        }
+        let acked = store
+            .advance_output_phase(
+                record.job_id(),
+                record.revision(),
+                principal,
+                boot_id,
+                OutputPhase::Acked,
+                now_ms,
+            )
+            .map_err(OutputError::Store)?;
+        response(BrokerResult::AckAccepted, acked)
     }
 
     fn verify_and_copy(
@@ -341,8 +404,15 @@ impl<Copies: CopyStore> OutputBroker<Copies> {
 /// Returns [`OutputError::Rejected`] for an unknown or not-`Claimed` job and
 /// [`OutputError::Store`] if the latch cannot be persisted.
 pub fn reconcile_lost_ack(store: &mut BrokerStore, job_id: JobId) -> Result<(), OutputError> {
-    let _ = (store, job_id);
-    Err(OutputError::Rejected(OutputRejection::UnknownJob))
+    let record = store
+        .record(job_id)
+        .map_err(|_| OutputError::Rejected(OutputRejection::UnknownJob))?;
+    if record.output_phase() != OutputPhase::Claimed {
+        return Err(OutputError::Rejected(OutputRejection::NotClaimed));
+    }
+    store
+        .block_durably(DurableBlockReason::AckLost, AdmissionBlock::AckLost)
+        .map_err(OutputError::Store)
 }
 
 fn admit(

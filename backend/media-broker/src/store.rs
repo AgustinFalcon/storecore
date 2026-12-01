@@ -175,8 +175,32 @@ impl BrokerStore {
         next: OutputPhase,
         now_ms: u64,
     ) -> Result<JobRecord, StoreError> {
-        let _ = (job_id, expected_revision, principal, boot_id, next, now_ms);
-        Err(StoreError::MissingJob)
+        if self.admission != AdmissionStatus::Open {
+            return Err(StoreError::AdmissionClosed);
+        }
+        let current = self.record(job_id)?;
+        if current.principal() != principal || current.boot_id() != boot_id {
+            return Err(StoreError::AuthorityDenied);
+        }
+        match current.advance_output_phase(expected_revision, next, now_ms) {
+            Ok(updated) => {
+                self.persist_or_block(updated)?;
+                self.records.insert(updated.job_id(), updated);
+                Ok(updated)
+            }
+            Err(
+                error @ (StateError::InvalidTransition
+                | StateError::InvalidTimestamp
+                | StateError::RevisionExhausted),
+            ) => {
+                self.block_durably(
+                    DurableBlockReason::InvalidTransition,
+                    AdmissionBlock::InvalidTransition,
+                )?;
+                Err(StoreError::State(error))
+            }
+            Err(error) => Err(StoreError::State(error)),
+        }
     }
 
     #[must_use]

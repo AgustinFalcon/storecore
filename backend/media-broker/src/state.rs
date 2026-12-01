@@ -196,7 +196,6 @@ impl OutputPhase {
         }
     }
 
-    #[allow(dead_code)]
     const fn successor(self) -> Option<Self> {
         match self {
             Self::None => Some(Self::Claimed),
@@ -251,6 +250,11 @@ impl JobRecord {
         }
         if fields.created_at_ms == 0 || fields.updated_at_ms < fields.created_at_ms {
             return Err(StateError::InvalidTimestamp);
+        }
+        if fields.output_phase != OutputPhase::None
+            && !matches!(fields.state, JobState::Terminal | JobState::Quarantined)
+        {
+            return Err(StateError::InvalidTransition);
         }
         Ok(Self {
             job_id,
@@ -339,8 +343,24 @@ impl JobRecord {
         next: OutputPhase,
         now_ms: u64,
     ) -> Result<Self, StateError> {
-        let _ = (expected_revision, next, now_ms);
-        Err(StateError::InvalidTransition)
+        if self.revision != expected_revision {
+            return Err(StateError::StaleRevision);
+        }
+        if self.revision == MAX_REVISION {
+            return Err(StateError::RevisionExhausted);
+        }
+        if self.state != JobState::Terminal || self.output_phase.successor() != Some(next) {
+            return Err(StateError::InvalidTransition);
+        }
+        if now_ms < self.updated_at_ms {
+            return Err(StateError::InvalidTimestamp);
+        }
+        Ok(Self {
+            revision: self.revision + 1,
+            updated_at_ms: now_ms,
+            output_phase: next,
+            ..self
+        })
     }
 
     #[must_use]

@@ -15,7 +15,7 @@ use crate::state::{
 };
 
 const MAGIC: [u8; 4] = *b"SCBJ";
-const RECORD_VERSION: u16 = 1;
+const RECORD_VERSION: u16 = 2;
 const LEGACY_RECORD_VERSION: u16 = 1;
 const GATE_VERSION: u16 = 1;
 const PAYLOAD_LENGTH: usize = 96;
@@ -413,6 +413,7 @@ fn encode(record: JobRecord) -> [u8; RECORD_LENGTH] {
     bytes[0..4].copy_from_slice(&MAGIC);
     bytes[4..6].copy_from_slice(&RECORD_VERSION.to_be_bytes());
     bytes[6] = record.state().to_wire();
+    bytes[7] = record.output_phase().to_wire();
     bytes[8..24].copy_from_slice(&record.job_id().bytes());
     bytes[24..32].copy_from_slice(&record.revision().to_be_bytes());
     bytes[32..36].copy_from_slice(&record.principal().uid().to_be_bytes());
@@ -436,10 +437,11 @@ fn decode(bytes: &[u8; RECORD_LENGTH]) -> Result<JobRecord, JournalError> {
     if version != RECORD_VERSION && version != LEGACY_RECORD_VERSION {
         return Err(JournalError::UnsupportedVersion);
     }
-    if bytes[92..96] != [0; 4] || bytes[7] != 0 {
+    if bytes[92..96] != [0; 4] || (version == LEGACY_RECORD_VERSION && bytes[7] != 0) {
         return Err(JournalError::InvalidReservedBytes);
     }
-    let output_phase = OutputPhase::None;
+    let output_phase =
+        OutputPhase::from_wire(bytes[7]).ok_or(JournalError::InvalidReservedBytes)?;
     let expected = Sha256::digest(&bytes[..PAYLOAD_LENGTH]);
     if bytes[PAYLOAD_LENGTH..] != expected[..] {
         return Err(JournalError::ChecksumMismatch);
