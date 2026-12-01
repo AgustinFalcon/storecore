@@ -67,15 +67,24 @@ variantes de `JobState` (el conjunto está congelado por el ADR; `Terminal`
 sólo transiciona a `Quarantined`, y `JobState::allows` rechaza
 `Terminal -> Terminal`).
 
-Registro durable de claim/ACK. El journal pasa a `VERSION = 2` con una fase de
-salida cerrada `OutputPhase { None, Claimed, Acked }` en un byte que hoy es
+Registro durable de claim/ACK. El registro de job del journal pasa a
+`VERSION = 2` (el gate `admission.blocked` conserva su propia versión 1 y
+`read_gate` sigue aceptándola; `AckLost` es un valor nuevo del byte de razón
+dentro de esa versión) con una fase de salida cerrada `OutputPhase { None, Claimed, Acked }` en un byte que hoy es
 reservado. Reglas: un registro v1 se carga como `None`; un valor de fase
 desconocido, o un byte reservado restante distinto de cero, falla como
 `InvalidReservedBytes`; las fases son monótonas (`None -> Claimed -> Acked`) y
-sólo avanzan con un CAS nuevo que conserva el estado `Terminal`, incrementa la
-revisión y mantiene el principal y el boot-id; cualquier otra combinación
-(`Claimed` sobre un job no `Terminal`, retroceso, salto) es
-`InvalidTransition`. El cambio se escribe con el mismo patrón
+sólo avanzan con un CAS interno nuevo (`advance_output_phase`) que conserva el
+estado `Terminal`, incrementa la revisión y mantiene el principal y el
+boot-id. Los handlers validan antes de llamarlo y devuelven un rechazo tipado
+**sin efecto sobre admisión** (`OutputRejected`) para todo pedido inválido del
+cliente: claim de un job no `Terminal`, claim repetido, claim tras el ACK, ACK
+sin claim o repetido, revisión, boot-id o principal distintos. Ese rechazo no
+llama a `BrokerStore::transition` ni a `block_durably`. Sólo una inconsistencia
+interna (el CAS recibe un salto o retroceso que los handlers ya debieron
+filtrar, o un registro con fase inválida) devuelve
+`StateError::InvalidTransition` y se trata como el resto del store: cierra
+admisión de forma durable. El cambio se escribe con el mismo patrón
 fsync/rename/dir-fsync del journal y no usa archivos laterales (un archivo
 extra rompería `BrokerStore::open` con `UnexpectedEntry`). La fase sobrevive al
 reinicio.
@@ -83,21 +92,27 @@ reinicio.
 - Sólo un job `Terminal` en fase `None` puede reclamarse. El claim y el ACK
   exigen el mismo principal, boot-id y revisión; un boot-id distinto se rechaza
   igual que una revisión vieja. El claim es de un solo uso: un segundo claim, o
-  un claim tras el ACK, se rechaza sin nueva prueba y sin cerrar admisión.
+  un claim tras el ACK, es un `OutputRejected` sin nueva prueba y sin cerrar
+  admisión.
 - Verificación sin TOCTOU: rutas derivadas sólo por el broker desde el job
   (nunca del cliente) y resueltas con `openat` desde un directorio ya abierto;
   un único `open` con `O_NOFOLLOW` por archivo, luego `fstat` y lectura/digest
   sobre ese mismo descriptor. Se rechazan symlink, directorio, device, fifo,
-  socket y todo archivo no regular, `nlink != 1`, tamaño sobre el límite o
-  distinto del declarado, y digest distinto. El dueño esperado de `output.bin`
-  y `result.bin` es el UID del worker ya ligado al job (los escribe el worker,
+  socket y todo archivo no regular y `nlink != 1` en `output.bin` y en
+  `result.bin`. El tamaño y el digest declarados por la request (una sola
+  pareja por frame) se aplican **sólo a `output.bin`**: tamaño sobre el límite o
+  distinto del declarado y digest distinto lo rechazan. `result.bin` es un
+  frame distinto de otra longitud: se verifica como archivo regular con
+  `nlink == 1`, dueño y bits de modo, pero no se compara con ese tamaño ni
+  digest. El dueño esperado de `output.bin` y `result.bin` es el UID del worker ya ligado al job (los escribe el worker,
   como prueba el harness PID 1), nunca root ni un valor del cliente. Del modo
   del archivo del worker sólo se exige que no tenga escritura de grupo/otros
   ni setuid, setgid o sticky; el slice no exige `0444` sobre el original. El
   contenido de `result.bin` lo interpreta 4B-4.
 - Copia para el contrato Kotlin (`MediaBrokerArtifactProof` exige dueño root y
-  modo `0444`). El claim no entrega el archivo del worker. Los bytes salen del
-  descriptor ya verificado; el destino se crea con `O_CREAT|O_EXCL|O_NOFOLLOW`
+  modo `0444`). El claim no entrega el archivo del worker ni `result.bin`: la
+  copia y la prueba cubren sólo `output.bin`. Los bytes salen del descriptor
+  ya verificado; el destino se crea con `O_CREAT|O_EXCL|O_NOFOLLOW`
   vía `openat` en un directorio del broker, modo `0444`, dueño root, se
   sincroniza y se vuelve a medir con `fstat` más una segunda lectura de ese
   descriptor de destino (no con una nueva resolución de ruta). El tamaño y el
@@ -144,7 +159,12 @@ el archivo del worker; falla al persistir `Claimed` sin prueba, con admisión
 cerrada y copia retenida; ACK duplicado, con revisión vieja, boot-id o
 principal distinto, o sin claim, rechazado sin cerrar admisión; reapertura del
 store que todavía ve la fase `Claimed` y rechaza un segundo ACK; registro v1
-cargado como `None`; fase desconocida rechazada; ACK perdido cierra admisión
+cargado como `None`; un gate v1 (con cada razón existente) sigue cerrando
+admisión tras `open` y `finish_reconciliation`; fase desconocida rechazada;
+claim de un job no `Terminal`, claim repetido y claim tras ACK devuelven
+`OutputRejected` sin llamar a `transition` ni cerrar admisión; `result.bin`
+con otra longitud y digest que `output.bin` se acepta si cumple los chequeos
+de archivo; ACK perdido cierra admisión
 con `AckLost`, también tras reabrir el store; ningún camino borra evidencia sin
 ACK.
 
