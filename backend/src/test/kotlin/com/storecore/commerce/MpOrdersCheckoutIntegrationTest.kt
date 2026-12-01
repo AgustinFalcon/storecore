@@ -871,6 +871,34 @@ class MpOrdersCheckoutIntegrationTest(
         assertEquals(creates, Fakes.createRequests.size, "a crashed search marker must require recovery, not a second provider create")
     }
 
+    @Test
+    fun `GUARD stuck recover marker withholds the cached url until a later recover re-admits and clears it`() {
+        val providerOrderId = "ORD-STUCK-${UUID.randomUUID()}"
+        val checkoutUrl = "https://www.mercadopago.com.ar/checkout/$providerOrderId"
+        Fakes.createResult.set(CreationObservation.VerifiedSuccess(providerOrderId, checkoutUrl))
+        val orderId = try { checkout("SKU-STUCK-MARKER-${UUID.randomUUID()}") } finally { Fakes.createResult.set(null) }
+        val attemptId = latestAttemptId(orderId)
+        assertEquals(checkoutUrl, attempts.startForLocalOrder(orderId))
+        val reference = jdbc.queryForObject("SELECT external_reference FROM mp_checkout_attempts WHERE id=?", String::class.java, attemptId)!!
+        val amount = jdbc.queryForObject("SELECT amount FROM mp_checkout_attempts WHERE id=?", BigDecimal::class.java, attemptId)!!
+        val creates = Fakes.createRequests.size
+
+        Fakes.searchHandler.set { _: OfficialOrderSearchQuery -> throw IllegalStateException("simulated search crash after admission") }
+        val crash = try { runCatching { attempts.recover(attemptId) }.exceptionOrNull() } finally { Fakes.searchHandler.set(null) }
+        assertTrue(crash is IllegalStateException, crash.toString())
+        assertEquals("RECOVERY_REQUIRED", jdbc.queryForObject("SELECT state FROM mp_checkout_attempts WHERE id=?", String::class.java, attemptId))
+        assertEquals(RecoverSearchMarker.IN_FLIGHT, RecoverSearchMarker.fromWire(jdbc.queryForObject("SELECT error_sanitized FROM mp_checkout_attempts WHERE id=?", String::class.java, attemptId)))
+        assertEquals(null, attempts.startForLocalOrder(orderId), "a stuck marker must withhold the cached url")
+
+        Fakes.searchResult.set(OfficialOrderSearchResult(listOf(RemoteOrderCandidate(providerOrderId, reference, "user-1", "app-1", amount, PaymentCurrency.ARS)), 1, true))
+        val recovered = try { attempts.recover(attemptId) } finally { Fakes.searchResult.set(OfficialOrderSearchResult(emptyList(), 1, true)) }
+
+        assertEquals("READY_FOR_REDIRECT", recovered["state"])
+        assertEquals(null, jdbc.queryForObject("SELECT error_sanitized FROM mp_checkout_attempts WHERE id=?", String::class.java, attemptId))
+        assertEquals(checkoutUrl, attempts.startForLocalOrder(orderId))
+        assertEquals(creates, Fakes.createRequests.size, "a later recovery must never open a second provider create")
+    }
+
     private fun latestAttemptId(orderId: Long): Long =
         jdbc.queryForObject("SELECT id FROM mp_checkout_attempts WHERE order_id=? ORDER BY attempt_no DESC LIMIT 1", Long::class.java, orderId)!!
 
