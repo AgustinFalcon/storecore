@@ -33,7 +33,13 @@
   archivo del worker y el caso de reemplazo de ruta eran ambiguos, la copia
   root `0444` no estaba atada a los descriptores origen/destino, el claim no
   era de un solo uso y el slice C aceptaba configuración con permisos de
-  grupo. El plan se reescribió de nuevo y se re-gatea el nuevo head.
+  grupo. El plan se reescribió (head `2eb7c5f2`, Verify `46544947839` 7/7).
+- La tercera pasada sobre `2eb7c5f2`: seguridad `APPROVED` sin P0–P3;
+  arquitectura `CHANGES_REQUIRED` con tres P3 (el rechazo de fase debía ser un
+  `OutputRejected` sin efecto sobre admisión y no `InvalidTransition`, el gate
+  `admission.blocked` conserva su versión 1 y el tamaño/digest de la request
+  sólo aplican a `output.bin`). Se corrigió en el head siguiente y se re-gatea
+  con las dos reviews, porque una aprobación sobre un head anterior no cuenta.
 
 ## 2026-11-30 — persist reviews PR #490, MEDIA-NORMALIZE-004 sigue abierto
 
