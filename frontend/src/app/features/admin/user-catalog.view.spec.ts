@@ -232,6 +232,7 @@ describe('bounded administrative catalog', () => {
     expect(store.snapshot.draft).toBe(submitted); expect(save).toHaveBeenCalledTimes(1);
     pending.next(result[0]); pending.complete();
     expect(store.snapshot.draft.sku).toBe('');
+    expect(store.productDirty).toBe(false);
     store.ngOnDestroy();
   });
 });
