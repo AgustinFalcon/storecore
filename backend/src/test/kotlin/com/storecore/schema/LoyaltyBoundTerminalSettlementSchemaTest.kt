@@ -365,10 +365,7 @@ class LoyaltyBoundTerminalSettlementSchemaTest {
         assertEquals("storecore_migrator", db.queryForObject("SELECT pg_get_userbyid(proowner) FROM pg_proc WHERE oid='public.loyalty_guard_attempt_after_terminal_authority()'::regprocedure", String::class.java))
         db.dataSource!!.connection.use { c -> c.createStatement().use { s ->
             s.execute("SET ROLE storecore_migrator")
-            assertEquals("22023", assertThrows(SQLException::class.java) { s.execute("SELECT public.loyalty_terminal_settle(NULL,NULL)") }.sqlState)
-            val missing = s.executeQuery("SELECT public.loyalty_terminal_settle('${UUID.randomUUID()}',9223372036854775807)::text")
-            assertTrue(missing.next())
-            assertTrue(missing.getString(1).contains("NOT_FOUND"))
+            assertEquals("0A000", assertThrows(SQLException::class.java) { s.execute("SELECT public.loyalty_terminal_settle('${UUID.randomUUID()}',1)") }.sqlState)
         } }
     }
 
