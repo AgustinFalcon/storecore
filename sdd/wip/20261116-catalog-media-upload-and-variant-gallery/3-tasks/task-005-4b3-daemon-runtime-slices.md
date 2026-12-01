@@ -7,6 +7,12 @@ secretos, deploy, Cloudinary, Kotlin ni `Ready`.
 Base: `master b3c1de44e0b9fa2cbd02eaf58d3cbe7f456b7865` (TASK-005 slices A/B/C
 integrados: #501 plan, #507 slice A, #512 slice B, #513 slice C).
 
+Decisiones del usuario, 2026-12-01: D1, D2, D3 y D6 quedaron decididas, las
+cuatro con la opción (a) recomendada. Se registran abajo en cada decisión y en
+las dependencias de los slices. D4 y D5 siguen abiertas y fuera de este plan.
+Registrar una decisión no marca ninguna casilla ni autoriza HTTP, secretos,
+deploy, Cloudinary, `Ready`, 4C ni `TASK-006` a `TASK-015`.
+
 ## Por qué
 
 `003B-4B-3` quedó abierto en `plan.md` con tres promesas: daemon endurecido,
@@ -73,12 +79,18 @@ Verificado en `backend/media-broker/src` al crear este plan:
 5. La reconciliación de arranque (`reconcile` + `finish_reconciliation`) no está
    cableada al binario ni alimentada por un adapter real.
 
-## Decisiones abiertas (bloquean slices marcados)
+## Decisiones (D1, D2, D3 y D6 decididas; D4 y D5 abiertas)
 
-Estas decisiones no las toma este plan. Cada una requiere respuesta explícita
-antes del slice que la usa. Ninguna se resuelve por defecto.
+D1, D2, D3 y D6 fueron respondidas por el usuario el 2026-12-01, todas con la
+opción (a). D4 y D5 requieren respuesta explícita antes del slice que las use y
+no se resuelven por defecto.
 
-- **D1 — ¿Qué opcodes de ciclo de vida acepta el socket?** `protocol.rs` sólo
+- **D1 — DECIDIDA 2026-12-01: (a).** Los opcodes de ciclo de vida se añaden al
+  protocolo del socket en un corte propio (4B-3e1), antes del cableado (4B-3e2),
+  con paridad del codec Kotlin en 4B-4. Desbloquea 4B-3e1 y 4B-3e2. Texto
+  original de la decisión:
+
+  **¿Qué opcodes de ciclo de vida acepta el socket?** `protocol.rs` sólo
   tiene `SealInput`, `ClaimOutput` y `AckOutput` (`Unknown` es el fallback
   cerrado para cualquier otro byte, no un cuarto opcode). El ADR menciona
   allocate, start, terminate, inspect y quarantine como matriz cerrada. Opciones:
@@ -86,8 +98,14 @@ antes del slice que la usa. Ninguna se resuelve por defecto.
   Kotlin en 4B-4, o (b) dejar el ciclo de vida sin opcodes de cliente y dirigirlo
   sólo desde el daemon. **Recomendación del autor: (a) con un corte aparte antes
   del cableado, porque (b) no encaja con un backend que necesita `Start` por job.**
-  Bloquea el slice 4B-3e.
-- **D2 — ¿Se permite `ListUnitsByPatterns` en la allowlist D-Bus?** Es la forma
+  Bloqueaba 4B-3e; ahora está decidida.
+- **D2 — DECIDIDA 2026-12-01: (a).** `ListUnitsByPatterns` se añade a la allowlist
+  D-Bus limitado a exactamente `storecore-media-*.service` y
+  `<escape(mount_root)>-*.mount`, con verificación de identidad exacta de cada
+  resultado y una revisión de seguridad dedicada en el PR de 4B-3b. Desbloquea
+  4B-3b. Texto original de la decisión:
+
+  **¿Se permite `ListUnitsByPatterns` en la allowlist D-Bus?** Es la forma
   propuesta de enumerar sin conocer nombres de antemano. Alternativa: enumerar
   sólo desde el journal y `GetUnit` por nombre derivado, lo que no detecta
   unidades huérfanas. **Recomendación: añadirlo con exactamente dos patrones:
@@ -97,7 +115,13 @@ antes del slice que la usa. Ninguna se resuelve por defecto.
   `run-storecore_media-jobs-*.mount` como constante: `mount_root` es cualquier
   ruta absoluta confiable. Cada resultado se verifica contra la identidad exacta.**
   Un patrón `storecore-media-*` solo no alcanza: no cubre los `.mount`. Bloquea 4B-3b.
-- **D3 — ¿Quién aprueba los digests del runtime?** Opciones: claves nuevas en
+- **D3 — DECIDIDA 2026-12-01: (a).** Claves nuevas root-owned en `config.rs`,
+  escritas por el instalador. El conjunto cerrado de claves crece por encima de
+  las 13 actuales. Escribir esas claves es responsabilidad del instalador, que
+  sigue fuera de este plan. Desbloquea 4B-3a (y la lectura del runtime en 4B-3d).
+  Texto original de la decisión:
+
+  **¿Quién aprueba los digests del runtime?** Opciones: claves nuevas en
   `config.rs` escritas por el instalador (el instalador es fuera de alcance de
   slice C y de este plan), o un archivo root-owned aparte con su propio loader.
   Bloquea 4B-3a. La especificación de 4B-3a asume la primera opción; si D3
@@ -109,7 +133,14 @@ antes del slice que la usa. Ninguna se resuelve por defecto.
 - **D5 — TTL del trabajo terminal sin ACK.** El ADR lo exige "root-configured".
   Este plan no lo implementa. Retener indefinidamente es el comportamiento seguro
   por defecto; un TTL es un GO separado.
-- **D6 — ¿Cómo persiste el journal que un job ya no ocupa presupuesto?** Tras un
+- **D6 — DECIDIDA 2026-12-01: (a).** Estado durable nuevo `Released`, alcanzable
+  sólo desde `Terminal` tras ACK durable y ausencia probada;
+  `BudgetUsage::from_records` no lo cuenta. Requiere una migración de journal que
+  deja intactas las migraciones ya publicadas. Se implementa en su propio slice
+  (4B-3c2) y desbloquea la liberación de presupuesto y la prueba de reapertura de
+  4B-3d. Texto original de la decisión:
+
+  **¿Cómo persiste el journal que un job ya no ocupa presupuesto?** Tras un
   cleanup post-ACK exitoso el registro sigue contando job, mount, bytes e inodes
   al reabrir, porque el journal no borra registros y `Terminal` sólo pasa a
   `Quarantined`. Opciones: (a) un estado durable nuevo, por ejemplo `Released`,
@@ -117,10 +148,10 @@ antes del slice que la usa. Ninguna se resuelve por defecto.
   `BudgetUsage::from_records` no cuenta; implica un cambio de formato de journal
   con migración explícita, sin alterar migraciones ya publicadas; (b) un registro
   durable de liberación que resta presupuesto al reconstruir. **Recomendación del
-  autor: (a).** Bloquea la parte de liberación de 4B-3c y el test de reapertura
-  tras ACK de 4B-3d.
+  autor: (a).** Bloqueaba la liberación de presupuesto y el test de reapertura
+  tras ACK de 4B-3d; ahora está decidida y se entrega en 4B-3c2.
 
-## Regla única de mount y ACK (vinculante para 4B-3c y 4B-3d)
+## Regla única de mount y ACK (vinculante para 4B-3c, 4B-3c2 y 4B-3d)
 
 - `terminate` detiene primero el worker y verifica, por `GetUnit` y por el
   inventario de 4B-3b, que no quedan PID ni cgroup del worker. Eso es lo único
@@ -133,9 +164,10 @@ antes del slice que la usa. Ninguna se resuelve por defecto.
   separado que sólo corre con ACK durable. La liberación del presupuesto no es
   persistible con el journal actual (`BudgetUsage::from_records` cuenta todo
   registro durable, no hay transición de `Terminal` que lo saque del presupuesto,
-  y `OutputPhase::Acked` no tiene sucesor). Por eso requiere D6 antes de
-  implementarse. Sin D6, el presupuesto se mantiene retenido tras un cleanup
-  exitoso: fail-closed, con el coste de que el slot queda ocupado.
+  y `OutputPhase::Acked` no tiene sucesor). D6 lo resuelve con el estado
+  `Released` de 4B-3c2. Hasta que 4B-3c2 esté integrado, el presupuesto se
+  mantiene retenido tras un cleanup exitoso: fail-closed, con el coste de que el
+  slot queda ocupado.
 - Estado agregado por job, que 4B-3b define y 4B-3c consume. Hoy `RuntimeState`
   sólo tiene `Absent`, `Active`, `Terminal` y `Unknown`, y un mount retenido sin
   worker se leería como `Active`. Se añade `Retained`: worker y cgroup del worker
@@ -170,9 +202,9 @@ antes del slice que la usa. Ninguna se resuelve por defecto.
 
 ## Slices propuestos
 
-Orden recomendado: 4B-3a, 4B-3b, 4B-3c, 4B-3d, y 4B-3e sólo si D1 se resuelve.
-La liberación de presupuesto de 4B-3c (y su prueba en 4B-3d) espera a D6; el
-resto de 4B-3c no.
+Orden de implementación (D1, D2, D3 y D6 decididas): 4B-3a, 4B-3b, 4B-3c,
+4B-3c2, 4B-3d, 4B-3e1 y 4B-3e2. 4B-3c2 es el corte de `Released` que D6 exige
+aparte; 4B-3e1 es el corte de opcodes que D1 exige antes del cableado.
 
 ### 4B-3a — runtime aprobado desde configuración root-owned (sin D-Bus)
 
@@ -181,7 +213,9 @@ jar, digests SHA-256 esperados) y construir `ApprovedRuntime` a partir de esa
 configuración. Un runtime ausente, con digest distinto o con dueño distinto
 impide arrancar el binario. No se toca D-Bus ni systemd.
 
-Depende de D3 (supuesto: claves nuevas en `config.rs`).
+Depende de D3, decidida (a): claves nuevas en `config.rs` escritas por el
+instalador; el conjunto cerrado supera las 13 claves actuales y el loader sigue
+rechazando claves desconocidas o duplicadas.
 
 RED primero:
 - configuración sin claves de runtime, con clave duplicada o con digest de
@@ -205,9 +239,9 @@ clasifica por identidad exacta derivada (`UnitName`, `Where`, cgroup). Cualquier
 no termina nada en este slice: su `terminate` devuelve `Unavailable` y lo
 implementa 4B-3c.
 
-Depende de D2. Si D2 elige la alternativa (journal más `GetUnit`), la lista RED
-de `ListUnitsByPatterns` no aplica y se escribe una lista nueva antes de
-implementar.
+Depende de D2, decidida (a): `ListUnitsByPatterns` con exactamente los dos
+patrones de la lista RED. El PR de este slice lleva una revisión de seguridad
+dedicada a la ampliación de la allowlist D-Bus, además del gate común.
 
 RED primero:
 - un mountinfo con un mount bajo `mount_root` de otro dueño, otro `Where` o
@@ -242,10 +276,10 @@ Alcance: implementar `RuntimeAdapter::terminate` del adapter de producción y
 detiene el worker por `StopUnit` derivado, verifica con `GetUnit` y el
 inventario de 4B-3b que no quedan PID ni cgroup del worker, y transiciona a
 `Terminal` retenido el mount. El cleanup del mount (stop y verificación de
-ausencia) sólo corre con `OutputPhase::Acked`. La liberación de presupuesto
-queda fuera de este slice hasta D6.
+ausencia) sólo corre con `OutputPhase::Acked`. La liberación de presupuesto y el
+estado `Released` quedan fuera de este slice: los entrega 4B-3c2.
 
-Depende de 4B-3b. La liberación de presupuesto depende de D6.
+Depende de 4B-3b.
 
 RED primero:
 - terminate con worker activo no pasa a `Terminal` si `StopUnit` falla o si
@@ -256,7 +290,7 @@ RED primero:
   `Terminal`, y no hace stop del mount;
 - cleanup sin ACK no se ejecuta aunque el job esté `Terminal`;
 - cleanup con ACK ejecuta el stop del mount y verifica su ausencia; la liberación
-  de presupuesto no se prueba en este slice (D6);
+  de presupuesto no se prueba en este slice (la entrega 4B-3c2);
 - mount residual tras cleanup con ACK pasa a `Quarantined` y cierra admisión;
 - fallo de verificación tras cleanup retiene evidencia y no libera presupuesto;
 - los tests existentes de retención con terminal sin ACK siguen verdes;
@@ -273,6 +307,32 @@ RED primero:
 Privilegiado: pruebas `pid1_terminate_*` y `pid1_cleanup_*` en `media-broker-pid1`.
 Unprivileged: lógica con `FakeSystemd` y adapter fake.
 
+### 4B-3c2 — estado durable `Released` y liberación de presupuesto (D6)
+
+Alcance: añadir el estado durable `Released` al modelo de job y al journal,
+alcanzable únicamente desde `Terminal` con `OutputPhase::Acked` y ausencia
+probada del mount y del worker por el cleanup de 4B-3c. `BudgetUsage::from_records`
+no cuenta `Released`. El cambio de formato lleva una migración explícita que no
+altera ninguna migración ya publicada: las migraciones existentes quedan
+byte a byte iguales y un journal anterior se abre sin pérdida.
+
+Depende de 4B-3c y de D6, decidida (a).
+
+RED primero:
+- `Released` sólo es alcanzable desde `Terminal` con ACK durable; desde
+  cualquier otro estado, o sin ACK, la transición se rechaza sin efecto;
+- tras `Released`, un job nuevo cabe en el presupuesto de jobs, mounts, bytes e
+  inodes que ocupaba el anterior, también tras reabrir el journal;
+- un journal escrito antes de la migración se abre y reconstruye el mismo
+  presupuesto; una migración ya publicada no cambia (comparación byte a byte);
+- un `Released` con unidades presentes en el inventario no se acepta como
+  consistente: `reconcile` lo trata como discrepancia y cierra admisión;
+- un fallo al persistir `Released` retiene el job y el presupuesto, y cierra
+  admisión durable.
+
+Unprivileged: lógica de estado y journal. Privilegiado: sólo la prueba PID 1 de
+reapertura tras cleanup con ACK, en `media-broker-pid1`.
+
 ### 4B-3d — reconciliación de arranque cableada al binario
 
 Alcance: el binario, antes de servir, abre `BrokerStore` y llama `reconcile` una
@@ -283,7 +343,8 @@ Deja admisión cerrada hasta resolver mismatches. Ningún cliente se atiende ant
 de terminar la reconciliación.
 
 Depende de 4B-3b, 4B-3a y 4B-3c (el `terminate` de producción que usa
-`reconcile` para jobs `Active` debe existir).
+`reconcile` para jobs `Active` debe existir). La prueba de reapertura tras
+cleanup con ACK depende de 4B-3c2.
 
 RED primero:
 - arranque con journal que tiene `Starting`, `Running` o `Terminating` y unidades
@@ -298,8 +359,8 @@ RED primero:
   `RecoveryPending` espurio ni cuarentena);
 - reinicio con systemd y `mountinfo` en desacuerdo (unidad sin mount visible, o
   mount visible sin unidad) cierra admisión;
-- la reapertura tras cleanup con ACK no restaura el presupuesto: bloqueado por D6,
-  lista pendiente.
+- la reapertura tras cleanup con ACK no restaura el presupuesto: se escribe y se
+  ejecuta una vez integrado 4B-3c2.
 
 Privilegiado: los `pid1_*` de reinicio con unidades ausentes en `dbus.rs`
 (`pid1_allocated_job_survives_restart_with_absent_units` y similares) pasan a
@@ -309,13 +370,37 @@ activas (`pid1_running_job_with_active_units_*` y
 hasta que 4B-3c haya implementado el `terminate` de producción; sólo después se
 mueven al adapter de producción.
 
-### 4B-3e — cableado del daemon al servicio (bloqueado por D1)
+### 4B-3e1 — opcodes de ciclo de vida en el protocolo (D1)
+
+Alcance: ampliar `protocol.rs` con los opcodes de ciclo de vida tomados de la
+matriz cerrada de ADR-001 (allocate, start, terminate, inspect, quarantine); el
+PR enumera cuáles entran y su RED antes de implementar. Framing y límites
+explícitos, sin efectos: `ClosedDispatcher` los rechaza hasta 4B-3e2. Todo
+byte no definido sigue cayendo en `Unknown`. La paridad del codec Kotlin se
+entrega en 4B-4, no aquí.
+
+Depende de D1, decidida (a).
+
+RED primero:
+- cada opcode nuevo se codifica y decodifica con el mismo framing que los
+  existentes, y un cuerpo de longitud incorrecta falla cerrado;
+- un byte no definido sigue siendo `Unknown` y no llama a `Effect`;
+- el cliente no aporta rutas, comandos ni propiedades: el cuerpo sólo lleva
+  identificadores acotados;
+- `ClosedDispatcher` responde `Rejected` a los opcodes nuevos sin tocar estado;
+- vectores de bytes fijos del protocolo, reutilizables por el codec Kotlin de 4B-4.
+
+Unprivileged. Sin cambio de CI.
+
+### 4B-3e2 — cableado del daemon al servicio
 
 Alcance: reemplazar `ClosedDispatcher` por un `Effect` real sobre `BrokerStore`,
-`OutputBroker` y `BrokerDaemon`. Sólo después de que D1 defina los opcodes de
-ciclo de vida. No se implementa sin esa decisión.
+`OutputBroker` y `BrokerDaemon`, usando los opcodes de 4B-3e1.
 
-RED primero: sólo se escribe después de D1. Lista pendiente.
+Depende de 4B-3e1, 4B-3d y 4B-3c2.
+
+RED primero: se escribe al abrir el slice, sobre los opcodes ya fijados en
+4B-3e1, con la lista de autoridad por `SO_PEERCRED` y de efectos cerrados.
 
 ## Requisitos de CI y de runner privilegiado
 
@@ -357,9 +442,10 @@ RED primero: sólo se escribe después de D1. Lista pendiente.
 - Harness Linux UID A/UID B real (`003B-4C`) y cierre de `003B-4`, TASK-005,
   MEDIA-NORMALIZE-004 e issue #7.
 - Helper `storecore-media-broker-client` (decisión D4).
-- Unidad systemd de instalación y provisión del runtime aprobado (D3).
+- Unidad systemd de instalación y escritura de las claves de runtime en la
+  configuración root-owned (D3).
 - TTL del trabajo terminal sin ACK (D5).
-- Liberación persistente de presupuesto tras cleanup con ACK (D6).
+- Codec Kotlin de los opcodes de ciclo de vida (D1, entra en 4B-4).
 - Cambio de `Ready`, de la factory o de la capability de media.
 
 Estos puntos requieren GO explícito del usuario o un slice posterior con su propia

@@ -222,6 +222,22 @@ retención ante terminación o unmount no verificables; y cleanup sólo después
 estado terminal. Mocks de `systemctl`, un mismo UID o `java -jar` directo no son
 evidencia de cierre.
 
+Decisiones del usuario para `003B-4B-3` (2026-12-01; detalle y slices en
+`3-tasks/task-005-4b3-daemon-runtime-slices.md`):
+
+- Opcodes de ciclo de vida: se añaden al protocolo del socket en un corte propio
+  antes del cableado, con paridad del codec Kotlin en `003B-4B-4`.
+- Enumeración: `ListUnitsByPatterns` se permite en la allowlist D-Bus sólo con
+  `storecore-media-*.service` y `<escape(mount_root)>-*.mount`, y cada resultado
+  se verifica contra la identidad exacta derivada. Su PR lleva una revisión de
+  seguridad dedicada.
+- Runtime aprobado: rutas y digests en claves nuevas del archivo de configuración
+  root-owned, escritas por el instalador; el conjunto de claves sigue cerrado.
+- Liberación de presupuesto: el estado durable cerrado de arriba gana `Released`,
+  alcanzable sólo desde `Terminal` tras ACK durable y ausencia probada de worker
+  y mount. Se introduce con una migración de journal que no altera las ya
+  publicadas, y hasta entonces el presupuesto se retiene tras el cleanup.
+
 ## Contexto
 
 Los bytes son controlados por un usuario y un decoder en el mismo proceso no
