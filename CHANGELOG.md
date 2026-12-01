@@ -6,6 +6,10 @@
 
 - Show the authenticated customer's private, read-only points wallet summary in checkout, with strict wire translation and session fencing ([#536](https://github.com/AgustinFalcon/storecore/issues/536)).
 
+### Changed
+
+- Allocate forward migration ownership for V56, V57, and V58 in the commercial coordination SDD ([#537](https://github.com/AgustinFalcon/storecore/issues/537)).
+
 ### Fixed
 
 - Require durable, proof-bound media-broker release and fail-closed reconciliation after cleanup ([#538](https://github.com/AgustinFalcon/storecore/issues/538)).
