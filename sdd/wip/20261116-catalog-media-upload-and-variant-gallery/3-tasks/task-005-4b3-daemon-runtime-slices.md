@@ -109,6 +109,16 @@ antes del slice que la usa. Ninguna se resuelve por defecto.
 - **D5 — TTL del trabajo terminal sin ACK.** El ADR lo exige "root-configured".
   Este plan no lo implementa. Retener indefinidamente es el comportamiento seguro
   por defecto; un TTL es un GO separado.
+- **D6 — ¿Cómo persiste el journal que un job ya no ocupa presupuesto?** Tras un
+  cleanup post-ACK exitoso el registro sigue contando job, mount, bytes e inodes
+  al reabrir, porque el journal no borra registros y `Terminal` sólo pasa a
+  `Quarantined`. Opciones: (a) un estado durable nuevo, por ejemplo `Released`,
+  alcanzable desde `Terminal` sólo tras ACK durable y ausencia probada, que
+  `BudgetUsage::from_records` no cuenta; implica un cambio de formato de journal
+  con migración explícita, sin alterar migraciones ya publicadas; (b) un registro
+  durable de liberación que resta presupuesto al reconstruir. **Recomendación del
+  autor: (a).** Bloquea la parte de liberación de 4B-3c y el test de reapertura
+  tras ACK de 4B-3d.
 
 ## Regla única de mount y ACK (vinculante para 4B-3c y 4B-3d)
 
@@ -119,14 +129,22 @@ antes del slice que la usa. Ninguna se resuelve por defecto.
   (`OutputPhase::Acked`). Sin ACK, el mount y su presupuesto se retienen, aunque
   el job quede `Terminal`, porque el backend lee los artefactos atestados del
   tmpfs después de `Terminal` (ADR-001).
-- El cleanup post-ACK (stop del mount, verificación de ausencia, liberación de
-  presupuesto) es un paso separado que sólo corre con ACK durable.
+- El cleanup post-ACK (stop del mount, verificación de ausencia) es un paso
+  separado que sólo corre con ACK durable. La liberación del presupuesto no es
+  persistible con el journal actual (`BudgetUsage::from_records` cuenta todo
+  registro durable, no hay transición de `Terminal` que lo saque del presupuesto,
+  y `OutputPhase::Acked` no tiene sucesor). Por eso requiere D6 antes de
+  implementarse. Sin D6, el presupuesto se mantiene retenido tras un cleanup
+  exitoso: fail-closed, con el coste de que el slot queda ocupado.
 - Estado agregado por job, que 4B-3b define y 4B-3c consume. Hoy `RuntimeState`
   sólo tiene `Absent`, `Active`, `Terminal` y `Unknown`, y un mount retenido sin
   worker se leería como `Active`. Se añade `Retained`: worker y cgroup del worker
   ausentes, mount derivado presente. `Active` sólo significa worker o cgroup del
-  worker con procesos. Un job que está `Terminal` con mount `Retained` y sin ACK
-  es consistente. Un reinicio que lo leyera como `Active` lo cuarentenaría y
+  worker con procesos. `Retained` exige acuerdo entre systemd (`.mount` activo)
+  y `mountinfo` (el `Where` visible). Si no coinciden (unidad sin mount visible,
+  o mount visible sin unidad), es `Unknown`: discrepancia que cierra admisión y
+  conserva evidencia, como ordena ADR-001. Un job que está `Terminal` con mount
+  `Retained` y sin ACK es consistente. Un reinicio que lo leyera como `Active` lo cuarentenaría y
   rompería la lectura posterior a `Terminal` de ADR-001.
 - Reglas de `reconcile` para reinicio (4B-3c):
   - `Terminal` + `Retained` sin `Acked`: consistente, admisión abierta, sin
@@ -153,6 +171,8 @@ antes del slice que la usa. Ninguna se resuelve por defecto.
 ## Slices propuestos
 
 Orden recomendado: 4B-3a, 4B-3b, 4B-3c, 4B-3d, y 4B-3e sólo si D1 se resuelve.
+La liberación de presupuesto de 4B-3c (y su prueba en 4B-3d) espera a D6; el
+resto de 4B-3c no.
 
 ### 4B-3a — runtime aprobado desde configuración root-owned (sin D-Bus)
 
@@ -201,8 +221,10 @@ RED primero:
 - con un `mount_root` no por defecto (p. ej. `/srv/media/jobs`), el patrón de
   `.mount` es el escapado de esa ruta, no `run-storecore_media-jobs-*.mount`;
 - un `.mount` `<escape(mount_root)>-<hex>.mount` que systemd reporta sin estar
-  montado en el namespace del broker se devuelve y se clasifica como `Retained`
-  o `Unknown`; no se omite (`mountinfo` no lo ve);
+  montado en el namespace del broker se devuelve como `Unknown` (discrepancia),
+  nunca como `Retained`; no se omite;
+- un mount visible en `mountinfo` con `Where` derivado y sin unidad systemd
+  también es `Unknown`;
 - un mount en `mountinfo` cuyo `Where` es `mount_root/<hex>` de otro dueño, o con
   escape raro, se devuelve como `Unknown`, no sólo los `storecore-media-*`;
 - un `ListUnits` que devuelve una unidad activa con nombre derivado y otra con
@@ -219,10 +241,11 @@ Alcance: implementar `RuntimeAdapter::terminate` del adapter de producción y
 `BrokerDaemon::terminate`, que siguen la regla única de mount y ACK. Terminate
 detiene el worker por `StopUnit` derivado, verifica con `GetUnit` y el
 inventario de 4B-3b que no quedan PID ni cgroup del worker, y transiciona a
-`Terminal` retenido el mount. El cleanup del mount (stop, verificación de
-ausencia y liberación de presupuesto) sólo corre con `OutputPhase::Acked`.
+`Terminal` retenido el mount. El cleanup del mount (stop y verificación de
+ausencia) sólo corre con `OutputPhase::Acked`. La liberación de presupuesto
+queda fuera de este slice hasta D6.
 
-Depende de 4B-3b.
+Depende de 4B-3b. La liberación de presupuesto depende de D6.
 
 RED primero:
 - terminate con worker activo no pasa a `Terminal` si `StopUnit` falla o si
@@ -232,8 +255,8 @@ RED primero:
 - terminate sin ACK deja el mount y el presupuesto retenidos aunque el job quede
   `Terminal`, y no hace stop del mount;
 - cleanup sin ACK no se ejecuta aunque el job esté `Terminal`;
-- cleanup con ACK ejecuta el stop del mount, verifica su ausencia y sólo entonces
-  libera presupuesto;
+- cleanup con ACK ejecuta el stop del mount y verifica su ausencia; la liberación
+  de presupuesto no se prueba en este slice (D6);
 - mount residual tras cleanup con ACK pasa a `Quarantined` y cierra admisión;
 - fallo de verificación tras cleanup retiene evidencia y no libera presupuesto;
 - los tests existentes de retención con terminal sin ACK siguen verdes;
@@ -272,7 +295,11 @@ RED primero:
 - reinicio con cuarentena previa sigue cerrado;
 - reinicio con job `Terminal` sin ACK y mount `Retained` abre admisión (sin
   cuarentena), y una segunda apertura del mismo journal sigue igual (sin
-  `RecoveryPending` espurio ni cuarentena).
+  `RecoveryPending` espurio ni cuarentena);
+- reinicio con systemd y `mountinfo` en desacuerdo (unidad sin mount visible, o
+  mount visible sin unidad) cierra admisión;
+- la reapertura tras cleanup con ACK no restaura el presupuesto: bloqueado por D6,
+  lista pendiente.
 
 Privilegiado: los `pid1_*` de reinicio con unidades ausentes en `dbus.rs`
 (`pid1_allocated_job_survives_restart_with_absent_units` y similares) pasan a
@@ -332,6 +359,7 @@ RED primero: sólo se escribe después de D1. Lista pendiente.
 - Helper `storecore-media-broker-client` (decisión D4).
 - Unidad systemd de instalación y provisión del runtime aprobado (D3).
 - TTL del trabajo terminal sin ACK (D5).
+- Liberación persistente de presupuesto tras cleanup con ACK (D6).
 - Cambio de `Ready`, de la factory o de la capability de media.
 
 Estos puntos requieren GO explícito del usuario o un slice posterior con su propia
