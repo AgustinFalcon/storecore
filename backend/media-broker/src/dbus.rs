@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use zbus::blocking::{Connection, Proxy, connection::Builder};
 use zbus::zvariant::{OwnedObjectPath, Value};
 
+use crate::inventory::{InventoryError, ListUnitsRequest, ListedUnit, UnitLister};
 use crate::systemd::{SystemdControl, SystemdError, TransientUnits};
 use crate::unit::{UnitKind, UnitName, UnitState};
 
@@ -196,6 +197,50 @@ impl SystemdControl for ZbusSystemd {
 
     fn attest(&mut self, kind: UnitKind, spec: &TransientUnits) -> Result<UnitState, SystemdError> {
         self.active_state(&unit_name(kind, spec)?)
+    }
+}
+
+type UnitRow = (
+    String,
+    String,
+    String,
+    String,
+    String,
+    String,
+    OwnedObjectPath,
+    u32,
+    String,
+    OwnedObjectPath,
+);
+
+impl UnitLister for ZbusSystemd {
+    fn list_units_by_patterns(
+        &mut self,
+        request: &ListUnitsRequest,
+    ) -> Result<Vec<ListedUnit>, InventoryError> {
+        let states: Vec<String> = Vec::new();
+        let rows: Vec<UnitRow> = self
+            .manager()
+            .map_err(|_| InventoryError::Unavailable)?
+            .call(
+                "ListUnitsByPatterns",
+                &(states, request.patterns().to_vec()),
+            )
+            .map_err(|_| InventoryError::Unavailable)?;
+        rows.into_iter()
+            .map(|row| {
+                let path = row.6.as_str();
+                if path.starts_with(UNIT_PATH_PREFIX) && path.len() > UNIT_PATH_PREFIX.len() {
+                    Ok(ListedUnit {
+                        name: row.0,
+                        load_state: row.2,
+                        active_state: row.3,
+                    })
+                } else {
+                    Err(InventoryError::Unavailable)
+                }
+            })
+            .collect()
     }
 }
 
@@ -388,6 +433,7 @@ mod tests {
         restrict_address_families, worker_properties,
     };
     use crate::budget::{BudgetError, BudgetLimits};
+    use crate::inventory::ProductionAdapter;
     use crate::reconcile::{
         AdapterError, ObservedJob, ReconcileStatus, RuntimeAdapter, RuntimeState, reconcile,
     };
@@ -3331,6 +3377,86 @@ mod tests {
         ));
         drop(store);
         let _ = fs::remove_dir_all(&journal_root);
+    }
+
+    fn pid1_observed(
+        adapter: &mut ProductionAdapter<ZbusSystemd>,
+        job: JobId,
+    ) -> Option<RuntimeState> {
+        adapter
+            .enumerate()
+            .expect("inventory")
+            .into_iter()
+            .find(|observed| observed.job_id() == job)
+            .map(ObservedJob::state)
+    }
+
+    #[test]
+    #[ignore = "requires root, systemd PID 1, and the system bus"]
+    fn pid1_inventory_matches_systemd_for_a_derived_mount_and_an_absent_job() {
+        pid1_require_root();
+        fs::create_dir_all("/run/storecore_media/jobs").expect("jobs root");
+        let worker = Principal::create(2102, 2102);
+        let mut systemd = ZbusSystemd::connect_system().expect("system bus");
+        let mut adapter =
+            ProductionAdapter::system(PathBuf::from("/run/storecore_media/jobs"), worker)
+                .expect("adapter");
+        let present = JobId::create([0x31; 16]).expect("present job");
+        let absent = JobId::create([0x32; 16]).expect("absent job");
+        let spec = TransientUnits::derive(
+            present,
+            PathBuf::from("/run/storecore_media/jobs"),
+            worker,
+            &approved_runtime(),
+        )
+        .expect("spec");
+        assert_eq!(pid1_observed(&mut adapter, present), None);
+        assert_eq!(
+            systemd.start_transient(UnitKind::Mount, &spec),
+            Ok(UnitState::Active)
+        );
+        assert_eq!(
+            pid1_observed(&mut adapter, present),
+            Some(RuntimeState::Retained)
+        );
+        assert_eq!(pid1_observed(&mut adapter, absent), None);
+        assert!(matches!(
+            systemd.stop(UnitKind::Mount, &spec),
+            Ok(UnitState::Inactive | UnitState::Failed)
+        ));
+        assert_eq!(pid1_observed(&mut adapter, present), None);
+        assert_eq!(pid1_observed(&mut adapter, absent), None);
+    }
+
+    #[test]
+    #[ignore = "requires root, systemd PID 1, approved Java/jar, and the system bus"]
+    fn pid1_inventory_reads_the_active_worker_then_the_retained_mount() {
+        pid1_require_root();
+        fs::create_dir_all("/run/storecore_media/jobs").expect("jobs root");
+        let worker = Principal::create(2102, 2102);
+        let mut systemd = ZbusSystemd::connect_system().expect("system bus");
+        let mut adapter =
+            ProductionAdapter::system(PathBuf::from("/run/storecore_media/jobs"), worker)
+                .expect("adapter");
+        let job = JobId::create([0x33; 16]).expect("job");
+        let runtime = approved_pid1_runtime();
+        let spec = start_pid1_self_test_worker(&mut systemd, job, &runtime, worker);
+        assert_eq!(pid1_observed(&mut adapter, job), Some(RuntimeState::Active));
+        let stopped_worker = systemd.stop(UnitKind::Worker, &spec).expect("stop worker");
+        assert!(matches!(
+            stopped_worker,
+            UnitState::Inactive | UnitState::Failed
+        ));
+        assert_eq!(
+            pid1_observed(&mut adapter, job),
+            Some(RuntimeState::Retained)
+        );
+        let stopped_mount = systemd.stop(UnitKind::Mount, &spec).expect("stop mount");
+        assert!(matches!(
+            stopped_mount,
+            UnitState::Inactive | UnitState::Failed
+        ));
+        assert_eq!(pid1_observed(&mut adapter, job), None);
     }
 
     #[test]
