@@ -62,6 +62,13 @@ storecore_runtime immediately in the creation migration transaction; no
 non-owner EXECUTE through direct or inherited roles. SECURITY DEFINER is
 unnecessary for argument transformations. No alternate operational entrypoint.
 
+The ACL gate expands `COALESCE(proacl, pg_catalog.acldefault('f', proowner))`:
+a NULL explicit ACL means PostgreSQL's default grants, not no grants. For each
+of the eight exact signatures, PUBLIC-only, runtime and inherited-runtime probes
+must both report false effective EXECUTE privilege and fail actual invocation
+with SQLSTATE 42501. Testing only one helper or only an explicit ACL is
+insufficient.
+
 ## JSONB versus raw JSON
 
 Kotlin raw codecs retain strict duplicate-key detection, UTF-8/resource admission

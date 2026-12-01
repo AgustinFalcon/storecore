@@ -78,6 +78,24 @@ were not changed.
 
 ## Remaining gates
 
+The Phase 1 P2 review correction strengthens the deferred privilege gate without
+adding SQL: explicit NULL function ACLs are expanded with PostgreSQL's default
+function ACL before inspection. A closed eight-helper test type supplies exact
+signatures and unambiguous invocation arguments. Every helper is checked through
+effective EXECUTE inspection and actual 42501 denial for PUBLIC-only, runtime
+and inherited-runtime probes. On V52 these assertions remain beyond the first
+missing-helper failure; their presence is not a claim that they executed.
+
+The complete Maven `test` command above was rerun after this P2 correction,
+including compilation and real PostgreSQL 16.14 clean/V51-upgrade runs.
+It finished **2026-12-01T04:25:01-03:00**, **02:21 total**:
+**7 tests, 0 failures, 3 errors, 0 skips**. All four Kotlin tests passed;
+the three PostgreSQL errors were exclusively the absent
+`public.loyalty_terminal_frame_hash_v1(text[])` invocation/regprocedure
+lookups. The P2 repair preserves intentional SQL RED without a compiler or
+fixture failure. Hygiene self-tests passed 11/11 again, staged scanner passed
+2,837 files, and the staged diff whitespace check passed.
+
 Repository hygiene self-tests passed **11/11**. The scanner passed over the
 staged **2,837 tracked files**, including all seven Phase 1 additions.
 `git diff --cached --check` passed. These are local checks, not hosted gates.
