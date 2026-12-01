@@ -28,4 +28,8 @@ The focused integration rerun then executed `LoyaltyReservationCommandMigrationT
 
 The final complete backend rerun then passed: 1,110 tests, zero failures, zero errors and nine expected skips; `BUILD SUCCESS`, 24:18, finished `2026-11-30T23:08:38-03:00`. This run exercised clean and partial-upgrade Flyway paths through V52, Spring integration tests and PostgreSQL 16.14. Hosted CI and the exact post-rebase focused gate remain required before merge.
 
+After rebasing onto StoreCore master `fbc39e7d848ad2fb910c4af73f4f0049cdeae9b9`, the exact code head `b5cd1b4cd253d24e15300b4df4e1b4fde504ea51` reran the focused PostgreSQL gate. Result: 17 tests, zero failures, zero errors, zero skipped; `BUILD SUCCESS`, 03:07, finished `2026-11-30T23:12:42-03:00`. Hosted CI and post-merge verification remain required.
+
+While hosted CI was running, documentation-only PR #501 advanced master to `1651228ade2f02b4290e2f411ef0f61f9516e3b6`. The branch was rebased rather than merged on the stale base. Exact rebased head `7e8c4a6a9cf2cd9893b2cf69c93b81072ad5e589` reran the same PostgreSQL gate: 17 tests, zero failures, zero errors, zero skipped; `BUILD SUCCESS`, 02:55, finished `2026-11-30T23:42:28-03:00`. Both independent reviewers confirmed through range/content comparison that the branch-owned patch is unchanged and the external delta contains only media documentation. Hosted CI must run again on the final head.
+
 Complete E31/E32/E33/E34 and activation remain pending.
