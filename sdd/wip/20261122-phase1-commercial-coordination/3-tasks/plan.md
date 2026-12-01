@@ -61,6 +61,34 @@ Every implementation task below **must start with failing RED tests** proving th
 - **GREEN implementation**:
   - Extend policy with closed block/admission results. Establish durable remote-in-flight state by an order-locked conditional transition before any provider call; zero affected rows means zero call. Remote create/search runs outside the transaction only after that durable admission. Every response, bind, recover and cached-URL path reacquires the order lock and revalidates fence/terminal/attempt membership. Release uses the same financial lock prefix and refuses live or uncertain remote work.
 
+#### E34-B — Gates, Baseline Evidence and Fuera (plan cut)
+
+This cut is documentation only. It fixes the gates and the out-of-scope list for the E34-B RED tests above and carries the PR #514 receipts. The reviews on this plan PR are its GO for this scope only (`reviews_as_go`); they do not approve any implementation.
+
+**Baseline evidence on `master` (`ac2ed1f`, after PR #514 merged)** — read from the code, not from older prose:
+- `MpCheckoutAttemptService.postAndBind` runs `UPDATE mp_checkout_attempts SET state='POSTING' ... WHERE id=? AND state IN ('CREATED','POSTING')` and discards the affected-row count before `commands.create(...)`. An attempt moved to `QUARANTINED` or `RECOVERY_REQUIRED` between `prepare` and `postAndBind` (a stale precheck) still reaches the provider with zero admitted rows.
+- `MpCheckoutAttemptService.recover` checks the fence in one order-locked transaction, commits, and only then calls `commands.search(...)`. No durable state marks that remote search as in flight, so a release can commit between the check and the search response.
+- `MpCheckoutAttemptService.startForLocalOrder` returns the cached `checkoutUrl` (`ReturnExistingUrl`) from a read made by `selectLatestAttempt`, which commits before the URL is returned. A fence committed after that read does not withhold the cached URL.
+
+**Admission without migration.** E34-B adds no DDL. Durable remote-in-flight admission uses only the V4 `mp_checkout_attempts.state` values already allowed by its check constraint (`POSTING` for create, `AWAITING_RESULT` for recover). Each admission is an order-locked conditional transition whose affected-row count gates the provider or search call. A new in-flight column or table is outside this cut.
+
+**Fixture rule.** Fence fixtures must satisfy the V53 validators: insert the `RELEASED` reservation history row before the fence, as `LoyaltyTerminalReconciliationMigrationTest` does, instead of disabling triggers. Any test that still seeds through `session_replication_role = replica` is labelled defensive-read only and cannot close a gate.
+
+**Gates**
+- Plan PR (docs-only): Verify 7/7 on the exact head SHA. Two independent grok-4.7-medium reviews (`architecture` and `security`, medium effort) each return `VERDICT: APPROVED` with no P0–P3, recording provider, model, effort, reviewed head and base SHA. Under `reviews_as_go`, those two approvals are the GO for the scope written here. Merge is pinned with `--match-head-commit`. Post-merge Verify is recorded.
+- E34-B implementation PR (after the plan merge): a RED commit first, with captured failing output for each in-scope test in items 1–9 above, then GREEN. Verify 7/7 on the exact head. Two grok-4.7-medium `APPROVED` reviews on that head. Pinned merge. Post-merge Verify is recorded.
+- Migration gate: `git diff --name-only <base>...HEAD -- backend/src/main/resources/db/migration` is empty on both PRs. V41–V53 blobs are unchanged.
+- Dormancy gate: `public.loyalty_terminal_settle(UUID,BIGINT)`, `public.loyalty_terminal_settle_v1(JSONB)` and `public.loyalty_project_unbound_earning(UUID,BIGINT,BIGINT,VARCHAR)` keep zero runtime `EXECUTE`. No E2 bean, route, scheduler or worker caller is added.
+- Receipts: the PR #514 receipts (`sdd/reviews/20261201-grok-pr514-*`, architecture and security, `d068975` and `8b56bb5`) are carried by this plan PR, following the PR #506 precedent.
+
+**Fuera de este corte (E34-B)**
+- Flyway: no `V54+`, no DDL, no trigger, no grant. V41–V53 stay byte-for-byte unchanged.
+- E32/E33: no operational body for `loyalty_terminal_settle_v1`, no verified-unpaid release, no recheck persistence.
+- E34-A worker guards (`MpOrderApplicationWorker.accredit` and `terminateUnpaid`) remain in their own lane and are not changed here.
+- E31F wire parity (open PR #517, `V53__loyalty_bound_terminal_wire_parity.sql` on its branch): another lane. Not touched. Its file name collides with the merged `V53__loyalty_terminal_reconciliation.sql`, and that collision belongs to its owner.
+- E2 activation (`loyalty_project_unbound_earning`, `JdbcLoyaltyEarningProjection`), scheduler, route, UI, or any HTTP contract change.
+- Fiscal, physical-sale, or carrier adapters.
+
 ### E31 — Closed Domain, Codecs, Forward `V52+` Reconciliation, and Inert v1 Writer
 
 - **Domain/codec RED first**:
