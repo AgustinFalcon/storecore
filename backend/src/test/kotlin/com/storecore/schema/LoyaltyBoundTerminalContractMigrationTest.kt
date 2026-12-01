@@ -99,7 +99,8 @@ class LoyaltyBoundTerminalContractMigrationTest {
         db.queryForList("SELECT tablename FROM pg_catalog.pg_tables WHERE schemaname='public' AND starts_with(tablename,'loyalty_') ORDER BY tablename", String::class.java)
             .associateWith { table ->
                 require(table.matches(Regex("[a-z_]+")))
-                db.queryForList("SELECT to_jsonb(t)::text FROM public.\"$table\" t ORDER BY to_jsonb(t)::text", String::class.java)
+                // V53 adds contract_generation (default V51_SCAFFOLD, checked); exclude it so V51 snapshots stay comparable across V53/V54.
+                db.queryForList("SELECT (to_jsonb(t) - 'contract_generation')::text FROM public.\"$table\" t ORDER BY (to_jsonb(t) - 'contract_generation')::text", String::class.java)
             }
 
     private fun assertPublishedBytes() {
