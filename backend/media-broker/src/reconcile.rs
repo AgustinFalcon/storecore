@@ -56,12 +56,15 @@ pub trait RuntimeAdapter {
     /// proven.
     fn enumerate(&mut self) -> Result<Vec<ObservedJob>, AdapterError>;
 
-    /// Terminates one internally derived runtime identity.
+    /// Terminates one internally derived runtime identity. Only
+    /// `Ok(`[`RuntimeState::Terminal`]`)` is a verified stop of the worker.
     ///
     /// # Errors
     ///
-    /// Returns [`AdapterError::Unavailable`] when termination cannot be
-    /// requested or verified.
+    /// Returns [`AdapterError::Residual`] when the worker or its cgroup
+    /// survived the bounded stop (callers quarantine) and
+    /// [`AdapterError::Unavailable`] when termination cannot be requested
+    /// or verified.
     fn terminate(&mut self, job_id: JobId) -> Result<RuntimeState, AdapterError>;
 
     /// Removes the derived mount of a job whose output is durably
@@ -211,7 +214,9 @@ fn reconcile_expected(
 ) -> Result<(), ReconcileError> {
     match observed {
         RuntimeState::Active => {
-            terminate_verified(store, adapter, record.job_id())?;
+            if stop_worker(store, adapter, record.job_id())? == Stop::Residual {
+                return quarantine_residual(store, &record, now_ms, report);
+            }
             report.terminated += 1;
             transition(
                 store,
@@ -223,7 +228,9 @@ fn reconcile_expected(
             report.transitioned += 1;
         }
         RuntimeState::Retained => {
-            terminate_verified(store, adapter, record.job_id())?;
+            if stop_worker(store, adapter, record.job_id())? == Stop::Residual {
+                return quarantine_residual(store, &record, now_ms, report);
+            }
             transition(
                 store,
                 record.job_id(),
@@ -284,8 +291,9 @@ fn reconcile_non_running(
         return Ok(());
     }
     record_mismatch(store, report)?;
-    if observed == RuntimeState::Active {
-        terminate_verified(store, adapter, record.job_id())?;
+    if observed == RuntimeState::Active
+        && stop_worker(store, adapter, record.job_id())? == Stop::Verified
+    {
         report.terminated += 1;
     }
     if record.state() != JobState::Quarantined {
@@ -319,21 +327,55 @@ fn resume_cleanup(
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Stop {
+    Verified,
+    Residual,
+}
+
 fn terminate_verified(
     store: &mut BrokerStore,
     adapter: &mut impl RuntimeAdapter,
     job_id: JobId,
 ) -> Result<(), ReconcileError> {
-    if let Ok(RuntimeState::Terminal) = adapter.terminate(job_id) {
-        Ok(())
-    } else {
-        Err(fail_closed(
+    match stop_worker(store, adapter, job_id)? {
+        Stop::Verified => Ok(()),
+        Stop::Residual => Err(fail_closed(
             store,
             DurableBlockReason::ReconciliationUnavailable,
             AdmissionBlock::ReconciliationUnavailable,
             ReconcileError::TerminationUnverified,
-        ))
+        )),
     }
+}
+
+fn stop_worker(
+    store: &mut BrokerStore,
+    adapter: &mut impl RuntimeAdapter,
+    job_id: JobId,
+) -> Result<Stop, ReconcileError> {
+    match adapter.terminate(job_id) {
+        Ok(RuntimeState::Terminal) => Ok(Stop::Verified),
+        Err(AdapterError::Residual) => Ok(Stop::Residual),
+        _ => Err(fail_closed(
+            store,
+            DurableBlockReason::ReconciliationUnavailable,
+            AdmissionBlock::ReconciliationUnavailable,
+            ReconcileError::TerminationUnverified,
+        )),
+    }
+}
+
+fn quarantine_residual(
+    store: &mut BrokerStore,
+    record: &crate::state::JobRecord,
+    now_ms: u64,
+    report: &mut MutableReport,
+) -> Result<(), ReconcileError> {
+    record_mismatch(store, report)?;
+    quarantine(store, record.job_id(), record.revision(), now_ms)?;
+    report.transitioned += 1;
+    Ok(())
 }
 
 fn quarantine(
@@ -917,6 +959,51 @@ mod tests {
     }
 
     #[test]
+    fn a_residual_worker_after_a_bounded_stop_is_quarantined_instead_of_stuck() {
+        let cases = [
+            (JobState::Starting, RuntimeState::Active),
+            (JobState::Running, RuntimeState::Active),
+            (JobState::Running, RuntimeState::Retained),
+            (JobState::Terminating, RuntimeState::Retained),
+            (JobState::Allocated, RuntimeState::Active),
+            (JobState::InputSealed, RuntimeState::Active),
+            (JobState::Terminal, RuntimeState::Active),
+        ];
+        for (offset, (state, observed)) in cases.into_iter().enumerate() {
+            let fixture = Fixture::new();
+            let mut active = fixture.ready_store();
+            let job = job_in(
+                &mut active,
+                [60 + u8::try_from(offset).expect("case index"); 16],
+                state,
+            );
+            drop(active);
+            let mut store = fixture.pending_store();
+            let mut adapter = FakeAdapter::with(job.job_id(), observed);
+            adapter.residual.insert(job.job_id());
+            let report = reconcile(&mut store, &mut adapter, 9).expect("reconcile");
+            assert_eq!(
+                report.status(),
+                ReconcileStatus::AdmissionBlocked,
+                "{state:?} {observed:?}"
+            );
+            assert_eq!(report.mismatches(), 1);
+            assert_eq!(report.terminated(), 0);
+            assert_eq!(report.transitioned(), 1);
+            assert_eq!(
+                store.record(job.job_id()).expect("record").state(),
+                JobState::Quarantined,
+                "{state:?} {observed:?}"
+            );
+            assert_eq!(
+                store.admission_status(),
+                AdmissionStatus::Blocked(AdmissionBlock::ReconciliationMismatch)
+            );
+            assert_eq!(adapter.cleanup_calls, Vec::new());
+        }
+    }
+
+    #[test]
     fn pre_start_jobs_with_a_retained_mount_are_quarantined_and_keep_the_mount() {
         for state in [JobState::Allocated, JobState::InputSealed] {
             let fixture = Fixture::new();
@@ -1239,6 +1326,7 @@ mod tests {
     struct FakeAdapter {
         inventory: Vec<ObservedJob>,
         termination: BTreeMap<JobId, RuntimeState>,
+        residual: BTreeSet<JobId>,
         cleanup: BTreeMap<JobId, Result<RuntimeState, AdapterError>>,
         terminate_calls: Vec<JobId>,
         cleanup_calls: Vec<JobId>,
@@ -1249,6 +1337,7 @@ mod tests {
             Self {
                 inventory: Vec::new(),
                 termination: BTreeMap::new(),
+                residual: BTreeSet::new(),
                 cleanup: BTreeMap::new(),
                 terminate_calls: Vec::new(),
                 cleanup_calls: Vec::new(),
@@ -1261,6 +1350,7 @@ mod tests {
             Self {
                 inventory: vec![ObservedJob::create(job_id, state)],
                 termination,
+                residual: BTreeSet::new(),
                 cleanup: BTreeMap::new(),
                 terminate_calls: Vec::new(),
                 cleanup_calls: Vec::new(),
@@ -1280,6 +1370,9 @@ mod tests {
 
         fn terminate(&mut self, job_id: JobId) -> Result<RuntimeState, AdapterError> {
             self.terminate_calls.push(job_id);
+            if self.residual.contains(&job_id) {
+                return Err(AdapterError::Residual);
+            }
             self.termination
                 .get(&job_id)
                 .copied()
