@@ -67,7 +67,7 @@
     </table>
     </div>
   }
-  <form class="sc-panel sc-panel--grid" (submit)="$event.preventDefault(); saveProduct.emit()">
+  <form class="sc-panel sc-panel--grid" (submit)="$event.preventDefault(); requestSave()">
     <fieldset class="sc-form-lock" [disabled]="state.loading">
     <h2>{{ state.draft.mode.label }}</h2>
     <label>SKU <input required name="sku" [ngModel]="state.draft.sku" [readonly]="!state.draft.mode.canCreate" (ngModelChange)="patchSku($event)" /></label>
@@ -75,9 +75,7 @@
     <label>Descripción <textarea name="description" [ngModel]="state.draft.description" (ngModelChange)="patch({ description: $event })"></textarea></label>
     <label>Marca <input name="brand" [ngModel]="state.draft.brand" (ngModelChange)="patch({ brand: $event })" /></label>
     <label>Categoría <input name="category" [ngModel]="state.draft.category" (ngModelChange)="patch({ category: $event })" /></label>
-    <label>Imágenes
-      <textarea name="images" [ngModel]="imagesText" (ngModelChange)="setImages($event)"></textarea>
-    </label>
+    <sc-legacy-photo-editor [owner]="state.draft.id + ':' + state.draft.sku" [name]="state.draft.name" [images]="state.draft.images" [disabled]="state.loading" (imagesChange)="patch({ images: $event })" />
     <section class="sc-panel" aria-labelledby="variant-editor-title">
       <h3 id="variant-editor-title">Variantes</h3>
       <p>Las variantes nuevas aceptan stock inicial. En variantes existentes, el stock se modifica únicamente desde Inventario.</p>

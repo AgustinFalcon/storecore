@@ -66,11 +66,10 @@ describe('ProductPage closed cart controls', () => {
     const product = productFixture;
     fixture.componentRef.setInput('product', product('A', ['a-1.jpg', 'a-2.jpg']));
     fixture.detectChanges();
-    fixture.componentInstance.activeImage = 'a-2.jpg';
+    (fixture.nativeElement.querySelectorAll('sc-product-gallery .gallery__thumbnails button')[1] as HTMLButtonElement).click();
     fixture.componentInstance.quantity = 4;
     fixture.componentRef.setInput('product', product('B', ['b-1.jpg']));
     fixture.detectChanges();
-    expect(fixture.componentInstance.activeImage).toBe('');
     expect(fixture.componentInstance.quantity).toBe(1);
     expect((fixture.nativeElement.querySelector('.sc-zoom img') as HTMLImageElement).src).toContain('b-1.jpg');
   });
