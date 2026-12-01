@@ -7,6 +7,7 @@ import { ProductDetail } from '../../domain/catalog/product-detail.entity';
 import { OptionSelection, OptionSelectionEngine } from '../../domain/catalog/option-selection-engine';
 import { OptionSchemaState, OptionSelectionState } from '../../domain/catalog/option-schema';
 import { FeatureStatusComponent } from '../../shared/feature-status.component';
+import { ProductGalleryComponent } from '../../shared/product-gallery.component';
 import { GenericVariantChoice, GenericVariantSelectorComponent } from './generic-variant-selector.component';
 import { OptionAxisView, ProductOptionSelectorComponent } from './product-option-selector.component';
 
@@ -21,7 +22,7 @@ export interface ProductSelectionChangeRequest { readonly apply: () => void; }
 
 @Component({
   selector: 'sc-product-page-view',
-  imports: [FormsModule, RouterLink, FeatureStatusComponent, ProductOptionSelectorComponent, GenericVariantSelectorComponent],
+  imports: [FormsModule, RouterLink, FeatureStatusComponent, ProductOptionSelectorComponent, GenericVariantSelectorComponent, ProductGalleryComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './product-page.view.html',
 })
@@ -41,7 +42,6 @@ export class ProductPageViewComponent implements OnChanges {
   @Input() selectionBlocked = false;
   @Input() currentCartQuantity = 0;
   quantity = 1;
-  activeImage = '';
   selectedVariantId = '';
   private optionEngine: OptionSelectionEngine | null = null;
   private optionSelection: OptionSelection | null = null;
@@ -63,7 +63,7 @@ export class ProductPageViewComponent implements OnChanges {
       const routeChanged = product.previousValue?.sku !== product.currentValue?.sku;
       const selectedSku = routeChanged ? null : this.optionSelection?.variant?.sku ?? null;
       const selectedValues = routeChanged ? null : this.optionSelection?.values ?? null;
-      if (routeChanged) { this.activeImage = ''; this.quantity = 1; }
+      if (routeChanged) { this.quantity = 1; }
       const exactRouteSku = this.product?.variants.some(variant => variant.sku === this.product?.sku) ? this.product?.sku ?? null : null;
       this.rebuildSelection(selectedSku ?? exactRouteSku, this.quantity, selectedValues);
     }

@@ -1,4 +1,6 @@
 import { BoundedPaginationComponent } from '../../shared/bounded-pagination.component';
+import { LegacyPhotoEditorComponent } from './legacy-photo-editor.component';
+import { LegacyPhotoReference } from '../../domain/catalog/legacy-photo-reference';
 import { ChangeDetectionStrategy, Component, EventEmitter, Input, Output } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { CatalogFacet } from '../../domain/catalog/catalog-facet.entity';
@@ -12,7 +14,7 @@ import { CatalogQuery } from '../../domain/catalog/catalog-query.entity';
 
 @Component({
   selector: 'sc-user-catalog-view',
-  imports: [BoundedPaginationComponent, FormsModule, FeatureStatusComponent],
+  imports: [BoundedPaginationComponent, FormsModule, FeatureStatusComponent, LegacyPhotoEditorComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './user-catalog.view.html',
 })
@@ -62,8 +64,12 @@ export class UserCatalogViewComponent {
     this.queryChange.emit({ ...this.state.query, ...partial });
   }
 
-  get imagesText(): string {
-    return this.state.draft.images.join('\n');
+  requestSave(): void {
+    if (this.currentDraft.images.some(url => !LegacyPhotoReference.fromWire(url).valid)) {
+      this.editError.emit('Completá o quitá los enlaces de fotos inválidos antes de guardar.');
+      return;
+    }
+    this.saveProduct.emit();
   }
 
   patch(partial: Partial<CatalogProductDraft>): void {
@@ -148,13 +154,5 @@ export class UserCatalogViewComponent {
     this.patchVariant(variantIndex, { attributes: Object.fromEntries(Object.entries(variant.attributes).filter(([name]) => name !== key)) });
   }
 
-  setImages(value: string): void {
-    this.patch({
-      images: value
-        .split(/\r?\n/)
-        .map((line) => line.trim())
-        .filter((line) => line.length > 0),
-    });
-  }
 
 }

@@ -1,0 +1,11 @@
+{
+  "feature": "legacy-product-gallery",
+  "status": "local_validated_review_pending",
+  "tasks": [
+    { "id": "LPG-001", "status": "completed", "title": "Audit current media and write bounded frontend contract" },
+    { "id": "LPG-002", "status": "completed", "title": "RED gallery identity, ordering, cover and failure model" },
+    { "id": "LPG-003", "status": "completed", "title": "Accessible general gallery and current-array visual editor" },
+    { "id": "LPG-004", "status": "completed", "title": "Final unit, browser, build, lint and architecture evidence" },
+    { "id": "LPG-005", "status": "pending", "title": "Independent review and hosted CI before merge" }
+  ]
+}

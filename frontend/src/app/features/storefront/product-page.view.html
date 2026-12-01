@@ -12,22 +12,7 @@
     </p>
     <div class="sc-pdp__layout">
       <div class="sc-pdp__gallery">
-        @if (product.images.length > 0) {
-          <div class="sc-zoom" tabindex="0">
-            <img [src]="activeImage || product.images[0]" [alt]="product.name" />
-          </div>
-          <ul class="sc-pdp__thumbs">
-            @for (image of product.images; track image) {
-              <li>
-                <button type="button" (click)="activeImage = image" [class.is-on]="(activeImage || product.images[0]) === image">
-                  <img [src]="image" [alt]="product.name" />
-                </button>
-              </li>
-            }
-          </ul>
-        } @else {
-          <div class="sc-zoom sc-zoom--empty" aria-hidden="true"></div>
-        }
+        <sc-product-gallery [owner]="product.id + ':' + product.sku" [name]="product.name" [media]="product.media" [images]="product.images" />
       </div>
       <div class="sc-buybox">
         <p class="sc-buybox__meta">{{ product.brand }} · {{ product.category }}</p>

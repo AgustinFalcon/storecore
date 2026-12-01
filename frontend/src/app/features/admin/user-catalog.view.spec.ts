@@ -13,6 +13,16 @@ import { AdminProductOptionsMapper, ProductOptionsAuthorityObservation } from '.
 import { OptionSchemaState } from '../../domain/catalog/option-schema';
 
 describe('bounded administrative catalog', () => {
+  it('retains invalid photo input and blocks submission rather than silently dropping it', () => {
+    const store = new AdminCatalogStore({} as ManageAdminCatalogUseCase, {} as ListCatalogFacetsUseCase);
+    const view = new UserCatalogViewComponent(); view.state = store.snapshot;
+    const save = vi.fn(); const error = vi.fn(); view.saveProduct.subscribe(save); view.editError.subscribe(error);
+    view.patch({ images: ['http://invalid.test/photo.jpg'] }); view.requestSave();
+    expect(save).not.toHaveBeenCalled(); expect(error).toHaveBeenCalled();
+    view.patch({ images: ['/assets/showcase/valid.jpg'] }); view.requestSave();
+    expect(save).toHaveBeenCalledTimes(1);
+    store.ngOnDestroy();
+  });
   it('keeps one product with multiple variants, closed statuses and exact partial totals', async () => {
     const products = mapProductDetails({ items: [{ id: 'p', sku: 'SKU', name: 'Producto', status: 'ARCHIVED', price: { base: 10, original: 10, effective: 10 },
       variants: ['A', 'B'].map(id => ({ id, sku: id, name: id, status: 'INACTIVE', availability: 'UNAVAILABLE', attributes: { Material: 'Acero', Color: 'Negro' }, inventory: { sku: id, state: 'MISSING', available: null, reserved: null, safety: null, onHand: null, saleable: null } })) }], total: 120, page: 0, size: 50, truncated: true });
