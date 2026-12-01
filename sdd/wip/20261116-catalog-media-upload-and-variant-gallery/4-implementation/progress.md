@@ -1,5 +1,26 @@
 # Progreso
 
+## 2026-12-01 — PR #533: cleanup espera la descarga de unidades dentro del plazo
+
+- La revisión de `600c7a0a` encontró el P2: `ProductionAdapter::cleanup` terminaba
+  el settle en el primer inventario `Terminal`, aunque systemd pudiera recoger
+  las unidades y producir `Absent` dentro del presupuesto restante. El daemon
+  lacheaba entonces una intervención permanente prematura. Recibo:
+  `sdd/reviews/20261201-pr533-cleanup-settle-changes-required.md`.
+- El settle de cleanup ahora termina anticipadamente sólo en `Absent`. No
+  cambian los intentos/intervalo existentes ni el comportamiento al agotarlos:
+  `Terminal` sigue no verificable para emitir proof/liberar presupuesto;
+  residual e inventario desconocido conservan su clasificación final.
+- RED ejecutado con fake secuenciado `Retained -> Terminal -> Absent`: falló
+  por `Ok(Terminal)` frente a `Ok(Absent)`. GREEN focalizado `cleanup_`: 24 PASS,
+  1 PID 1 ignored. Dos tests comprueban descarga después de uno/dos sondeos
+  `Terminal`, ausencia en el último intento y agotamiento conservando `Terminal`
+  sin consumir el siguiente inventario. Suite Rust: 302 PASS, 52 ignored;
+  tres doctests PASS; formato y Clippy estricto PASS, uid/gid 1000 en Docker
+  descartable. No se requiere cambio de CI: los tests entran en all-targets.
+- Candidato local, sin push ni aprobación propia. Siguen pendientes dos reviews
+  independientes del SHA final, Verify hosted y PID 1; no se cierran tareas.
+
 ## 2026-12-01 — PR #533: la API de liberación exige CleanupAbsenceProof
 
 - La revisión de arquitectura de `3ca7b779` detectó el P2 contractual:

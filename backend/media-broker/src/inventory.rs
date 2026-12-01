@@ -682,9 +682,9 @@ impl<H: RuntimeHost> RuntimeAdapter for ProductionAdapter<H> {
             RuntimeState::Retained | RuntimeState::Terminal => {}
         }
         require_stopped(self.host.stop(UnitKind::Mount, &spec))?;
-        match self.settle(job_id, |state| {
-            matches!(state, RuntimeState::Absent | RuntimeState::Terminal)
-        })? {
+        // Inactive units may still be awaiting systemd collection. Only
+        // complete absence finishes cleanup before the settle budget expires.
+        match self.settle(job_id, |state| state == RuntimeState::Absent)? {
             proof @ (RuntimeState::Absent | RuntimeState::Terminal) => Ok(proof),
             RuntimeState::Retained | RuntimeState::Active => Err(AdapterError::Residual),
             RuntimeState::Unknown => Err(AdapterError::Unavailable),
