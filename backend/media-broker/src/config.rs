@@ -26,7 +26,7 @@ use crate::runtime::{ApprovedRuntime, RuntimeError};
 pub const ROOT_OWNER: u32 = 0;
 
 const MAX_CONFIG_BYTES: usize = 4096;
-const KEYS: [&str; 13] = [
+const KEYS: [&str; 17] = [
     "backend_uid",
     "backend_gid",
     "worker_uid",
@@ -40,6 +40,10 @@ const KEYS: [&str; 13] = [
     "inodes",
     "quarantine_bytes",
     "quarantine_inodes",
+    "java_path",
+    "java_sha256",
+    "jar_path",
+    "jar_sha256",
 ];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -76,6 +80,7 @@ pub struct DaemonConfig {
     journal_path: PathBuf,
     mount_root: PathBuf,
     limits: BudgetLimits,
+    runtime: ApprovedRuntime,
 }
 
 impl DaemonConfig {
@@ -126,6 +131,7 @@ impl DaemonConfig {
         open_trusted(&socket_parent, expected_owner, Leaf::Directory)?;
         open_trusted(&parsed.journal_path, expected_owner, Leaf::Directory)?;
         open_trusted(&parsed.mount_root, expected_owner, Leaf::Directory)?;
+        let runtime = build_runtime(&parsed, expected_owner)?;
         Ok(Self {
             backend_uid: parsed.backend_uid,
             backend_gid: parsed.backend_gid,
@@ -135,6 +141,7 @@ impl DaemonConfig {
             journal_path: parsed.journal_path,
             mount_root: parsed.mount_root,
             limits,
+            runtime,
         })
     }
 
@@ -178,14 +185,25 @@ impl DaemonConfig {
         self.limits
     }
 
+    /// The Java binary and jar this config approves, already opened and hashed.
     #[must_use]
-    pub fn runtime(&self) -> &ApprovedRuntime {
-        unimplemented!("4B-3a RED")
+    pub const fn runtime(&self) -> &ApprovedRuntime {
+        &self.runtime
     }
 }
 
-fn build_runtime(_parsed: &Parsed, _expected_owner: u32) -> Result<ApprovedRuntime, ConfigError> {
-    unimplemented!("4B-3a RED")
+/// Opens the approved Java and jar named by the config. Leaves must be owned by
+/// `expected_owner`, exact mode `0555` (Java) and `0444` (jar), a single link,
+/// and match their digests; parents may not be writable by group or others.
+fn build_runtime(parsed: &Parsed, expected_owner: u32) -> Result<ApprovedRuntime, ConfigError> {
+    ApprovedRuntime::open(
+        &parsed.java_path,
+        &parsed.jar_path,
+        expected_owner,
+        parsed.java_digest,
+        parsed.jar_digest,
+    )
+    .map_err(ConfigError::Runtime)
 }
 
 struct Parsed {
@@ -202,6 +220,10 @@ struct Parsed {
     inodes: u64,
     quarantine_bytes: u64,
     quarantine_inodes: u64,
+    java_path: PathBuf,
+    java_digest: [u8; 32],
+    jar_path: PathBuf,
+    jar_digest: [u8; 32],
 }
 
 pub(crate) fn open_trusted_directory(
@@ -394,7 +416,32 @@ fn parse(text: &str) -> Result<Parsed, ConfigError> {
         inodes: parse_u64(values["inodes"])?,
         quarantine_bytes: parse_u64(values["quarantine_bytes"])?,
         quarantine_inodes: parse_u64(values["quarantine_inodes"])?,
+        java_path: parse_path(values["java_path"])?,
+        java_digest: parse_digest(values["java_sha256"])?,
+        jar_path: parse_path(values["jar_path"])?,
+        jar_digest: parse_digest(values["jar_sha256"])?,
     })
+}
+
+fn parse_digest(value: &str) -> Result<[u8; 32], ConfigError> {
+    let bytes = value.as_bytes();
+    if bytes.len() != 64 {
+        return Err(ConfigError::Parse);
+    }
+    let mut digest = [0_u8; 32];
+    let (pairs, _) = bytes.as_chunks::<2>();
+    for (slot, pair) in digest.iter_mut().zip(pairs) {
+        *slot = (nibble(pair[0])? << 4) | nibble(pair[1])?;
+    }
+    Ok(digest)
+}
+
+fn nibble(byte: u8) -> Result<u8, ConfigError> {
+    match byte {
+        b'0'..=b'9' => Ok(byte - b'0'),
+        b'a'..=b'f' => Ok(byte - b'a' + 10),
+        _ => Err(ConfigError::Parse),
+    }
 }
 
 fn check_identity(
@@ -786,11 +833,13 @@ mod tests {
         for key in ["java_path", "java_sha256", "jar_path", "jar_sha256"] {
             let fixture = Fixture::new();
             let text = fs::read_to_string(&fixture.config).expect("read");
-            let kept: String = text
+            let prefix = format!("{key}=");
+            let kept = text
                 .lines()
-                .filter(|line| !line.starts_with(&format!("{key}=")))
-                .map(|line| format!("{line}\n"))
-                .collect();
+                .filter(|line| !line.starts_with(&prefix))
+                .collect::<Vec<_>>()
+                .join("\n")
+                + "\n";
             fs::remove_file(&fixture.config).expect("remove");
             write_config(&fixture.config, 0o600, &kept);
             assert_eq!(
@@ -1021,7 +1070,12 @@ mod tests {
     }
 
     fn hex(bytes: [u8; 32]) -> String {
-        bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+        use std::fmt::Write as _;
+        let mut text = String::new();
+        for byte in bytes {
+            write!(text, "{byte:02x}").expect("string write");
+        }
+        text
     }
 
     fn write_file(path: &Path, mode: u32, body: &[u8]) {
