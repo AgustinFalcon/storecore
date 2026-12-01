@@ -146,3 +146,21 @@ affected Kotlin/architecture set. Repository hygiene passed **11/11**, the
 scanner passed over **2,851 tracked files**, and `git diff --check` against the
 new base was clean. Exact-head independent re-review and hosted gates remain
 required; E31/E3 remain open.
+
+## Repository-wide migration-version regression
+
+The pre-publication audit found thirteen additional migration test classes
+whose latest-schema assertions still expected V52. Fifteen assertions were
+updated mechanically from `52` to `53`; the tests' domain, historical-version,
+constraint and data assertions are unchanged. The two assertions that
+intentionally migrate only to historical V52 in
+`LoyaltyBoundTerminalContractMigrationTest` remain pinned to V52.
+
+The complete backend suite then ran from the rebased PR tree with real
+PostgreSQL **16.14** and finished **BUILD SUCCESS** at
+**2026-12-01T06:01:14-03:00**: **1,167 tests, 0 failures, 0 errors, 9 skipped**,
+total time **21:02**. This repository-wide gate includes catalog, stock,
+commerce, calendar, identity, notification, loyalty, clean-schema migrations,
+historical upgrades and application startup. It replaces the earlier affected
+suite as the strongest local regression evidence; it does not replace exact
+final-head independent reviews, hosted CI or postmerge verification.
