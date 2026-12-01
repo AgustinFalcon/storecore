@@ -56,6 +56,7 @@ sealed class LoyaltyTerminalCaseChange private constructor() {
 class LoyaltyTerminalCase private constructor(val id: UUID, val orderId: Long, val reservationId: UUID,
     val state: LoyaltyTerminalCaseState, val reason: LoyaltyTerminalCaseReason,
     val resolution: LoyaltyTerminalCaseResolution, val revision: LoyaltyRevision, val observationHash: LoyaltyFingerprint) {
+    init { require(valid(id, orderId, reservationId, state, reason, resolution, revision)) }
 
     fun observe(expectedRevision: LoyaltyRevision, observation: LoyaltyFingerprint, reason: LoyaltyTerminalCaseReason): LoyaltyTerminalCaseChange {
         if (reason == LoyaltyTerminalCaseReason.UNKNOWN || state != LoyaltyTerminalCaseState.OPEN) return LoyaltyTerminalCaseChange.Invalid
@@ -77,10 +78,26 @@ class LoyaltyTerminalCase private constructor(val id: UUID, val orderId: Long, v
     }
 
     companion object {
+        /** Persisted values are translated to closed types before restoration. UNKNOWN is never a case. */
+        fun restore(id: UUID, orderId: Long, reservationId: UUID, state: LoyaltyTerminalCaseState,
+                    reason: LoyaltyTerminalCaseReason, resolution: LoyaltyTerminalCaseResolution,
+                    revision: LoyaltyRevision, observation: LoyaltyFingerprint): LoyaltyTerminalCase? =
+            if (valid(id, orderId, reservationId, state, reason, resolution, revision))
+                LoyaltyTerminalCase(id, orderId, reservationId, state, reason, resolution, revision, observation) else null
+
+        private fun valid(id: UUID, order: Long, reservation: UUID, state: LoyaltyTerminalCaseState,
+                          reason: LoyaltyTerminalCaseReason, resolution: LoyaltyTerminalCaseResolution, revision: LoyaltyRevision) =
+            id != UUID(0, 0) && order > 0 && reservation != UUID(0, 0) && reason != LoyaltyTerminalCaseReason.UNKNOWN &&
+                when (state) {
+                    LoyaltyTerminalCaseState.OPEN -> resolution == LoyaltyTerminalCaseResolution.NONE && revision.value >= 1
+                    LoyaltyTerminalCaseState.RESOLVED -> resolution in setOf(LoyaltyTerminalCaseResolution.COMMITTED,
+                        LoyaltyTerminalCaseResolution.RELEASED) && revision.value >= 2
+                    LoyaltyTerminalCaseState.UNKNOWN -> false
+                }
+
         fun open(id: UUID, orderId: Long, reservationId: UUID, reason: LoyaltyTerminalCaseReason,
                  observation: LoyaltyFingerprint): LoyaltyTerminalCase? =
-            if (id != UUID(0, 0) && orderId > 0 && reservationId != UUID(0, 0) && reason != LoyaltyTerminalCaseReason.UNKNOWN)
-                LoyaltyTerminalCase(id, orderId, reservationId, LoyaltyTerminalCaseState.OPEN, reason,
-                    LoyaltyTerminalCaseResolution.NONE, requireNotNull(LoyaltyRevision.fromWire("1")), observation) else null
+            restore(id, orderId, reservationId, LoyaltyTerminalCaseState.OPEN, reason,
+                LoyaltyTerminalCaseResolution.NONE, requireNotNull(LoyaltyRevision.fromWire("1")), observation)
     }
 }

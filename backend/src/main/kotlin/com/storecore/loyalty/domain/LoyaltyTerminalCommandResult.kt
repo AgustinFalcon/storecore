@@ -7,54 +7,12 @@ enum class LoyaltyTerminalCommandOutcome {
     companion object { fun fromWire(raw: String?) = entries.firstOrNull { it.name == raw } ?: UNKNOWN }
 }
 
-/** E31A models reconciliation intent only. Final allocation/earning proof variants belong to a later tested slice. */
-sealed class LoyaltyBoundTerminalSnapshot private constructor(val request: LoyaltyTerminalRequest, val customerId: Long,
-    val beforeState: LoyaltyReservationState, val beforeRevision: LoyaltyRevision,
-    val afterState: LoyaltyReservationState, val afterRevision: LoyaltyRevision, val recordedAt: Instant) {
-    class Reconciliation private constructor(request: LoyaltyTerminalRequest, customerId: Long,
-        beforeState: LoyaltyReservationState, beforeRevision: LoyaltyRevision, afterRevision: LoyaltyRevision,
-        val case: LoyaltyTerminalCase, recordedAt: Instant) :
-        LoyaltyBoundTerminalSnapshot(request, customerId, beforeState, beforeRevision,
-            LoyaltyReservationState.RECONCILIATION_REQUIRED, afterRevision, recordedAt) {
-        init { require(valid(request, customerId, beforeState, beforeRevision,
-            LoyaltyReservationState.RECONCILIATION_REQUIRED, afterRevision, case, recordedAt)) }
-        companion object {
-            internal fun create(request: LoyaltyTerminalRequest, customer: Long, beforeState: LoyaltyReservationState,
-                before: LoyaltyRevision, afterState: LoyaltyReservationState, after: LoyaltyRevision,
-                case: LoyaltyTerminalCase, at: Instant): Reconciliation? {
-                return if (valid(request, customer, beforeState, before, afterState, after, case, at))
-                    Reconciliation(request, customer, beforeState, before, after, case, at) else null
-            }
-            private fun valid(request: LoyaltyTerminalRequest, customer: Long, beforeState: LoyaltyReservationState,
-                before: LoyaltyRevision, afterState: LoyaltyReservationState, after: LoyaltyRevision,
-                case: LoyaltyTerminalCase, at: Instant): Boolean {
-                if (customer <= 0 || LoyaltyObservationScalars.instant(at) == null || request.expectedReservationRevision != before ||
-                    afterState != LoyaltyReservationState.RECONCILIATION_REQUIRED || case.orderId != request.orderId ||
-                    case.reservationId != request.reservationId || case.state != LoyaltyTerminalCaseState.OPEN ||
-                    case.observationHash != request.source.observationHash) return false
-                return when (request.kind) {
-                    LoyaltyTerminalRequestKind.BOUND_SETTLEMENT -> beforeState == LoyaltyReservationState.PAYMENT_PENDING &&
-                        before.value == 1L && after.value == 2L && case.revision.value == 1L
-                    LoyaltyTerminalRequestKind.BOUND_RECHECK -> beforeState == LoyaltyReservationState.RECONCILIATION_REQUIRED &&
-                        before.value == 2L && after == before && case.id == request.caseId &&
-                        request.expectedCaseRevision?.next() == case.revision
-                    LoyaltyTerminalRequestKind.UNKNOWN -> false
-                }
-            }
-        }
-    }
-    companion object {
-        fun reconciliation(request: LoyaltyTerminalRequest, customerId: Long, beforeState: LoyaltyReservationState,
-            before: LoyaltyRevision, afterState: LoyaltyReservationState, after: LoyaltyRevision,
-            case: LoyaltyTerminalCase, at: Instant): Reconciliation? =
-            Reconciliation.create(request, customerId, beforeState, before, afterState, after, case, at)
-    }
-}
-
 /** Immutable command receipt intent, separate from E2 and generic HTTP receipts. No persistence or effects. */
 sealed class LoyaltyTerminalCommandResult private constructor(val request: LoyaltyTerminalRequest, val recordedAt: Instant) {
     val kind = "loyalty-bound-terminal-command-result-v1"
     val schema = 1
+    val commandId get() = request.binding.commandId
+    val requestHash get() = request.binding.requestHash
     abstract val outcome: LoyaltyTerminalCommandOutcome
     abstract val rejection: LoyaltyTerminalRejection?
     abstract val snapshot: LoyaltyBoundTerminalSnapshot?
@@ -105,7 +63,8 @@ private fun validRejected(request: LoyaltyTerminalRequest, reason: LoyaltyTermin
         return reason == LoyaltyTerminalRejection.STALE_OBSERVATION && case == null
     if (case == null || case.id != request.caseId || case.orderId != request.orderId || case.reservationId != request.reservationId) return false
     return when (reason) {
-        LoyaltyTerminalRejection.UNCHANGED -> case.revision == request.expectedCaseRevision && case.observationHash == request.source.observationHash
+        LoyaltyTerminalRejection.UNCHANGED -> case.state == LoyaltyTerminalCaseState.OPEN &&
+            case.revision == request.expectedCaseRevision && case.observationHash == request.source.observationHash
         LoyaltyTerminalRejection.STALE_CASE -> case.revision != request.expectedCaseRevision
         LoyaltyTerminalRejection.STALE_OBSERVATION -> case.revision == request.expectedCaseRevision
         LoyaltyTerminalRejection.UNKNOWN -> false
