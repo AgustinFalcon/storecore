@@ -18,7 +18,36 @@ PCC-015E20 y PCC-015E2 quedan `completed` exclusivamente para la proyección V50
 
 PCC-015D3 queda `completed` con evidencia en `evidence/pcc-015d3-hosted-closeout-20261128.md` (PR #475, `4b64746`). La corrección de recibos reales vive en `evidence/pcc-015d3-review-receipts-correction-20261128.md`. Entregó el borde estricto de checkout: `loyaltyReservation` nullable exacto, adopción CSRF 409 por realm y generación, selección Angular cerrada y recuperación durable. PR #471 se mergeó en `4e91ab8` con head `9a6f25a`; las revisiones del head mergeado son manual-equivalent y no cuentan como revisión real. La revisión real de `eebc3bb` tenía un P2 que se corrigió en PR #473 (`caa839a`, Verify 7/7, dos revisiones grok-4.7-medium-fast APPROVED sin P0-P3). `34a78da` tiene revisión dirigida real sin P0-P3. PCC-015E0 se cerró posteriormente mediante el contrato corregido de PR #485; E1/E1A/E1B cerraron después para su alcance dormante en `evidence/pcc-015e1-hosted-closeout-20261130.md`. PCC-015D, PCC-015E, PCC-015F, PCC-016, PCC-017 y PCC-018 siguen abiertos. No hay activación de proveedor, scheduler ni despliegue.
 
-## En implementación — 2026-12-01, TASK-005 slice C (esqueleto de daemon)
+## Master vigente — 2026-12-01, cierre documental TASK-005 slices A/B/C
+
+`master b3c1de44e0b9fa2cbd02eaf58d3cbe7f456b7865` integra los tres slices del
+plan `task-005-slices-abc.md`. Cada uno cerró su gate: Verify 7/7 sobre el head
+exacto y dos reviews grok-4.7 `APPROVED` sin P0–P3.
+
+- Plan: PR #501, merge `1651228ade2f02b4290e2f411ef0f61f9516e3b6`, head
+  `83c5a1a9f10f45af51162940480b8f5e5a0783c1`, Verify `46556357337`.
+- Slice A (attestation efectiva): PR #507, merge
+  `2bb81ebd55476582b68c334e62a0dfa8011fcbd5`, head
+  `33100e836591facda31a271d6eec89564a615d1f`, Verify `46562030745`.
+- Slice B (ClaimOutput/AckOutput): PR #512, merge
+  `a846da7429798c70a1d6f20d6a324706266a7503`, head
+  `d71e2abb4961e5c011aada0627a66ca3f98894d1`, Verify `46591161812`.
+- Slice C (esqueleto de daemon): PR #513, merge
+  `b3c1de44e0b9fa2cbd02eaf58d3cbe7f456b7865`, head
+  `d849f0179608f5f4add2bb085c5630333e2d98d6`, Verify `46599412501`.
+
+Corrección documental: los bloques de slice A y de slice B de abajo citan la
+integración con el número de PR equivocado en algún punto. El plan entró por
+#501; la implementación de slice A entró por #507 (`2bb81ebd`). Los recibos de
+#513 viven en `sdd/reviews/20261201-sol-pr513-{architecture,security}.md`.
+
+Ningún checkbox cambia en este cierre. `plan.md` y `tasks.json` siguen igual:
+TASK-005, `003B-4B-3`, `003B-4B-4`, `003B-4C`, `003B-4`, MEDIA-NORMALIZE-004 e
+issue #7 siguen abiertos. Los slices A/B/C no cierran ningún subcorte. El
+trabajo restante requiere un plan de slice aprobado y un GO explícito. No hay
+HTTP, secretos, deploy, Cloudinary ni cableado de `Ready`.
+
+## Integrado — 2026-12-01, TASK-005 slice C (esqueleto de daemon)
 
 `master a846da7429798c70a1d6f20d6a324706266a7503` integra PR #512 (slice B, head
 `d71e2abb4961e5c011aada0627a66ca3f98894d1`, Verify `46591161812` 7/7, dos
@@ -41,7 +70,7 @@ responde `Rejected` con `ClosedDispatcher` y no abre journal, mounts ni systemd;
 ni `Ready`. No cierra `003B-4B-3`, `003B-4B-4`, `003B-4C`, `003B-4`, TASK-005,
 MEDIA-NORMALIZE-004 ni #7.
 
-## En implementación — 2026-12-01, TASK-005 slice B (ClaimOutput/AckOutput)
+## Integrado — 2026-12-01, TASK-005 slice B (ClaimOutput/AckOutput)
 
 `master 2bb81ebd55476582b68c334e62a0dfa8011fcbd5` integra PR #507 (slice A, head
 `33100e836591facda31a271d6eec89564a615d1f`, Verify `46562030745` 7/7, dos
@@ -64,7 +93,7 @@ PID 1, D-Bus, TTL, socket ni Kotlin; la verificación real del owner root de la
 copia queda para 4B-4/4C. No cierra `003B-4B-3`, `003B-4B-4`, `003B-4C`,
 `003B-4`, TASK-005, MEDIA-NORMALIZE-004 ni #7.
 
-## En implementación — 2026-11-30, TASK-005 slice A (attestation efectiva)
+## Integrado — 2026-11-30, TASK-005 slice A (attestation efectiva)
 
 `master 1651228ade2f02b4290e2f411ef0f61f9516e3b6` integra PR #501 (head
 `83c5a1a9f10f45af51162940480b8f5e5a0783c1`, Verify `46556357337` 7/7, dos
@@ -84,7 +113,7 @@ No es `ReadyAttestation::Ready` ni se cablea: `ready.rs`, la factory y la
 capability no cambian. No cierra `003B-4B-3`, `003B-4B-4`, `003B-4C`,
 `003B-4`, TASK-005, MEDIA-NORMALIZE-004 ni #7.
 
-## En implementación — 2026-11-30, plan TASK-005 slices A/B/C (sólo documentación)
+## Integrado — 2026-11-30, plan TASK-005 slices A/B/C (sólo documentación)
 
 `master cd03d5df4ab297329233eb55d35610dacc1a0290` integra PR #499 (head
 `653c69d8ccdf85b96cdd1c4d965a4f7036ebee40`, Verify `46526675944` 7/7, dos
