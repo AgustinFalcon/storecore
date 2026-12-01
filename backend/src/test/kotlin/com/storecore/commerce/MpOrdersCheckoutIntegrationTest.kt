@@ -1,5 +1,6 @@
 package com.storecore.commerce
 
+import com.storecore.commerce.domain.RecoverSearchMarker
 import com.storecore.commerce.application.port.output.OfficialOrderCommandPort
 import com.storecore.commerce.application.port.output.OfficialOrderCreateRequest
 import com.storecore.commerce.application.port.output.OfficialOrderQueryPort
@@ -851,7 +852,7 @@ class MpOrdersCheckoutIntegrationTest(
         }
 
         assertEquals("RECOVERY_REQUIRED", stateDuringSearch.get(), "recovery must be admitted before the remote search")
-        assertEquals("RECOVER_SEARCH_IN_FLIGHT", markerDuringSearch.get(), "the admitted recovery must persist the closed search marker")
+        assertEquals(RecoverSearchMarker.IN_FLIGHT, RecoverSearchMarker.fromWire(markerDuringSearch.get()), "the admitted recovery must persist the closed search marker")
         assertEquals(null, urlDuringSearch.get(), "an in-flight recovery must not republish the cached checkout url")
         assertEquals(null, postDuringSearch.get()?.get("checkoutUrl"))
         assertEquals(creates, Fakes.createRequests.size, "an in-flight recovery must refuse create admission")
@@ -861,7 +862,7 @@ class MpOrdersCheckoutIntegrationTest(
     fun `search marker left by a crashed recovery is never retried as create`() {
         val orderId = checkout("SKU-CRASH-MARKER-${UUID.randomUUID()}")
         val attemptId = latestAttemptId(orderId)
-        jdbc.update("UPDATE mp_checkout_attempts SET state='RECOVERY_REQUIRED', error_sanitized='RECOVER_SEARCH_IN_FLIGHT' WHERE id=?", attemptId)
+        jdbc.update("UPDATE mp_checkout_attempts SET state='RECOVERY_REQUIRED', error_sanitized=? WHERE id=?", RecoverSearchMarker.IN_FLIGHT.wire, attemptId)
         val creates = Fakes.createRequests.size
 
         assertEquals(null, attempts.startForLocalOrder(orderId))
