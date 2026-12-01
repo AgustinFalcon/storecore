@@ -19,6 +19,10 @@ import java.util.UUID
  */
 class LoyaltyTerminalReconciliationMigrationTest {
     private class Bound(val order: Long, val payment: Long, val reservation: UUID, val wallet: Long, val lot: Long, val customer: Long)
+    private enum class TerminalAuthority(val wire: String, val confirmedPaidMinor: Long) {
+        ACCREDITED("ACCREDITED", 8941003),
+        VERIFIED_UNPAID("VERIFIED_UNPAID", 0),
+    }
 
     @Test fun `V53 labels V51 scaffolds and closes the remaining reconciliation gaps`() {
         PostgreSQLContainer<Nothing>("postgres:16-alpine").use { pg ->
@@ -76,32 +80,32 @@ class LoyaltyTerminalReconciliationMigrationTest {
             migration().migrate()
             assertEquals("54", db.queryForObject("SELECT max(version::int)::text FROM flyway_schema_history WHERE success", String::class.java))
             val unpaidRedeem = bound(db)
-            terminalWitness(db, unpaidRedeem, unpaidApplication(db, unpaidRedeem), "VERIFIED_UNPAID", FRACTIONAL)
+            terminalWitness(db, unpaidRedeem, unpaidApplication(db, unpaidRedeem), TerminalAuthority.VERIFIED_UNPAID, FRACTIONAL)
             assertEquals("23514", sqlState { redeem(db, unpaidRedeem, FRACTIONAL) })
             val wholeSecondUnpaidRedeem = bound(db)
-            terminalWitness(db, wholeSecondUnpaidRedeem, unpaidApplication(db, wholeSecondUnpaidRedeem), "VERIFIED_UNPAID", WHOLE_SECOND)
+            terminalWitness(db, wholeSecondUnpaidRedeem, unpaidApplication(db, wholeSecondUnpaidRedeem), TerminalAuthority.VERIFIED_UNPAID, WHOLE_SECOND)
             assertEquals("23514", sqlState { redeem(db, wholeSecondUnpaidRedeem, WHOLE_SECOND) })
             val accreditedRedeem = bound(db)
-            terminalWitness(db, accreditedRedeem, accreditedApplication(db, accreditedRedeem), "ACCREDITED", FRACTIONAL)
+            terminalWitness(db, accreditedRedeem, accreditedApplication(db, accreditedRedeem), TerminalAuthority.ACCREDITED, FRACTIONAL)
             assertTrue(redeem(db, accreditedRedeem, FRACTIONAL) > 0)
             val accreditedExpiry = bound(db)
-            terminalWitness(db, accreditedExpiry, accreditedApplication(db, accreditedExpiry), "ACCREDITED", EXPIRES)
+            terminalWitness(db, accreditedExpiry, accreditedApplication(db, accreditedExpiry), TerminalAuthority.ACCREDITED, EXPIRES)
             val dueFreeLot = extraLot(db, accreditedExpiry)
             assertTrue(expireFree(db, accreditedExpiry, EXPIRES, dueFreeLot) > 0)
             val futureExpiry = bound(db)
-            terminalWitness(db, futureExpiry, accreditedApplication(db, futureExpiry), "ACCREDITED", EXPIRES)
+            terminalWitness(db, futureExpiry, accreditedApplication(db, futureExpiry), TerminalAuthority.ACCREDITED, EXPIRES)
             val futureFreeLot = extraLot(db, futureExpiry, "2027-11-26T00:00:00Z")
             assertEquals("23514", sqlState { expireFree(db, futureExpiry, EXPIRES, futureFreeLot) })
             val foreignExpiry = bound(db)
-            terminalWitness(db, foreignExpiry, accreditedApplication(db, foreignExpiry), "ACCREDITED", EXPIRES)
+            terminalWitness(db, foreignExpiry, accreditedApplication(db, foreignExpiry), TerminalAuthority.ACCREDITED, EXPIRES)
             val foreign = bound(db)
             assertEquals("23514", sqlState { expireFree(db, foreignExpiry, EXPIRES, foreign.lot) })
             val borrowedAuthority = bound(db)
-            terminalWitness(db, borrowedAuthority, accreditedApplication(db, borrowedAuthority), "ACCREDITED", EXPIRES)
+            terminalWitness(db, borrowedAuthority, accreditedApplication(db, borrowedAuthority), TerminalAuthority.ACCREDITED, EXPIRES)
             val foreignWallet = bound(db)
             assertEquals("23514", sqlState { expireWithBorrowedAuthority(db, borrowedAuthority, foreignWallet, EXPIRES) })
             val unpaidExpiry = bound(db)
-            terminalWitness(db, unpaidExpiry, unpaidApplication(db, unpaidExpiry), "VERIFIED_UNPAID", EXPIRES)
+            terminalWitness(db, unpaidExpiry, unpaidApplication(db, unpaidExpiry), TerminalAuthority.VERIFIED_UNPAID, EXPIRES)
             assertTrue(expire(db, unpaidExpiry, EXPIRES, unpaidExpiry.reservation, unpaidExpiry.lot) > 0)
             dormant(db)
             migration().validate()
@@ -197,14 +201,13 @@ class LoyaltyTerminalReconciliationMigrationTest {
     }
 
     private fun witness(db: JdbcTemplate, bound: Bound, application: Long, observedAt: String) =
-        terminalWitness(db, bound, application, "VERIFIED_UNPAID", observedAt)
+        terminalWitness(db, bound, application, TerminalAuthority.VERIFIED_UNPAID, observedAt)
 
-    private fun terminalWitness(db: JdbcTemplate, bound: Bound, application: Long, authority: String, observedAt: String) = inTx(db) { tx ->
+    private fun terminalWitness(db: JdbcTemplate, bound: Bound, application: Long, authority: TerminalAuthority, observedAt: String) = inTx(db) { tx ->
         val witness = UUID.randomUUID()
-        val paidMinor = if (authority == "ACCREDITED") 8941003 else 0
         tx.update(
             "INSERT INTO loyalty_terminal_authority_witnesses(id,authority,application_id,order_id,customer_id,payment_id,attempt_id,inbox_id,provider_order_id,transition,currency,order_total_minor,confirmed_paid_minor,applied_at,observed_at,evidence_hash) SELECT ?,?,a.id,a.order_id,?,?,a.attempt_id,a.inbox_id,a.provider_order_id,a.transition,'ARS',8941003,?,a.applied_at,?::timestamptz,? FROM mp_order_commercial_applications a WHERE a.id=?",
-            witness, authority, bound.customer, bound.payment, paidMinor, observedAt, "d".repeat(64), application,
+            witness, authority.wire, bound.customer, bound.payment, authority.confirmedPaidMinor, observedAt, "d".repeat(64), application,
         )
         tx.update(
             "INSERT INTO loyalty_terminal_authority_attempts(witness_id,order_id,attempt_id,payment_id) SELECT ?,a.order_id,a.attempt_id,? FROM mp_order_commercial_applications a WHERE a.id=?",

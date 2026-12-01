@@ -106,3 +106,10 @@ added. The two focused PostgreSQL 16.14 tests passed **2 tests, 0 failures,
 The complete backend suite then passed against PostgreSQL 16.14:
 `mvn -B test`, **1,160 tests, 0 failures, 0 errors, 9 skipped**, BUILD
 SUCCESS at **2026-12-01T12:17:38-03:00** (25:34). `git diff --check` passed.
+
+PR #526 architecture review of `78204b4` requested a P3 fixture correction:
+the finite terminal authority in the test helper was a `String`. It is now a
+closed `TerminalAuthority` enum carrying its wire and confirmed amount; the
+focused PostgreSQL test passed **1/1** at **2026-12-01T12:24:10-03:00**.
+The security review of the earlier head approved without findings. Both
+reviews must be repeated on the final head after base reconciliation.
