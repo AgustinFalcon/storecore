@@ -1,5 +1,40 @@
 # Progreso
 
+## 2026-12-01 — TASK-005 slice C: esqueleto de daemon
+
+- #512 se integró en `master a846da7429798c70a1d6f20d6a324706266a7503` con head
+  `d71e2abb4961e5c011aada0627a66ca3f98894d1`, Verify `46591161812` 7/7 y dos
+  reviews grok-4.7 `APPROVED` sin P0–P3. Sus recibos quedan en
+  `sdd/reviews/20261201-sol-pr512-{architecture,security}.md`.
+- Slice C: binario `storecore-media-broker`. `DaemonConfig::load` fija el dueño
+  en uid 0 y recorre cada componente con `openat`/`O_NOFOLLOW`. El archivo de
+  configuración y su directorio padre, igual que los directorios de socket,
+  journal y mounts, rechazan cualquier bit de grupo u otros (`st_mode & 0o077`)
+  y un dueño distinto. Los ancestros (`/`, `/run`, `/tmp`) se aceptan si son de
+  root o del uid esperado y no son escribibles por grupo u otros, salvo el bit
+  sticky. Una configuración que nombra el uid del worker como backend, o un uid
+  o gid 0, se rechaza. El socket se crea bajo umask `0177` (restaurada al
+  salir, para no recortar un `0444` posterior), se fuerza a `0600` y se vuelve
+  a medir con `statat` sin seguir symlinks antes de `listen`. El reemplazo de
+  la ruta entre el bind y esa medición se ve por el inodo del directorio: en
+  Linux `fstat` del descriptor del socket es el inodo sockfs, no la entrada.
+  `SO_PEERCRED` corre antes de leer el frame; uid worker, uid desconocido o gid
+  distinto reciben `PeerDenied` y no consumen el pedido. Un opcode o framing
+  desconocido, un `Claim`/`Ack` con descriptor o un `Seal` sin descriptor no
+  llaman al efecto. El binario usa `ClosedDispatcher`, que responde `Rejected`
+  sin journal, mounts ni systemd. `reconcile_lost_ack` no se despacha.
+- RED primero: el commit de pruebas (loader, bind y despacho aún sin decisión)
+  dejó las 25 pruebas nuevas en rojo. El siguiente implementa y deja
+  `cargo +1.100.0 fmt --check`, `clippy --all-targets -D warnings` y
+  `test --all-targets` en verde (187 pruebas lib, 46 ignoradas de PID 1 sin
+  cambios).
+- Fuera: helper `storecore-media-broker-client`, unit systemd de instalación,
+  adaptador runtime de producción y `Ready`. El job `media-broker` sigue sin
+  privilegios: `load` con uid 0 rechaza el árbol del runner, y las pruebas de
+  modo, symlink e identidad usan el mismo checker con el uid del fixture. No
+  hay HTTP, secretos, deploy ni Cloudinary. Ninguna casilla de `plan.md` /
+  `tasks.json` se marca.
+
 ## 2026-12-01 — TASK-005 slice B: ClaimOutput/AckOutput (Rust)
 
 - #507 se integró en `master 2bb81ebd55476582b68c334e62a0dfa8011fcbd5` con head

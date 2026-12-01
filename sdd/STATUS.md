@@ -18,6 +18,29 @@ PCC-015E20 y PCC-015E2 quedan `completed` exclusivamente para la proyección V50
 
 PCC-015D3 queda `completed` con evidencia en `evidence/pcc-015d3-hosted-closeout-20261128.md` (PR #475, `4b64746`). La corrección de recibos reales vive en `evidence/pcc-015d3-review-receipts-correction-20261128.md`. Entregó el borde estricto de checkout: `loyaltyReservation` nullable exacto, adopción CSRF 409 por realm y generación, selección Angular cerrada y recuperación durable. PR #471 se mergeó en `4e91ab8` con head `9a6f25a`; las revisiones del head mergeado son manual-equivalent y no cuentan como revisión real. La revisión real de `eebc3bb` tenía un P2 que se corrigió en PR #473 (`caa839a`, Verify 7/7, dos revisiones grok-4.7-medium-fast APPROVED sin P0-P3). `34a78da` tiene revisión dirigida real sin P0-P3. PCC-015E0 se cerró posteriormente mediante el contrato corregido de PR #485; E1/E1A/E1B cerraron después para su alcance dormante en `evidence/pcc-015e1-hosted-closeout-20261130.md`. PCC-015D, PCC-015E, PCC-015F, PCC-016, PCC-017 y PCC-018 siguen abiertos. No hay activación de proveedor, scheduler ni despliegue.
 
+## En implementación — 2026-12-01, TASK-005 slice C (esqueleto de daemon)
+
+`master a846da7429798c70a1d6f20d6a324706266a7503` integra PR #512 (slice B, head
+`d71e2abb4961e5c011aada0627a66ca3f98894d1`, Verify `46591161812` 7/7, dos
+reviews grok-4.7 `APPROVED` sin P0–P3). Este corte persiste esos recibos
+(`sdd/reviews/20261201-sol-pr512-{architecture,security}.md`) y agrega el
+binario `storecore-media-broker`. `DaemonConfig::load` exige uid 0: el archivo,
+su directorio padre y los directorios de socket, journal y mounts se abren con
+`openat` y `O_NOFOLLOW`, sin bits de grupo ni de otros. Los ancestros por encima
+de ese directorio privado (`/`, `/run`, `/tmp`) no pueden ser `0700`; se exige
+dueño root o el uid esperado y que no sean escribibles por grupo u otros salvo
+sticky. El socket se crea en el directorio ya abierto, con umask `0177`
+restaurada enseguida y modo `0600`. Como `fstat` de un socket Unix devuelve el
+inodo sockfs, el reemplazo de la ruta se detecta con el inodo de
+`statat(AT_SYMLINK_NOFOLLOW)` tomado tras el bind y verificado otra vez antes de
+`listen`. Cada conexión usa `SO_PEERCRED` contra el uid/gid backend antes de
+leer el frame; el uid worker o uno desconocido recibe `PeerDenied` sin efectos.
+Sólo `SealInput`, `ClaimOutput` y `AckOutput` llegan al despacho. El binario
+responde `Rejected` con `ClosedDispatcher` y no abre journal, mounts ni systemd;
+`reconcile_lost_ack` no es un opcode. No hay helper cliente, unit de instalación
+ni `Ready`. No cierra `003B-4B-3`, `003B-4B-4`, `003B-4C`, `003B-4`, TASK-005,
+MEDIA-NORMALIZE-004 ni #7.
+
 ## En implementación — 2026-12-01, TASK-005 slice B (ClaimOutput/AckOutput)
 
 `master 2bb81ebd55476582b68c334e62a0dfa8011fcbd5` integra PR #507 (slice A, head
