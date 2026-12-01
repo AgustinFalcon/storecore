@@ -133,9 +133,175 @@ impl EffectiveAttestation {
         runtime: Result<RuntimeReading, RuntimeError>,
         approved: &ApprovedWorker,
     ) -> Self {
-        let _ = (properties, cgroup_root, runtime, approved);
-        Self::Unknown
+        if properties_hold(properties, approved)
+            && single_value(properties, "ControlGroup")
+                .is_some_and(|group| cgroup_holds(cgroup_root, group, &approved.unit))
+            && runtime_holds(runtime, approved)
+        {
+            Self::Attested
+        } else {
+            Self::Unavailable
+        }
     }
+}
+
+fn property_rules(approved: &ApprovedWorker) -> [(&'static str, Rule); 21] {
+    [
+        ("User", Rule::Decimal(u64::from(approved.uid))),
+        ("Group", Rule::Decimal(u64::from(approved.gid))),
+        ("NoNewPrivileges", Rule::Yes),
+        ("PrivateNetwork", Rule::Yes),
+        ("PrivateTmp", Rule::Yes),
+        ("PrivateDevices", Rule::Yes),
+        ("RestrictAddressFamilies", Rule::DenyInet),
+        ("KillMode", Rule::Literal("control-group")),
+        ("MemoryMax", Rule::Decimal(WORKER_MEMORY_MAX_BYTES)),
+        ("MemorySwapMax", Rule::Decimal(0)),
+        ("TasksMax", Rule::Decimal(WORKER_TASKS_MAX)),
+        ("CPUQuotaPerSecUSec", Rule::CpuQuota),
+        ("LimitNOFILE", Rule::Decimal(WORKER_LIMIT_NOFILE)),
+        ("LimitNPROC", Rule::Decimal(WORKER_LIMIT_NPROC)),
+        ("LimitCORE", Rule::Decimal(WORKER_LIMIT_CORE)),
+        ("LimitFSIZE", Rule::Decimal(WORKER_LIMIT_FSIZE)),
+        ("LimitCPU", Rule::Decimal(WORKER_LIMIT_CPU)),
+        ("LimitAS", Rule::Decimal(WORKER_LIMIT_AS)),
+        ("LimitDATA", Rule::Decimal(WORKER_LIMIT_DATA)),
+        ("LimitSTACK", Rule::Decimal(WORKER_LIMIT_STACK)),
+        // The worker always runs as a fixed, non-root identity.
+        ("DynamicUser", Rule::Literal("no")),
+    ]
+}
+
+fn properties_hold(properties: &[(&str, PropertyReading<'_>)], approved: &ApprovedWorker) -> bool {
+    if approved.uid == 0 || approved.gid == 0 {
+        return false;
+    }
+    property_rules(approved).iter().all(|(name, rule)| {
+        single_value(properties, name).is_some_and(|raw| rule_holds(*rule, raw))
+    })
+}
+
+/// The one `Value` reading for `name`. Absent, duplicated, `Unknown` or
+/// unreadable is `None`.
+fn single_value<'a>(properties: &[(&str, PropertyReading<'a>)], name: &str) -> Option<&'a str> {
+    let mut matches = properties.iter().filter(|(key, _)| *key == name);
+    match (matches.next(), matches.next()) {
+        (Some((_, PropertyReading::Value(raw))), None) => Some(raw),
+        _ => None,
+    }
+}
+
+fn rule_holds(rule: Rule, raw: &str) -> bool {
+    match rule {
+        Rule::Decimal(expected) => strict_decimal(raw) == Some(expected),
+        Rule::Yes => raw == "yes",
+        Rule::Literal(expected) => raw == expected,
+        Rule::CpuQuota => {
+            ReadyAttestation::from_effective(raw, INET_DENY_REFERENCE) == ReadyAttestation::Ready
+        }
+        Rule::DenyInet => {
+            ReadyAttestation::from_effective(CPU_REFERENCE, raw) == ReadyAttestation::Ready
+        }
+    }
+}
+
+/// Plain ASCII decimal without sign, whitespace or leading zeros that fits
+/// `u64`. `max`, `infinity` and overflow are not decimal.
+fn strict_decimal(raw: &str) -> Option<u64> {
+    if raw.is_empty()
+        || !raw.bytes().all(|byte| byte.is_ascii_digit())
+        || (raw.len() > 1 && raw.starts_with('0'))
+    {
+        return None;
+    }
+    raw.parse().ok()
+}
+
+fn cgroup_holds(cgroup_root: &Path, control_group: &str, unit: &UnitName) -> bool {
+    let Some(dir) = open_worker_cgroup(cgroup_root, control_group, unit) else {
+        return false;
+    };
+    let decimal = |name: &str, expected: u64| {
+        read_cgroup_value(&dir, name).is_some_and(|raw| strict_decimal(&raw) == Some(expected))
+    };
+    decimal("memory.max", WORKER_MEMORY_MAX_BYTES)
+        && decimal("memory.swap.max", 0)
+        && decimal("memory.oom.group", 1)
+        && decimal("pids.max", WORKER_TASKS_MAX)
+        && read_cgroup_value(&dir, "cpu.max").is_some_and(|raw| cpu_max_is_one_cpu(&raw))
+}
+
+/// Walks `control_group` (absolute, plain components only, ending in the
+/// approved unit) from `cgroup_root` one `NOFOLLOW` directory at a time.
+fn open_worker_cgroup(cgroup_root: &Path, control_group: &str, unit: &UnitName) -> Option<OwnedFd> {
+    let relative = control_group.strip_prefix('/')?;
+    if relative.is_empty() || relative.split('/').next_back()? != unit.as_str()? {
+        return None;
+    }
+    let directory = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let mut current = open(cgroup_root, directory, Mode::empty()).ok()?;
+    for part in relative.split('/') {
+        if part.is_empty()
+            || !matches!(
+                Path::new(part).components().next(),
+                Some(Component::Normal(_))
+            )
+        {
+            return None;
+        }
+        current = openat(&current, part, directory, Mode::empty()).ok()?;
+    }
+    Some(current)
+}
+
+/// One `NOFOLLOW` open of a regular interface file, at most one line, with an
+/// optional trailing newline.
+fn read_cgroup_value(dir: &OwnedFd, name: &str) -> Option<String> {
+    let descriptor = openat(
+        dir,
+        name,
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .ok()?;
+    let metadata = fstat(&descriptor).ok()?;
+    if FileType::from_raw_mode(metadata.st_mode) != FileType::RegularFile {
+        return None;
+    }
+    let mut raw = String::new();
+    File::from(descriptor)
+        .take(CGROUP_FILE_MAX + 1)
+        .read_to_string(&mut raw)
+        .ok()?;
+    if u64::try_from(raw.len()).ok()? > CGROUP_FILE_MAX {
+        return None;
+    }
+    let value = raw.strip_suffix('\n').unwrap_or(&raw);
+    if value.contains('\n') {
+        return None;
+    }
+    Some(value.to_owned())
+}
+
+/// `cpu.max` is `<quota> <period>`; 100% is a quota equal to a non-zero
+/// period. `max` or any other ratio is not one CPU.
+fn cpu_max_is_one_cpu(raw: &str) -> bool {
+    let mut fields = raw.split(' ');
+    match (fields.next(), fields.next(), fields.next()) {
+        (Some(quota), Some(period), None) => {
+            match (strict_decimal(quota), strict_decimal(period)) {
+                (Some(quota), Some(period)) => period > 0 && quota == period,
+                _ => false,
+            }
+        }
+        _ => false,
+    }
+}
+
+fn runtime_holds(runtime: Result<RuntimeReading, RuntimeError>, approved: &ApprovedWorker) -> bool {
+    runtime.is_ok_and(|reading| {
+        reading.java == approved.java_digest && reading.jar == approved.jar_digest
+    })
 }
 
 #[cfg(test)]
