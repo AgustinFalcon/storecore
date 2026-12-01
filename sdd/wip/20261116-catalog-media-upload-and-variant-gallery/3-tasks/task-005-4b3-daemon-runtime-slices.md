@@ -90,8 +90,11 @@ antes del slice que la usa. Ninguna se resuelve por defecto.
 - **D2 — ¿Se permite `ListUnitsByPatterns` en la allowlist D-Bus?** Es la forma
   propuesta de enumerar sin conocer nombres de antemano. Alternativa: enumerar
   sólo desde el journal y `GetUnit` por nombre derivado, lo que no detecta
-  unidades huérfanas. **Recomendación: añadirlo, limitado por patrón `storecore-media-*`
-  y verificando cada resultado contra la identidad exacta.** Bloquea 4B-3b.
+  unidades huérfanas. **Recomendación: añadirlo con exactamente dos patrones, uno
+  por forma de nombre derivado: `storecore-media-*.service` (worker) y
+  `run-storecore_media-jobs-*.mount` (mount escapado de `Where`). Cada resultado
+  se verifica contra la identidad exacta.** Un patrón `storecore-media-*` solo no
+  alcanza: no cubre los `.mount`. Bloquea 4B-3b.
 - **D3 — ¿Quién aprueba los digests del runtime?** Opciones: claves nuevas en
   `config.rs` escritas por el instalador (el instalador es fuera de alcance de
   slice C y de este plan), o un archivo root-owned aparte con su propio loader.
@@ -116,12 +119,18 @@ antes del slice que la usa. Ninguna se resuelve por defecto.
   tmpfs después de `Terminal` (ADR-001).
 - El cleanup post-ACK (stop del mount, verificación de ausencia, liberación de
   presupuesto) es un paso separado que sólo corre con ACK durable.
-- Consecuencia para el reinicio: un job `Running` con unidades activas y sin ACK
-  se termina sólo en su worker; el mount se retiene. Por eso
-  `pid1_running_job_with_active_units_is_terminated_after_restart` y
-  `pid1_assert_expected_active_terminated`, que hoy exigen `NotLoaded` también
-  para el mount sin chequear ACK, se reescriben en 4B-3c con su commit RED
-  primero. Ese cambio de expectativa es parte explícita de 4B-3c.
+- La misma regla vale en todas las rutas de reinicio. Un job sin ACK (`Allocated`
+  o `Running`) con unidades activas se termina sólo en su worker y el mount se
+  retiene, y el job se cuarentena o termina según corresponda. Un discrepancy
+  conserva la evidencia (ADR-001).
+- Afecta a dos helpers de `dbus.rs` que hoy comparten `Pid1ExpectedActive::terminate`,
+  el cual detiene el mount después del worker: `pid1_assert_expected_active_terminated`
+  (job `Running`, test `pid1_running_job_with_active_units_is_terminated_after_restart`)
+  y `pid1_assert_unexpected_active_quarantined` (job `Allocated`, test
+  `pid1_allocated_job_with_active_units_is_quarantined_after_restart`). Ambos
+  exigen hoy `NotLoaded` también para el mount, sin chequear ACK. En 4B-3c el
+  cambio del test adapter y la reescritura de ambos helpers van en el mismo commit,
+  RED primero. No se reescribe uno sin el otro.
 
 ## Slices propuestos
 
@@ -168,8 +177,12 @@ RED primero:
 - una línea de mountinfo ilegible o truncada falla completa (`Unavailable`), no
   parcial;
 - un cgroup con nombre derivado pero hijos desconocidos devuelve `Unknown`;
-- `ListUnitsByPatterns` no allowlisted ni con patrón distinto de
-  `storecore-media-*` es rechazado antes del bus;
+- `ListUnitsByPatterns` no allowlisted, o con un patrón distinto de
+  `storecore-media-*.service` o `run-storecore_media-jobs-*.mount`, es rechazado
+  antes del bus;
+- un `.mount` `run-storecore_media-jobs-<hex>.mount` que systemd reporta sin estar
+  montado en el namespace del broker se devuelve y se clasifica; no se omite
+  (`mountinfo` no lo ve);
 - un `ListUnits` que devuelve una unidad activa con nombre derivado y otra con
   nombre parecido pero distinto se distingue por identidad exacta;
 - prueba PID 1 (`pid1_inventory_*`): con una unidad derivada real activa y otra
@@ -203,17 +216,22 @@ RED primero:
 - fallo de verificación tras cleanup retiene evidencia y no libera presupuesto;
 - los tests existentes de retención con terminal sin ACK siguen verdes;
 - reescritura RED de `pid1_running_job_with_active_units_is_terminated_after_restart`
-  y `pid1_assert_expected_active_terminated`: el mount sin ACK queda presente.
+  (vía `pid1_assert_expected_active_terminated`) y de
+  `pid1_allocated_job_with_active_units_is_quarantined_after_restart` (vía
+  `pid1_assert_unexpected_active_quarantined`): en ambos, el mount sin ACK queda
+  presente y el test adapter ya no lo detiene; el cambio va en el mismo commit.
 
 Privilegiado: pruebas `pid1_terminate_*` y `pid1_cleanup_*` en `media-broker-pid1`.
 Unprivileged: lógica con `FakeSystemd` y adapter fake.
 
 ### 4B-3d — reconciliación de arranque cableada al binario
 
-Alcance: el binario, antes de servir, abre `BrokerStore`, ejecuta el inventario
-de 4B-3b, llama `reconcile` y `finish_reconciliation`, y deja admisión cerrada
-hasta resolver mismatches. Ningún cliente se atiende antes de terminar la
-reconciliación.
+Alcance: el binario, antes de servir, abre `BrokerStore` y llama `reconcile` una
+sola vez con el adapter de producción de 4B-3b. `reconcile` ya enumera con el
+adapter y llama `finish_reconciliation`; no se llama `finish_reconciliation` por
+separado (una segunda llamada falla cerrada con `ReconciliationNotPending`).
+Deja admisión cerrada hasta resolver mismatches. Ningún cliente se atiende antes
+de terminar la reconciliación.
 
 Depende de 4B-3b, 4B-3a y 4B-3c (el `terminate` de producción que usa
 `reconcile` para jobs `Active` debe existir).
@@ -230,9 +248,10 @@ RED primero:
 Privilegiado: los `pid1_*` de reinicio con unidades ausentes en `dbus.rs`
 (`pid1_allocated_job_survives_restart_with_absent_units` y similares) pasan a
 ejecutarse contra el adapter de producción en este slice. Los de unidades
-activas (`pid1_running_job_with_active_units_*`) siguen en `Pid1ExpectedActive`
-y `Pid1AbsentUnits` hasta que 4B-3c haya implementado el `terminate` de
-producción; sólo después se mueven al adapter de producción.
+activas (`pid1_running_job_with_active_units_*` y
+`pid1_allocated_job_with_active_units_*`) siguen en `Pid1ExpectedActive`
+hasta que 4B-3c haya implementado el `terminate` de producción; sólo después se
+mueven al adapter de producción.
 
 ### 4B-3e — cableado del daemon al servicio (bloqueado por D1)
 
