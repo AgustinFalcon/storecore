@@ -698,7 +698,7 @@ class MpOrdersCheckoutIntegrationTest(
     }
 
     @Test
-    fun `contradictory provider identity blocks an already bound checkout`() {
+    fun `bound checkout admits no contradictory provider create`() {
         val sku = "SKU-CONFLICT-${UUID.randomUUID()}"
         val firstProviderOrderId = "ORD-FIRST-${UUID.randomUUID()}"
         val firstCheckoutUrl = "https://www.mercadopago.com.ar/checkout/$firstProviderOrderId"
@@ -713,26 +713,15 @@ class MpOrdersCheckoutIntegrationTest(
         val attemptId = jdbc.queryForObject("SELECT id FROM mp_checkout_attempts WHERE order_id=?", Long::class.java, orderId)!!
         assertEquals("READY_FOR_REDIRECT", jdbc.queryForObject("SELECT state FROM mp_checkout_attempts WHERE id=?", String::class.java, attemptId))
 
-        val conflictingProviderOrderId = "ORD-CONFLICT-${UUID.randomUUID()}"
-        Fakes.createResult.set(
-            CreationObservation.VerifiedSuccess(
-                conflictingProviderOrderId,
-                "https://www.mercadopago.com.ar/checkout/$conflictingProviderOrderId",
-            ),
-        )
+        val creates = Fakes.createRequests.size
         val conflict = attempts.postAndBind(attemptId)
 
-        assertEquals("QUARANTINED", conflict["state"])
-        assertEquals("QUARANTINED", jdbc.queryForObject("SELECT state FROM mp_checkout_attempts WHERE id=?", String::class.java, attemptId))
-        assertEquals("PROVIDER_ORDER_CONFLICT", jdbc.queryForObject("SELECT error_sanitized FROM mp_checkout_attempts WHERE id=?", String::class.java, attemptId))
-
-        Fakes.createResult.set(CreationObservation.VerifiedSuccess(firstProviderOrderId, firstCheckoutUrl))
-        val lateOriginal = attempts.postAndBind(attemptId)
-        assertEquals("QUARANTINED", lateOriginal["state"])
-        assertEquals(null, lateOriginal["checkoutUrl"])
-        assertEquals("QUARANTINED", jdbc.queryForObject("SELECT state FROM mp_checkout_attempts WHERE id=?", String::class.java, attemptId))
-        assertEquals("PROVIDER_ORDER_CONFLICT", jdbc.queryForObject("SELECT error_sanitized FROM mp_checkout_attempts WHERE id=?", String::class.java, attemptId))
-        assertEquals(null, attempts.startForLocalOrder(orderId), "a contradictory provider identity must block URL replay")
+        assertEquals("READY_FOR_REDIRECT", conflict["state"])
+        assertEquals(null, conflict["checkoutUrl"])
+        assertEquals(creates, Fakes.createRequests.size, "a bound checkout must not admit a contradictory provider create")
+        assertEquals("READY_FOR_REDIRECT", jdbc.queryForObject("SELECT state FROM mp_checkout_attempts WHERE id=?", String::class.java, attemptId))
+        assertEquals(firstProviderOrderId, jdbc.queryForObject("SELECT provider_order_id FROM mp_checkout_attempts WHERE id=?", String::class.java, attemptId))
+        assertEquals(firstCheckoutUrl, attempts.startForLocalOrder(orderId))
     }
 
     @Test
@@ -935,7 +924,7 @@ class MpOrdersCheckoutIntegrationTest(
                     check(releaseFirst.await(10, TimeUnit.SECONDS)) { "late start must be released" }
                     CreationObservation.VerifiedSuccess(providerA, urlA)
                 }
-                2 -> CreationObservation.VerifiedSuccess(providerA, urlA)
+                2 -> CreationObservation.VerifiedSuccess(providerB, "https://www.mercadopago.com.ar/checkout/$providerB")
                 else -> CreationObservation.VerifiedSuccess(providerB, "https://www.mercadopago.com.ar/checkout/$providerB")
             }
         }
@@ -944,7 +933,6 @@ class MpOrdersCheckoutIntegrationTest(
             val inFlightStart = executor.submit<String?> { attempts.startForLocalOrder(orderId) }
             assertTrue(firstEntered.await(10, TimeUnit.SECONDS), "start must reach remote create")
             assertEquals("READY_FOR_REDIRECT", attempts.postAndBind(attemptId)["state"])
-            assertEquals("QUARANTINED", attempts.postAndBind(attemptId)["state"])
             releaseFirst.countDown()
             assertEquals(null, inFlightStart.get(15, TimeUnit.SECONDS), "quarantine must suppress the late URL")
         } finally {
@@ -1830,7 +1818,11 @@ class MpOrdersCheckoutIntegrationTest(
                 CreationObservation.VerifiedSuccess(providerOrderId, "https://www.mercadopago.com.ar/checkout/$providerOrderId"),
             )
             try {
-                val attemptId = if (existing != null && existing.third.isNullOrBlank()) existing.first else attempts.prepare(orderId, UUID.randomUUID())
+                val attemptId = if (existing != null && existing.third.isNullOrBlank()) {
+                    // Fixture: a timed-out create is retried from CREATED; postAndBind no longer posts from RECOVERY_REQUIRED.
+                    jdbc.update("UPDATE mp_checkout_attempts SET state='CREATED',error_sanitized=NULL WHERE id=? AND provider_order_id IS NULL AND state='RECOVERY_REQUIRED'", existing.first)
+                    existing.first
+                } else attempts.prepare(orderId, UUID.randomUUID())
                 val bound = attempts.postAndBind(attemptId)
                 assertEquals("READY_FOR_REDIRECT", bound["state"], bound.toString())
                 jdbc.queryForObject("SELECT external_reference FROM mp_checkout_attempts WHERE id=?", String::class.java, attemptId)!!

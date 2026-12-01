@@ -141,13 +141,13 @@ class MpCheckoutAttemptService(
     fun postAndBind(attemptId: Long): Map<String, Any?> {
         val attempt = load(attemptId)
         if (!commands.configured() && properties.adapterMode != MpOrdersAdapterMode.FAKE) throw CommerceValidation("MP_ORDERS_UNCONFIGURED")
-        val fencedState = transactions.execute {
+        val refusedState = transactions.execute {
             val orderId = lockAttemptOrder(attemptId)
             if (unpaidRetryFenced(orderId)) return@execute currentState(attemptId)
-            jdbc.update("UPDATE mp_checkout_attempts SET state='POSTING',updated_at=now() WHERE id=? AND state IN ('CREATED','POSTING')", attemptId)
-            null
+            val admitted = jdbc.update("UPDATE mp_checkout_attempts SET state='POSTING',updated_at=now() WHERE id=? AND state IN ('CREATED','POSTING')", attemptId)
+            if (admitted == 1) null else currentState(attemptId)
         }
-        if (fencedState != null) return mapOf("state" to fencedState.name, "checkoutUrl" to null)
+        if (refusedState != null) return mapOf("state" to refusedState.name, "checkoutUrl" to null)
         val observation = commands.create(
             OfficialOrderCreateRequest(attempt.idempotencyKey, attempt.externalReference, attempt.amount, attempt.currency, attempt.requestHash),
         )
@@ -168,11 +168,16 @@ class MpCheckoutAttemptService(
 
     fun recover(attemptId: Long): Map<String, Any?> {
         val attempt = load(attemptId)
-        val fencedState = transactions.execute {
+        val refusedState = transactions.execute {
             val orderId = lockAttemptOrder(attemptId)
-            if (unpaidRetryFenced(orderId)) currentState(attemptId) else null
+            if (unpaidRetryFenced(orderId)) return@execute currentState(attemptId)
+            val admitted = jdbc.update(
+                "UPDATE mp_checkout_attempts SET state='RECOVERY_REQUIRED',error_sanitized=?,updated_at=now() WHERE id=? AND state IN ('CREATED','POSTING','RECOVERY_REQUIRED','READY_FOR_REDIRECT','AWAITING_RESULT')",
+                SEARCH_IN_FLIGHT, attemptId,
+            )
+            if (admitted == 1) null else currentState(attemptId)
         }
-        if (fencedState != null) return mapOf("state" to fencedState.name, "checkoutUrl" to null)
+        if (refusedState != null) return mapOf("state" to refusedState.name, "checkoutUrl" to null)
         val queriedAt = jdbc.queryForObject("SELECT clock_timestamp()", OffsetDateTime::class.java)!!.toInstant()
         val window = SearchWindow(attempt.createdAt.minus(Duration.ofMinutes(5)), queriedAt.plus(Duration.ofMinutes(5)), queriedAt)
         val result = commands.search(
@@ -269,6 +274,10 @@ class MpCheckoutAttemptService(
                 reason.take(200), attemptId,
             )
         }
+    }
+
+    private companion object {
+        const val SEARCH_IN_FLIGHT = "RECOVER_SEARCH_IN_FLIGHT"
     }
 
     private val RecoveryDisposition.persistedState: String
