@@ -90,11 +90,51 @@ This cut is documentation only. It fixes the gates and the out-of-scope list for
 - E34-A worker guards (`MpOrderApplicationWorker.accredit` and `terminateUnpaid`) remain in their own lane and are not changed here. This includes the missing in-flight predicate on `terminateUnpaid`'s `WHERE id=?` update, flagged by architecture review.
 - E33 verified-unpaid release and its release-side race (RED item 7, release half). E34-B only exposes the marker that E33 will read.
 - A typed in-flight column or table (any `V54+` migration). Opening it needs a separately approved migration PR.
-- Stuck-marker driver (a route, `@Scheduled` or worker that calls `recover` on `RECOVERY_REQUIRED`) and removal of the `runCatching` swallow in `JdbcCartService.attachRemoteCheckout`: open decision for the user. E34-B only proves re-admission.
-- Durable publication record or a lock held across the HTTP response for cached redirects (closes the item 9 window): needs a migration or a design decision, not E34-B.
+- Stuck-marker driver: moved to the E34-B stuck-marker driver plan cut below. E34-B only proves re-admission.
+- E34-B item 9 window (cached redirect returned after the guarding read commits): documented residual outside E32/E33 and outside the stuck-marker driver cut. Closing it needs a durable publication record or a lock held across the HTTP response; that is a separate reviewed decision and may need a migration. It is not implemented by the stuck-marker driver.
+- Removal of the `runCatching` swallow in `JdbcCartService.attachRemoteCheckout`: remains deferred with item 9; not part of the stuck-marker driver cut.
 - E31F wire parity (PR #517, now `V55__loyalty_bound_terminal_wire_parity.sql` because PR #526 published `V54__loyalty_terminal_authority_guards.sql`): another lane. E34-B does not change it.
 - E2 activation (`loyalty_project_unbound_earning`, `JdbcLoyaltyEarningProjection`), scheduler, route, UI, or any HTTP contract change.
 - Fiscal, physical-sale, or carrier adapters.
+
+#### E34-B — Stuck-marker driver and item-9 residual (plan cut)
+
+This cut is documentation only. It authorizes the stuck-marker driver that calls existing `MpCheckoutAttemptService.recover` on attempts left `RECOVERY_REQUIRED` with the closed marker `error_sanitized='RECOVER_SEARCH_IN_FLIGHT'`, and it records E34-B item 9 as a documented residual outside E32/E33. Reviews on this plan PR are its GO for this documentary scope only (`reviews_as_go`); they do not approve implementation. Implementation is only after this plan merges, and after PR #517 (already on master as V55).
+
+**Choice (driver shape).** Choose a bounded SYSTEM-scoped scheduled worker (or a sibling of the existing payment worker) that selects only stuck marker rows and calls the existing `recover` path. Reject an explicit public/admin HTTP route for this cut.
+
+**Justification.** Production currently has zero callers of `recover`, so a route that nobody hits does not close the gap: a crash after recover admission can leave the marker set forever, withholding cached URLs and keeping verified-unpaid release fail-closed. An HTTP route also expands the public surface and depends on operators noticing stuck rows. A narrow worker matches the existing payment-worker pattern, stays off the public contract, and can select only `RECOVERY_REQUIRED` + `RECOVER_SEARCH_IN_FLIGHT` with lease/backoff so it cannot become a create/retry path. The existing recover admission, bind clear of the marker, and E33 release refusal while the marker is set stay as already specified; this cut only supplies the missing caller.
+
+**No migration.** This cut adds no Flyway version and no DDL. It reuses the V4 `error_sanitized` closed marker and the PR #519 recover admission already on master. A typed in-flight column/table remains Fuera (separate migration PR if ever approved). Item 9's durable publication record is explicitly not opened here.
+
+**Baseline evidence.** After PR #519, recover admission and create zero-row gating are on master; re-admission of a stuck marker by a later `recover` is a GUARD on current code. The open gap is only that nothing in production calls `recover`. Item 9 remains the cached-redirect window: `startForLocalOrder` can return a URL after the guarding read has committed. E32/E33 (PR #524) planned V56 for the dormant settle writer and left item 9 / stuck-marker / `runCatching` outside that cut; this plan takes stuck-marker and documents item 9 as residual.
+
+**Carried receipts.** PR #524 landed on master with `sdd/reviews/20261201-sol-pr524-{architecture,security}.md`. This plan also carries the held grok-4.7-medium APPROVED receipts on the reverted grok-gate head `2b90d07f` as non-gating archive (`sdd/reviews/20261201-grok-pr524-{architecture,security}-2b90d07f.md`). They do not substitute for this cut's own reviews.
+
+**RED tests** (names carry the expectation; capture failing output on current master before GREEN):
+1. `StuckMarkerDriverAbsentTest` (architecture/dormancy style): no production `@Scheduled`/worker/controller currently selects `RECOVERY_REQUIRED` + `RECOVER_SEARCH_IN_FLIGHT` and calls `recover` (RED: driver absent).
+2. `StuckMarkerDriverSelectsOnlyMarkerTest`: a healthy driver invocation processes only attempts with `RECOVERY_REQUIRED` and `error_sanitized='RECOVER_SEARCH_IN_FLIGHT'`; `CREATED`/`POSTING`/`READY_FOR_REDIRECT`/`QUARANTINED` without that marker are never selected; zero `commands.create` calls.
+3. `StuckMarkerDriverRecoverClearsMarkerTest`: after a search throw leaves the stuck marker, one driver tick with a healthy search re-admits, bind clears `error_sanitized`, and the attempt can become `READY_FOR_REDIRECT` without a create retry.
+4. `StuckMarkerDriverLeaseBackoffTest`: two overlapping driver ticks cannot double-call `commands.search` for the same attempt; lease/backoff or equivalent affected-row admission keeps a single in-flight search.
+5. `StuckMarkerDriverReleaseStillRefusesTest`: while the marker remains set, verified-unpaid release still refuses with `PAYMENT_IN_FLIGHT` (or the typed in-flight reason already specified); the driver never releases through the marker.
+6. `StuckMarkerDriverLeastPrivilegeTest`: the driver runs as SYSTEM/internal scope only; no new public route; runtime role gains no new DML/EXECUTE on loyalty settle functions.
+
+**GREEN (implementation PR only after this plan merges).** Add the bounded worker that selects stuck markers and calls existing `recover`. No new Flyway file. No public route. Do not remove `runCatching` in `JdbcCartService.attachRemoteCheckout` in this cut. Do not close item 9.
+
+**Item 9 — documented residual (outside E32/E33 and outside this cut).** The cached redirect window remains open: the URL-bearing read commits before the HTTP return, so a concurrent `QUARANTINED`/`RECOVERY_REQUIRED` transition in that window is not withheld by E34-B, E32/E33, or this stuck-marker driver. Closing it requires a durable publication record or holding a lock across the response; that may need a migration and a separate reviewed plan. Until then it stays a documented residual, not a silent waiver.
+
+**Gates.**
+- This plan PR: docs only. Verify 7/7 on its exact head. Two independent `grok-4.7-medium` reviews (architecture and security) return `VERDICT: APPROVED` with no P0–P3 on that head. That is the GO for this scope (`reviews_as_go`). Merge is SHA-pinned. Migration gate: `git diff --name-only origin/master...HEAD -- backend/src/main/resources/db/migration` is empty.
+- Implementation PR (only after this plan merges): RED output captured per test before GREEN. Verify 7/7 on the exact head. Two `grok-4.7-medium` reviews `APPROVED` with no P0–P3. SHA-pinned merge. Post-merge Verify recorded. Still no migration unless a separate reviewed amendment justifies one.
+- Reviewer model: the user set `grok-4.7-medium` for this gate. It overrides the GPT-6.1 Sol wording in the E3 exit gate for this cut only.
+
+**Fuera de este corte (stuck-marker driver)**
+- E32/E33 V56 operational settle body, E33-L, E2 activation, media-broker work, deploy/tag/secrets/publish.
+- Closing the item 9 cached-redirect window (durable publication / lock across HTTP).
+- Removing `JdbcCartService.attachRemoteCheckout` `runCatching`.
+- Any new public HTTP recover/admin route.
+- Any Flyway `V56+` or DDL for a typed in-flight column/table.
+
 
 ### E31 — Closed Domain, Codecs, Forward `V52+` Reconciliation, and Inert v1 Writer
 
@@ -200,7 +240,7 @@ This cut is documentation only. It fixes RED, GREEN and gates for dormant `loyal
 - E33-L terminal late-conflict provenance and versioned wire. It is mandatory for E30/E3/E35, not a waived requirement. Current worker quarantine is not its immutable evidence. Its RED must exercise both guarded worker branches and both terminal directions at r2/r3, then prove versioned roundtrip, case episode, stale/replayed evidence, zero financial effects, actual-COMMIT closure and least privilege. A separate reviewed spec allocates its migration(s) before implementation.
 - E2 activation (`loyalty_project_unbound_earning`, `JdbcLoyaltyEarningProjection`), scheduler, route, UI and HTTP contract changes.
 - E34-A worker guards (`MpOrderApplicationWorker.accredit` and `terminateUnpaid`) stay in their own lane, including the missing in-flight predicate on `terminateUnpaid`.
-- E34-B item 9 window, the stuck-marker driver that calls `recover`, and the `runCatching` swallow in `JdbcCartService.attachRemoteCheckout`. These are open user decisions. While the marker is set, release refuses (fail closed); it never releases through the marker.
+- E34-B item 9 cached-redirect window remains a documented residual outside E32/E33 (see the stuck-marker driver plan cut). The stuck-marker driver is planned in that separate cut, not here. The `runCatching` swallow in `JdbcCartService.attachRemoteCheckout` stays deferred with item 9. While the marker is set, release refuses (fail closed); it never releases through the marker.
 - Fiscal, physical-sale and carrier adapters.
 - Any Spring registration, bean, scheduler or runtime grant that activates the operational settlement. Deploy, tag, secrets and publish.
 - E4 and E35 closeout.
