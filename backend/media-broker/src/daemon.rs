@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use crate::reconcile::{AdapterError, RuntimeAdapter, RuntimeState};
 use crate::runtime::{ApprovedRuntime, RuntimeError};
 use crate::state::{JobId, JobRecord, JobState, OutputPhase, Principal, StateError};
-use crate::store::{AdmissionStatus, BrokerStore, StoreError};
+use crate::store::{AdmissionBlock, AdmissionStatus, BrokerStore, StoreError};
 use crate::systemd::{SystemdControl, SystemdError, TransientUnits};
 use crate::unit::{UnitKind, UnitState};
 
@@ -224,11 +224,20 @@ impl<Control: SystemdControl> BrokerDaemon<Control> {
             return Err(DaemonError::NotAcked);
         }
         match adapter.cleanup(job_id) {
-            Ok(proof @ (RuntimeState::Absent | RuntimeState::Terminal)) => {
+            Ok(RuntimeState::Absent) => {
                 self.store
                     .release_after_cleanup(job_id, current.revision(), now_ms)
                     .map_err(DaemonError::Store)?;
-                Ok(proof)
+                Ok(RuntimeState::Absent)
+            }
+            Ok(RuntimeState::Terminal) => {
+                self.store
+                    .block_durably(
+                        crate::journal::DurableBlockReason::ReconciliationUnavailable,
+                        AdmissionBlock::ReconciliationUnavailable,
+                    )
+                    .map_err(DaemonError::Store)?;
+                Err(DaemonError::CleanupUnverified)
             }
             Err(AdapterError::Residual) => {
                 self.store
@@ -995,35 +1004,56 @@ mod tests {
     }
 
     #[test]
-    fn cleanup_after_ack_proves_absence_and_releases_the_budget() {
-        for proof in [RuntimeState::Absent, RuntimeState::Terminal] {
-            let mut fixture = Fixture::new();
-            let terminal = terminal_with(&mut fixture, [28; 16], OutputPhase::Acked);
-            assert_eq!(fixture.daemon.store().usage().jobs(), 1);
-            let mut adapter = Scripted::new(Err(AdapterError::Unavailable), Ok(proof));
-            assert_eq!(
-                fixture
-                    .daemon
-                    .cleanup_after_ack(terminal.job_id(), principal(), 30, &mut adapter),
-                Ok(proof)
-            );
-            assert_eq!(adapter.calls, vec!["cleanup"]);
-            let released = fixture
+    fn cleanup_after_ack_releases_only_on_absent_proof() {
+        let mut fixture = Fixture::new();
+        let terminal = terminal_with(&mut fixture, [28; 16], OutputPhase::Acked);
+        assert_eq!(fixture.daemon.store().usage().jobs(), 1);
+        let mut adapter = Scripted::new(Err(AdapterError::Unavailable), Ok(RuntimeState::Absent));
+        assert_eq!(
+            fixture
                 .daemon
-                .store()
-                .record(terminal.job_id())
-                .expect("record");
-            assert_eq!(released.state(), JobState::Released);
-            assert_eq!(released.output_phase(), OutputPhase::Acked);
-            assert_eq!(fixture.daemon.store().usage().jobs(), 0);
-            assert_eq!(fixture.daemon.store().usage().mounts(), 0);
-            assert_eq!(
-                fixture.daemon.store().admission_status(),
-                AdmissionStatus::Open
-            );
-            let _ = start_running(&mut fixture, [90; 16]);
-            assert_eq!(fixture.daemon.store().usage().jobs(), 1);
-        }
+                .cleanup_after_ack(terminal.job_id(), principal(), 30, &mut adapter),
+            Ok(RuntimeState::Absent)
+        );
+        assert_eq!(adapter.calls, vec!["cleanup"]);
+        let released = fixture
+            .daemon
+            .store()
+            .record(terminal.job_id())
+            .expect("record");
+        assert_eq!(released.state(), JobState::Released);
+        assert_eq!(released.output_phase(), OutputPhase::Acked);
+        assert_eq!(fixture.daemon.store().usage().jobs(), 0);
+        assert_eq!(fixture.daemon.store().usage().mounts(), 0);
+        assert_eq!(
+            fixture.daemon.store().admission_status(),
+            AdmissionStatus::Open
+        );
+        let _ = start_running(&mut fixture, [90; 16]);
+        assert_eq!(fixture.daemon.store().usage().jobs(), 1);
+    }
+
+    #[test]
+    fn cleanup_after_ack_with_loaded_inactive_units_keeps_terminal_and_closes_admission() {
+        let mut fixture = Fixture::new();
+        let terminal = terminal_with(&mut fixture, [91; 16], OutputPhase::Acked);
+        let usage = fixture.daemon.store().usage();
+        let mut adapter = Scripted::new(Err(AdapterError::Unavailable), Ok(RuntimeState::Terminal));
+        assert_eq!(
+            fixture
+                .daemon
+                .cleanup_after_ack(terminal.job_id(), principal(), 30, &mut adapter),
+            Err(DaemonError::CleanupUnverified)
+        );
+        assert_eq!(
+            fixture.daemon.store().record(terminal.job_id()),
+            Ok(terminal)
+        );
+        assert_eq!(fixture.daemon.store().usage(), usage);
+        assert_eq!(
+            fixture.daemon.store().admission_status(),
+            AdmissionStatus::Blocked(AdmissionBlock::ReconciliationUnavailable)
+        );
     }
 
     #[test]

@@ -262,6 +262,9 @@ impl JobRecord {
         {
             return Err(StateError::InvalidTransition);
         }
+        if fields.state == JobState::Released && fields.output_phase != OutputPhase::Acked {
+            return Err(StateError::InvalidTransition);
+        }
         Ok(Self {
             job_id,
             revision: fields.revision,
@@ -521,6 +524,24 @@ mod tests {
             quarantined.release(2, 21),
             Err(StateError::InvalidTransition)
         );
+    }
+
+    #[test]
+    fn restore_rejects_released_without_a_durable_ack() {
+        let mut fields = fields();
+        fields.state = JobState::Released;
+        fields.output_phase = OutputPhase::None;
+        assert_eq!(
+            JobRecord::restore(fields),
+            Err(StateError::InvalidTransition)
+        );
+        fields.output_phase = OutputPhase::Claimed;
+        assert_eq!(
+            JobRecord::restore(fields),
+            Err(StateError::InvalidTransition)
+        );
+        fields.output_phase = OutputPhase::Acked;
+        assert!(JobRecord::restore(fields).is_ok());
     }
 
     #[test]

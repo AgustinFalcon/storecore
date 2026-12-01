@@ -444,6 +444,11 @@ fn decode(bytes: &[u8; RECORD_LENGTH]) -> Result<JobRecord, JournalError> {
     if bytes[92..96] != [0; 4] || (version == LEGACY_RECORD_VERSION && bytes[7] != 0) {
         return Err(JournalError::InvalidReservedBytes);
     }
+    // Released (wire 8) exists only on the v3 writer; published v1/v2 decoders
+    // must not accept it even when the checksum matches.
+    if version != RECORD_VERSION && bytes[6] == JobState::Released.to_wire() {
+        return Err(JournalError::InvalidState(StateError::UnknownState));
+    }
     let output_phase =
         OutputPhase::from_wire(bytes[7]).ok_or(JournalError::InvalidReservedBytes)?;
     let expected = Sha256::digest(&bytes[..PAYLOAD_LENGTH]);
@@ -654,6 +659,29 @@ mod tests {
         let v3 = encode(loaded);
         assert_eq!(&v3[4..6], &3_u16.to_be_bytes());
         assert_eq!(decode(&v3).expect("v3"), terminal);
+    }
+
+    #[test]
+    fn published_decoders_reject_a_checksummed_released_state() {
+        let released = terminal_record()
+            .advance_output_phase(5, OutputPhase::Claimed, 6)
+            .and_then(|record| record.advance_output_phase(6, OutputPhase::Acked, 7))
+            .and_then(|record| record.release(7, 8))
+            .expect("released");
+        for version in [1_u16, 2] {
+            let mut bytes = encode(released);
+            bytes[4..6].copy_from_slice(&version.to_be_bytes());
+            if version == 1 {
+                bytes[7] = 0;
+            }
+            let digest = Sha256::digest(&bytes[..PAYLOAD_LENGTH]);
+            bytes[PAYLOAD_LENGTH..].copy_from_slice(&digest);
+            assert_eq!(
+                decode(&bytes),
+                Err(JournalError::InvalidState(StateError::UnknownState)),
+                "v{version}"
+            );
+        }
     }
 
     #[test]

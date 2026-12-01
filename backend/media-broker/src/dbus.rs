@@ -4374,10 +4374,10 @@ mod tests {
                 7,
             )
             .expect("ack");
-        assert!(matches!(
+        assert_eq!(
             daemon.cleanup_after_ack(job_id, principal, 8, &mut adapter),
-            Ok(RuntimeState::Absent | RuntimeState::Terminal)
-        ));
+            Ok(RuntimeState::Absent)
+        );
         assert_eq!(
             systemd.attest(UnitKind::Mount, &spec),
             Err(SystemdError::NotLoaded)
