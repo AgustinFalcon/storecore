@@ -10,15 +10,19 @@ import { AddressReadState } from '../../domain/customer/address-read-state';
 import { AddressReturnTarget } from '../../domain/customer/address-return-target';
 import { CheckoutAttemptState } from '../../domain/cart/checkout-attempt-state';
 import { ReturnDestination } from '../../domain/access/return-destination';
+import { CheckoutWalletViewComponent } from './checkout-wallet.view';
+import { emptyWalletSnapshot, WalletReadSnapshot } from '../../domain/loyalty/wallet-read-state';
 
 @Component({
   selector: 'sc-checkout-page-view',
-  imports: [FormsModule, RouterLink, FeatureStatusComponent],
+  imports: [FormsModule, RouterLink, FeatureStatusComponent, CheckoutWalletViewComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './checkout-page.view.html',
   styles: ['.delivery-options{display:grid;gap:.8rem;border:0;padding:0;margin:0 0 1.2rem;min-width:0}.delivery-option{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:start;gap:.8rem;padding:1rem;border:1px solid var(--sc-color-border,#ccd3db);border-radius:.75rem;cursor:pointer;overflow-wrap:anywhere}.delivery-option:has(input:checked){border:2px solid var(--sc-color-primary,#2457a7);background:var(--sc-color-surface,#f5f8fc)}.delivery-option input{width:1.1rem;min-height:1.1rem;margin:.25rem 0}.delivery-option small,.delivery-option strong{display:block}.delivery-detail{white-space:pre-wrap;overflow-wrap:anywhere}.sc-summary dl div{display:flex;justify-content:space-between;gap:1rem}.sc-summary dd{margin:0}'],
 })
 export class CheckoutPageViewComponent {
+  @Input() wallet: WalletReadSnapshot = emptyWalletSnapshot();
+  @Output() readonly refreshWallet = new EventEmitter<void>();
   protected readonly RecoveryState = LoyaltyRecoveryState;
   loyaltyPoints = '';
   @Output() readonly quoteLoyalty = new EventEmitter<string>();

@@ -1,5 +1,6 @@
 import { CartStore } from './cart.store';
 import { CheckoutPageComponent } from './checkout-page.component';
+import { CheckoutWalletStore } from './checkout-wallet.store';
 
 describe('CheckoutPageComponent retry routing', () => {
   it('loads the cart and checkout-owned addresses on initialization', () => {
@@ -8,7 +9,7 @@ describe('CheckoutPageComponent retry routing', () => {
       ensureLoaded: vi.fn(),
       loadAddresses: vi.fn(),
     };
-    const component = new CheckoutPageComponent(store as unknown as CartStore);
+    const component = new CheckoutPageComponent(store as unknown as CartStore, {} as CheckoutWalletStore);
 
     component.ngOnInit();
 
@@ -23,7 +24,7 @@ describe('CheckoutPageComponent retry routing', () => {
       load: vi.fn(),
       loadAddresses: vi.fn(),
     };
-    const component = new CheckoutPageComponent(store as unknown as CartStore);
+    const component = new CheckoutPageComponent(store as unknown as CartStore, {} as CheckoutWalletStore);
 
     component.reload();
 
@@ -38,7 +39,7 @@ describe('CheckoutPageComponent retry routing', () => {
       load: vi.fn(),
       loadAddresses: vi.fn(),
     };
-    const component = new CheckoutPageComponent(store as unknown as CartStore);
+    const component = new CheckoutPageComponent(store as unknown as CartStore, {} as CheckoutWalletStore);
 
     component.reload();
 

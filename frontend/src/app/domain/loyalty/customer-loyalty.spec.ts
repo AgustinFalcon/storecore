@@ -1,7 +1,11 @@
-import { LoyaltyCommand, LoyaltyReceipt, LoyaltyReservation, LoyaltyRecoveryState } from './customer-loyalty';
+import { LoyaltyCommand, LoyaltyReceipt, LoyaltyReservation, LoyaltyRecoveryState, walletFromWire } from './customer-loyalty';
 import { wallet, reservation, receipt, commandId } from './customer-loyalty.fixtures';
 
 describe('CUSTOMER loyalty exact boundary', () => {
+  it('preserves validated wallet magnitudes and expiry for the read-only summary', () => {
+    const raw = {...wallet(), availablePoints:'9223372036854775807', heldPoints:'9007199254740993', nextExpiryAt:'2027-01-01T00:00:00Z', nextExpiryPoints:'42'};
+    expect(walletFromWire(raw)).toMatchObject({availablePoints:raw.availablePoints, heldPoints:raw.heldPoints, recoveryPendingPoints:'0', nextExpiryAt:raw.nextExpiryAt, nextExpiryPoints:'42'});
+  });
   it('keeps signed Long magnitudes as text and derives selectable reservation only from v2 after', () => {
     const parsed = LoyaltyReceipt.fromWire(receipt());
     expect(parsed.known).toBe(true);

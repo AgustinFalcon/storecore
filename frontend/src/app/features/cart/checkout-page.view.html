@@ -26,6 +26,7 @@
   @if (access.canMutate) {
     <section class="sc-panel" aria-label="Puntos para esta compra">
       <h2>Puntos para esta compra</h2>
+      <sc-checkout-wallet-view [snapshot]="wallet" (refresh)="refreshWallet.emit()" />
       @if (state.loyaltyRecovery?.blocksNewCommand) {
         <p role="status">{{ state.loyaltyRecovery.label }}</p>
         @if (state.loyaltyCommand && state.loyaltyRecovery !== RecoveryState.Pending) {
