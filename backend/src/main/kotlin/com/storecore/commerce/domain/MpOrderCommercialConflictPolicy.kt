@@ -9,11 +9,12 @@ data class OrderCommercialHistory(
 enum class CommercialTransition {
     PAYMENT_ACCREDITED,
     PAYMENT_REJECTED,
-    PAYMENT_CANCELLED;
+    PAYMENT_CANCELLED,
+    UNKNOWN;
 
     companion object {
-        fun fromWire(value: String): CommercialTransition =
-            entries.firstOrNull { it.name == value } ?: error("UNKNOWN_COMMERCIAL_TRANSITION")
+        fun fromWire(value: String?): CommercialTransition =
+            entries.firstOrNull { it != UNKNOWN && it.name == value } ?: UNKNOWN
     }
 }
 
@@ -22,6 +23,7 @@ sealed interface OrderCommercialConflict {
     data object UnpaidRetryFenced : OrderCommercialConflict
     data object UnpaidTerminalRecorded : OrderCommercialConflict
     data object AccreditationRecorded : OrderCommercialConflict
+    data object UnknownHistory : OrderCommercialConflict
 }
 
 /**
@@ -30,16 +32,16 @@ sealed interface OrderCommercialConflict {
  */
 object MpOrderCommercialConflictPolicy {
     fun forAccredit(history: OrderCommercialHistory): OrderCommercialConflict = when {
+        CommercialTransition.UNKNOWN in history.transitions -> OrderCommercialConflict.UnknownHistory
         history.unpaidRetryFenced -> OrderCommercialConflict.UnpaidRetryFenced
         history.transitions.any { it == CommercialTransition.PAYMENT_REJECTED || it == CommercialTransition.PAYMENT_CANCELLED } ->
             OrderCommercialConflict.UnpaidTerminalRecorded
         else -> OrderCommercialConflict.None
     }
 
-    fun forTerminateUnpaid(history: OrderCommercialHistory): OrderCommercialConflict =
-        if (CommercialTransition.PAYMENT_ACCREDITED in history.transitions) {
-            OrderCommercialConflict.AccreditationRecorded
-        } else {
-            OrderCommercialConflict.None
-        }
+    fun forTerminateUnpaid(history: OrderCommercialHistory): OrderCommercialConflict = when {
+        CommercialTransition.UNKNOWN in history.transitions -> OrderCommercialConflict.UnknownHistory
+        CommercialTransition.PAYMENT_ACCREDITED in history.transitions -> OrderCommercialConflict.AccreditationRecorded
+        else -> OrderCommercialConflict.None
+    }
 }
