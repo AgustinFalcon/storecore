@@ -19,6 +19,7 @@ use rustix::fs::{FileType, Mode, OFlags, fstat, open, openat};
 use rustix::io::Errno;
 
 use crate::budget::BudgetLimits;
+use crate::runtime::{ApprovedRuntime, RuntimeError};
 
 /// Uid the production daemon requires for the config file, its private parent,
 /// and the socket directory. [`DaemonConfig::load`] always passes this value.
@@ -61,6 +62,7 @@ pub enum ConfigError {
     RootIdentity,
     WorkerIsBackend,
     Limits,
+    Runtime(RuntimeError),
 }
 
 /// Identity, paths and budget read from one trusted config file.
@@ -175,6 +177,15 @@ impl DaemonConfig {
     pub const fn limits(&self) -> BudgetLimits {
         self.limits
     }
+
+    #[must_use]
+    pub fn runtime(&self) -> &ApprovedRuntime {
+        unimplemented!("4B-3a RED")
+    }
+}
+
+fn build_runtime(_parsed: &Parsed, _expected_owner: u32) -> Result<ApprovedRuntime, ConfigError> {
+    unimplemented!("4B-3a RED")
 }
 
 struct Parsed {
@@ -472,6 +483,8 @@ fn parent_path(path: &Path) -> Result<PathBuf, ConfigError> {
 #[cfg(test)]
 mod tests {
     use super::{ConfigError, DaemonConfig, ROOT_OWNER};
+    use crate::runtime::RuntimeError;
+    use sha2::{Digest, Sha256};
     use std::fs::{self, OpenOptions};
     use std::io::Write;
     use std::os::unix::fs::{OpenOptionsExt, PermissionsExt, symlink};
@@ -479,6 +492,9 @@ mod tests {
     use std::sync::atomic::{AtomicU64, Ordering};
 
     static NEXT: AtomicU64 = AtomicU64::new(1);
+
+    const JAVA_BYTES: &[u8] = b"approved java";
+    const JAR_BYTES: &[u8] = b"approved jar";
 
     #[test]
     fn production_load_rejects_a_tree_the_runner_owns() {
@@ -582,6 +598,7 @@ mod tests {
         fs::set_permissions(&journal, fs::Permissions::from_mode(0o700)).expect("journal mode");
         fs::set_permissions(&mounts, fs::Permissions::from_mode(0o700)).expect("mounts mode");
         let config = private.join("broker.conf");
+        write_runtime(&private);
         let owner = rustix::process::geteuid().as_raw();
         write_config(
             &config,
@@ -746,6 +763,192 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_tree_with_an_approved_runtime_exposes_it_to_the_daemon() {
+        let fixture = Fixture::new();
+        let config = DaemonConfig::open_with_owner(&fixture.config, fixture.owner).expect("load");
+        let runtime = config.runtime();
+        assert_eq!(runtime.java_path(), fixture.root.join("java"));
+        assert_eq!(runtime.jar_path(), fixture.root.join("app.jar"));
+        assert_eq!(
+            runtime.java().digest(),
+            <[u8; 32]>::from(Sha256::digest(JAVA_BYTES))
+        );
+        assert_eq!(
+            runtime.jar().digest(),
+            <[u8; 32]>::from(Sha256::digest(JAR_BYTES))
+        );
+        assert_eq!(runtime.confirm(), Ok(()));
+    }
+
+    #[test]
+    fn a_config_without_runtime_keys_or_with_a_repeated_one_is_rejected() {
+        for key in ["java_path", "java_sha256", "jar_path", "jar_sha256"] {
+            let fixture = Fixture::new();
+            let text = fs::read_to_string(&fixture.config).expect("read");
+            let kept: String = text
+                .lines()
+                .filter(|line| !line.starts_with(&format!("{key}=")))
+                .map(|line| format!("{line}\n"))
+                .collect();
+            fs::remove_file(&fixture.config).expect("remove");
+            write_config(&fixture.config, 0o600, &kept);
+            assert_eq!(
+                DaemonConfig::open_with_owner(&fixture.config, fixture.owner),
+                Err(ConfigError::Parse),
+                "missing {key}"
+            );
+        }
+        let fixture = Fixture::new();
+        let text = fs::read_to_string(&fixture.config).expect("read");
+        let repeated = text.replacen("jobs=1\n", "java_path=/other\n", 1);
+        fs::remove_file(&fixture.config).expect("remove");
+        write_config(&fixture.config, 0o600, &repeated);
+        assert_eq!(
+            DaemonConfig::open_with_owner(&fixture.config, fixture.owner),
+            Err(ConfigError::Parse)
+        );
+    }
+
+    #[test]
+    fn a_malformed_digest_or_relative_runtime_path_is_rejected() {
+        let digest = hex(Sha256::digest(JAVA_BYTES).into());
+        let cases = [
+            ("short", digest[..63].to_owned()),
+            ("long", format!("{digest}0")),
+            ("uppercase", digest.to_uppercase()),
+            ("non hex", format!("{}g", &digest[..63])),
+        ];
+        for (label, bad) in cases {
+            let fixture = Fixture::new();
+            let text = fs::read_to_string(&fixture.config).expect("read").replacen(
+                &format!("java_sha256={digest}"),
+                &format!("java_sha256={bad}"),
+                1,
+            );
+            fs::remove_file(&fixture.config).expect("remove");
+            write_config(&fixture.config, 0o600, &text);
+            assert_eq!(
+                DaemonConfig::open_with_owner(&fixture.config, fixture.owner),
+                Err(ConfigError::Parse),
+                "{label}"
+            );
+        }
+        let fixture = Fixture::new();
+        let text = fs::read_to_string(&fixture.config).expect("read").replacen(
+            &format!("java_path={}", fixture.root.join("java").display()),
+            "java_path=java",
+            1,
+        );
+        fs::remove_file(&fixture.config).expect("remove");
+        write_config(&fixture.config, 0o600, &text);
+        assert_eq!(
+            DaemonConfig::open_with_owner(&fixture.config, fixture.owner),
+            Err(ConfigError::Parse)
+        );
+    }
+
+    #[test]
+    fn a_runtime_leaf_with_another_mode_link_or_digest_is_rejected() {
+        let fixture = Fixture::new();
+        fs::set_permissions(fixture.root.join("java"), fs::Permissions::from_mode(0o755))
+            .expect("java mode");
+        assert_eq!(
+            DaemonConfig::open_with_owner(&fixture.config, fixture.owner),
+            Err(ConfigError::Runtime(RuntimeError::Permissions))
+        );
+
+        let jar = Fixture::new();
+        fs::set_permissions(jar.root.join("app.jar"), fs::Permissions::from_mode(0o644))
+            .expect("jar mode");
+        assert_eq!(
+            DaemonConfig::open_with_owner(&jar.config, jar.owner),
+            Err(ConfigError::Runtime(RuntimeError::Permissions))
+        );
+
+        let linked = Fixture::new();
+        fs::hard_link(linked.root.join("app.jar"), linked.root.join("second.jar")).expect("link");
+        assert_eq!(
+            DaemonConfig::open_with_owner(&linked.config, linked.owner),
+            Err(ConfigError::Runtime(RuntimeError::LinkCount))
+        );
+
+        let drift = Fixture::new();
+        fs::remove_file(drift.root.join("app.jar")).expect("remove");
+        write_file(&drift.root.join("app.jar"), 0o444, b"another jar");
+        assert_eq!(
+            DaemonConfig::open_with_owner(&drift.config, drift.owner),
+            Err(ConfigError::Runtime(RuntimeError::DigestMismatch))
+        );
+    }
+
+    #[test]
+    fn a_missing_or_symlinked_runtime_leaf_is_rejected() {
+        let missing = Fixture::new();
+        fs::remove_file(missing.root.join("java")).expect("remove");
+        assert_eq!(
+            DaemonConfig::open_with_owner(&missing.config, missing.owner),
+            Err(ConfigError::Runtime(RuntimeError::Unavailable))
+        );
+
+        let linked = Fixture::new();
+        fs::rename(linked.root.join("app.jar"), linked.root.join("real.jar")).expect("rename");
+        symlink(linked.root.join("real.jar"), linked.root.join("app.jar")).expect("symlink");
+        assert_eq!(
+            DaemonConfig::open_with_owner(&linked.config, linked.owner),
+            Err(ConfigError::Runtime(RuntimeError::Unavailable))
+        );
+    }
+
+    #[test]
+    fn a_runtime_directory_another_user_can_write_is_rejected() {
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        let shared = std::env::temp_dir().join(format!(
+            "storecore-media-broker-runtime-dir-{}-{id}",
+            std::process::id()
+        ));
+        fs::create_dir(&shared).expect("shared");
+        write_runtime(&shared);
+        fs::set_permissions(&shared, fs::Permissions::from_mode(0o777)).expect("shared mode");
+        let fixture = Fixture::new();
+        let text = fs::read_to_string(&fixture.config)
+            .expect("read")
+            .replace(
+                &fixture.root.join("java").display().to_string(),
+                &shared.join("java").display().to_string(),
+            )
+            .replace(
+                &fixture.root.join("app.jar").display().to_string(),
+                &shared.join("app.jar").display().to_string(),
+            );
+        fs::remove_file(&fixture.config).expect("remove");
+        write_config(&fixture.config, 0o600, &text);
+        let result = DaemonConfig::open_with_owner(&fixture.config, fixture.owner);
+        let _ = fs::remove_dir_all(&shared);
+        assert_eq!(result, Err(ConfigError::Runtime(RuntimeError::Permissions)));
+    }
+
+    #[test]
+    fn a_runtime_the_runner_owns_is_not_accepted_for_production() {
+        let fixture = Fixture::new();
+        let parsed = super::parse(&fs::read_to_string(&fixture.config).expect("read"))
+            .expect("closed key set");
+        assert_eq!(
+            super::build_runtime(&parsed, ROOT_OWNER).map(|_| ()),
+            Err(ConfigError::Runtime(RuntimeError::Ownership))
+        );
+    }
+
+    #[test]
+    fn replacing_the_jar_after_load_is_reported_as_identity_drift() {
+        let fixture = Fixture::new();
+        let config = DaemonConfig::open_with_owner(&fixture.config, fixture.owner).expect("load");
+        let replacement = fixture.root.join("app.jar.next");
+        write_file(&replacement, 0o444, JAR_BYTES);
+        fs::rename(&replacement, fixture.root.join("app.jar")).expect("replace");
+        assert_eq!(config.runtime().confirm(), Err(RuntimeError::IdentityDrift));
+    }
+
     struct Fixture {
         root: PathBuf,
         config: PathBuf,
@@ -772,6 +975,7 @@ mod tests {
             fs::set_permissions(&mounts, fs::Permissions::from_mode(0o700)).expect("mounts mode");
             let socket = root.join("broker.sock");
             let config = root.join("broker.conf");
+            write_runtime(&root);
             write_config(
                 &config,
                 0o600,
@@ -803,12 +1007,38 @@ mod tests {
         worker_uid: u32,
         worker_gid: u32,
     ) -> String {
+        let runtime = socket.parent().expect("socket parent");
         format!(
-            "backend_uid={backend_uid}\nbackend_gid={backend_gid}\nworker_uid={worker_uid}\nworker_gid={worker_gid}\nsocket_path={}\njournal_path={}\nmount_root={}\njobs=1\nmounts=1\nbytes=1\ninodes=1\nquarantine_bytes=1\nquarantine_inodes=1\n",
+            "backend_uid={backend_uid}\nbackend_gid={backend_gid}\nworker_uid={worker_uid}\nworker_gid={worker_gid}\nsocket_path={}\njournal_path={}\nmount_root={}\njobs=1\nmounts=1\nbytes=1\ninodes=1\nquarantine_bytes=1\nquarantine_inodes=1\njava_path={}\njava_sha256={}\njar_path={}\njar_sha256={}\n",
             socket.display(),
             journal.display(),
-            mounts.display()
+            mounts.display(),
+            runtime.join("java").display(),
+            hex(Sha256::digest(JAVA_BYTES).into()),
+            runtime.join("app.jar").display(),
+            hex(Sha256::digest(JAR_BYTES).into()),
         )
+    }
+
+    fn hex(bytes: [u8; 32]) -> String {
+        bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+
+    fn write_file(path: &Path, mode: u32, body: &[u8]) {
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(path)
+            .expect("create");
+        file.write_all(body).expect("write");
+        file.sync_all().expect("sync");
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).expect("mode");
+    }
+
+    fn write_runtime(directory: &Path) {
+        write_file(&directory.join("java"), 0o555, JAVA_BYTES);
+        write_file(&directory.join("app.jar"), 0o444, JAR_BYTES);
     }
 
     fn write_config(path: &Path, mode: u32, body: &str) {
