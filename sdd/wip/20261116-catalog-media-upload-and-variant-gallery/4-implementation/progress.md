@@ -1,5 +1,23 @@
 # Progreso
 
+## 2026-12-01 — TASK-005 cierre documental A/B/C
+
+- Los tres slices del plan `task-005-slices-abc.md` están en `master`:
+  plan #501 (`1651228a`), slice A #507 (`2bb81ebd`), slice B #512 (`a846da74`)
+  y slice C #513 (`b3c1de44`, head `d849f017`, Verify `46599412501` 7/7, dos
+  reviews grok-4.7 `APPROVED` sin P0–P3). Los recibos de #513 quedan en
+  `sdd/reviews/20261201-sol-pr513-{architecture,security}.md`.
+- Este cierre sólo documenta: actualiza `STATUS.md` (bloques de slices A/B/C a
+  "Integrado" y un bloque maestro con los SHA de merge) y agrega esta entrada.
+  No marca ningún checkbox de `plan.md` ni cambia `tasks.json`.
+- Sigue abierto: `003B-4B-3` (daemon endurecido, runtime aprobado, unidades
+  transitorias `.mount`/worker vía D-Bus de PID 1, budgets tmpfs y reconciliación
+  de reinicio), `003B-4B-4`, `003B-4C` (harness Linux UID A/UID B real),
+  `003B-4`, TASK-005, MEDIA-NORMALIZE-004 e issue #7. Ninguno tiene GO fuera
+  del alcance escrito del plan; `003B-4B-3` necesita un plan de slice propio.
+- No hay HTTP, secretos, deploy, Cloudinary, cableado de `Ready` ni trabajo de
+  TASK-006 a TASK-015.
+
 ## 2026-12-01 — TASK-005 slice C: esqueleto de daemon
 
 - #512 se integró en `master a846da7429798c70a1d6f20d6a324706266a7503` con head
