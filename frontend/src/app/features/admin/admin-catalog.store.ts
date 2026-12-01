@@ -36,6 +36,11 @@ const emptyFacet: CatalogFacet = { id: '', name: '' };
 
 @Injectable()
 export class AdminCatalogStore extends ComponentStore<AdminCatalogState> {
+  productDirty = false;
+  get unsaved(): boolean {
+    const { brandDraft, categoryDraft } = this.snapshot;
+    return this.productDirty || !!(brandDraft.id || brandDraft.name || categoryDraft.id || categoryDraft.name);
+  }
   private actorKey: string | null = null;
   private generation = 0;
   private readonly verifiedOptionsBySku = new Map<string, AdminProductOptionsSnapshot>();
@@ -48,7 +53,7 @@ export class AdminCatalogStore extends ComponentStore<AdminCatalogState> {
     const roles = principal?.roles.filter(role => role === UserRole.Admin || role === UserRole.Operator) ?? [];
     const actorKey = principal?.id.trim() && roles.length ? JSON.stringify([principal.id, roles.map(role => role.wire).sort()]) : null;
     if (actorKey === this.actorKey) return false;
-    this.actorKey = actorKey; this.generation++; this.actorChanged.next();
+    this.actorKey = actorKey; this.generation++; this.actorChanged.next(); this.productDirty = false;
     this.verifiedOptionsBySku.clear();
     this.optionRevisionHighwaterBySku.clear(); this.unverifiableOptionSkus.clear(); this.optionAuthorityEpochBySku.clear();
     this.patchState({ loading: false, errorMessage: '', products: [], list: null, brands: [], categories: [], draft: newCatalogProductDraft(), brandDraft: emptyFacet, categoryDraft: emptyFacet, query: emptyCatalogQuery, queryDirty: false });
@@ -96,9 +101,21 @@ export class AdminCatalogStore extends ComponentStore<AdminCatalogState> {
     this.patchState({ query: { ...query, pagination: BoundedPageRequest.first(query.pagination.size) }, products: [], list: null, loading: false, queryDirty: true, errorMessage: '' });
   }
 
-  readonly setDraft = this.updater((s, draft: CatalogProductDraft) => s.loading ? s : ({ ...s, draft }));
-  readonly beginCreate = this.updater((s) => s.loading ? s : ({ ...s, errorMessage: '', draft: newCatalogProductDraft() }));
-  readonly beginEdit = this.updater((s, product: ProductDetail) => s.loading ? s : ({ ...s, errorMessage: '', draft: catalogProductDraftFromDetail(product) }));
+  readonly setDraft = this.updater((s, draft: CatalogProductDraft) => {
+    if (s.loading) return s;
+    if (JSON.stringify(s.draft) !== JSON.stringify(draft)) this.productDirty = true;
+    return { ...s, draft };
+  });
+  readonly beginCreate = this.updater((s) => {
+    if (s.loading) return s;
+    this.productDirty = false;
+    return { ...s, errorMessage: '', draft: newCatalogProductDraft() };
+  });
+  readonly beginEdit = this.updater((s, product: ProductDetail) => {
+    if (s.loading) return s;
+    this.productDirty = false;
+    return { ...s, errorMessage: '', draft: catalogProductDraftFromDetail(product) };
+  });
   readonly syncOptionSnapshot = this.updater((s, verified: ProductOptionsAuthorityObservation) => {
     const productRevision = s.products.find(product => product.sku === verified.sku)?.optionSnapshot.schema.revision?.value ?? 0;
     const draftRevision = s.draft.sku === verified.sku ? s.draft.optionSchemaRevision ?? 0 : 0;
@@ -238,7 +255,10 @@ export class AdminCatalogStore extends ComponentStore<AdminCatalogState> {
           takeUntil(this.actorChanged),
           tapResponse({
             next: () => {
-              if (this.snapshot.draft === submittedDraft) this.patchState({ draft: newCatalogProductDraft() });
+              if (this.snapshot.draft === submittedDraft) {
+                this.productDirty = false;
+                this.patchState({ draft: newCatalogProductDraft() });
+              }
               this.load();
             },
             error: (err: unknown) => this.patchState({ loading: false, errorMessage: getApiErrorMessage(err) }),

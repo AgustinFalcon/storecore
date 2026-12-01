@@ -1,0 +1,10 @@
+{
+  "feature": "catalog-draft-guard",
+  "status": "local_validated_review_pending",
+  "tasks": [
+    { "id": "CDG-001", "title": "Specify bounded product-draft loss prevention", "status": "completed" },
+    { "id": "CDG-002", "title": "RED lifecycle regression and accessible discard implementation", "status": "completed" },
+    { "id": "CDG-003", "title": "Validate store, dialog, actor boundary and mobile/desktop browser", "status": "completed" },
+    { "id": "CDG-004", "title": "Independent reviews, hosted CI and merge", "status": "pending" }
+  ]
+}

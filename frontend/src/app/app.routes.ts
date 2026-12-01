@@ -1,4 +1,5 @@
 import { adminGuard } from './core/auth/admin.guard';
+import { userCatalogLeaveGuard } from './features/admin/user-catalog-leave.guard';
 import { userBrandingLeaveGuard } from './features/admin/user-branding-leave.guard';
 import { RedirectFunction, Routes } from '@angular/router';
 import { ReturnDestination } from './domain/access/return-destination';
@@ -90,6 +91,7 @@ export const routes: Routes = [
             loadComponent: () => import('./features/admin/user-catalog.component').then((module) => module.UserCatalogComponent),
             title: 'Catálogo admin',
             canActivate: [userGuard],
+            canDeactivate: [userCatalogLeaveGuard],
           },
           {
             path: 'offers',
