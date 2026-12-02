@@ -23,6 +23,7 @@ export interface FulfillmentState {
   readonly orders: readonly AdminOrder[];
   readonly operations: Readonly<Record<string, FulfillmentOperation>>;
   readonly operationErrors: Readonly<Record<string, string>>;
+  readonly drafts: Readonly<Record<string, string>>;
 }
 
 interface Pending { readonly command: FulfillmentCommand; readonly token: number; readonly generation: number; }
@@ -49,7 +50,7 @@ export class FulfillmentStore extends ComponentStore<FulfillmentState> {
     private readonly fence: AccessMutationFence,
     private readonly user: UserSession,
   ) {
-    super({ loading: false, errorMessage: '', transportError: '', orders: [], query: firstOrderPage, total: 0, truncated: false, operations: {}, operationErrors: {} });
+    super({ loading: false, errorMessage: '', transportError: '', orders: [], query: firstOrderPage, total: 0, truncated: false, operations: {}, operationErrors: {}, drafts: {} });
     this.subscriptions.add(this.fence.cancellation(AccessContext.User).subscribe(() => this.purge()));
   }
 
@@ -62,6 +63,7 @@ export class FulfillmentStore extends ComponentStore<FulfillmentState> {
   readonly truncated$ = this.select((s) => s.truncated);
   readonly operations$ = this.select((s) => s.operations);
   readonly operationErrors$ = this.select((s) => s.operationErrors);
+  readonly drafts$ = this.select((s) => s.drafts);
   readonly empty$ = this.select((s) => !s.loading && s.orders.length === 0);
 
   changeQuery(query: OrderQuery): void { this.patchState({ query }); this.load(); }
@@ -90,6 +92,12 @@ export class FulfillmentStore extends ComponentStore<FulfillmentState> {
 
   rma(command: { orderId: string; status: RmaTransition }): void {
     this.admit(FulfillmentCommand.rma(command.orderId, command.status));
+  }
+
+  setTracking(command: { orderId: string; value: string }): void {
+    const order = this.get().orders.find((item) => item.id === command.orderId);
+    if (!order || !this.operation(command.orderId).maySend || !order.shipmentAction?.requiresTracking) return;
+    this.patchState({ drafts: { ...this.get().drafts, [command.orderId]: command.value } });
   }
 
   retryRead(orderId: string): void {
@@ -167,7 +175,9 @@ export class FulfillmentStore extends ComponentStore<FulfillmentState> {
     this.slots.release(item.command.orderId, item.token);
     ++this.mutationRevision;
     const orders = this.get().orders.map((visible) => visible.id === order.id ? order : visible);
-    this.patchState({ orders });
+    const drafts = { ...this.get().drafts };
+    if (!item.command.allowed(order)) delete drafts[order.id];
+    this.patchState({ orders, drafts });
     this.setOperation(order.id, FulfillmentOperation.Available);
     this.load();
   }
@@ -192,7 +202,7 @@ export class FulfillmentStore extends ComponentStore<FulfillmentState> {
   private purge(): void {
     this.pending.clear(); this.slots.clear(); this.queue.length = 0; this.sending = false; this.paused = false;
     this.listSubscription?.unsubscribe();
-    this.patchState({ orders: [], operations: {}, operationErrors: {}, transportError: '', loading: false });
+    this.patchState({ orders: [], operations: {}, operationErrors: {}, drafts: {}, transportError: '', loading: false });
   }
   override ngOnDestroy(): void { this.destroyed = true; this.subscriptions.unsubscribe(); this.listSubscription?.unsubscribe(); super.ngOnDestroy(); }
 }

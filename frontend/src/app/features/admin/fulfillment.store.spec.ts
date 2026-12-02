@@ -1,6 +1,6 @@
 import '@angular/compiler';
 import { createEnvironmentInjector, EnvironmentInjector, runInInjectionContext } from '@angular/core';
-import { firstValueFrom, NEVER, Observable, of, Subject } from 'rxjs';
+import { firstValueFrom, NEVER, Observable, of, Subject, throwError } from 'rxjs';
 import { AccessMutationFence } from '../../core/auth/access-mutation-fence';
 import { UserCsrfRecovery } from '../../core/auth/user-csrf-recovery';
 import { UserSession } from '../../core/auth/user-session';
@@ -8,7 +8,7 @@ import { AccessContext } from '../../domain/access/access-context';
 import { DeliveryDecision } from '../../domain/cart/delivery';
 import { FulfillmentEligibility, OrderStatus, PaymentStatus, RmaStatus, RmaTransition, ShipmentStatus, ShipmentTransition } from '../../domain/order/commerce-states';
 import { AdminOrder } from '../../domain/order/order.entity';
-import { OrderFactState } from '../../domain/order/order-projection';
+import { firstOrderPage, OrderFactState } from '../../domain/order/order-projection';
 import { AdvanceFulfillmentUseCase } from '../../domain/order/use-cases/advance-fulfillment.usecase';
 import { GetAdminOrderUseCase } from '../../domain/order/use-cases/get-admin-order.usecase';
 import { ListAdminOrdersUseCase } from '../../domain/order/use-cases/list-admin-orders.usecase';
@@ -23,7 +23,8 @@ function order(id: string, shipmentStatus = ShipmentStatus.Pending): AdminOrder 
     payment: approved, timeline: unavailable, returnEligibility: { state: null } as unknown as AdminOrder['returnEligibility'],
     id, orderStatus: OrderStatus.Paid, paymentStatus: PaymentStatus.Approved, shipmentStatus, tracking: null, total: 100, lines: [],
     rmaStatus: RmaStatus.None, fulfillmentEligibility: FulfillmentEligibility.Eligible,
-    shipmentAction: shipmentStatus === ShipmentStatus.Pending ? ShipmentTransition.Packed : null,
+    shipmentAction: shipmentStatus === ShipmentStatus.Pending ? ShipmentTransition.Packed
+      : shipmentStatus === ShipmentStatus.Preparing ? ShipmentTransition.Shipped : null,
     rmaAction: shipmentStatus === ShipmentStatus.Delivered ? RmaTransition.Received : null };
 }
 function page(...items: AdminOrder[]) { return { items, page: 0, size: 25, total: items.length, truncated: false }; }
@@ -185,6 +186,48 @@ describe('FulfillmentStore per-order dispatch', () => {
       expect(probes).toBe(2);
       expect(t.send.mock.calls.map((call) => call[0])).toEqual(['A', 'B']);
       expect((t.store as unknown as { get(): { operations: Record<string, FulfillmentOperation> } }).get().operations['A']).toBe(FulfillmentOperation.Reading);
+    } finally { t.close(); }
+  });
+
+  it('keeps an admitted tracking draft across pagination and clears it after confirmed advancement off-page', async () => {
+    const preparing = order('A', ShipmentStatus.Preparing), b = order('B');
+    const response = new Subject<AdminOrder>();
+    let lists = 0;
+    const t = setup({ list: () => of(++lists === 2 ? page(b) : page(preparing, b)), send: () => response });
+    try {
+      t.store.setTracking({ orderId: 'A', value: 'TRACK-A' });
+      t.store.ship({ orderId: 'A', status: ShipmentTransition.Shipped, tracking: 'TRACK-A' });
+      t.store.changeQuery({ ...firstOrderPage, page: 1 });
+      expect((await firstValueFrom(t.store.drafts$))['A']).toBe('TRACK-A');
+      expect((await firstValueFrom(t.store.orders$)).map((item) => item.id)).toEqual(['B']);
+      response.next({ ...preparing, shipmentStatus: ShipmentStatus.Shipped, shipmentAction: ShipmentTransition.Delivered });
+      expect(await firstValueFrom(t.store.drafts$)).toEqual({});
+      t.store.changeQuery(firstOrderPage);
+      expect((await firstValueFrom(t.store.drafts$))['A']).toBeUndefined();
+    } finally { t.close(); }
+  });
+
+  it('preserves tracking if authoritative GET still permits the same transition', async () => {
+    const preparing = order('A', ShipmentStatus.Preparing);
+    const t = setup({ list: () => of(page(preparing)),
+      send: () => throwError(() => new Error('lost response')),
+      read: () => of(preparing) });
+    try {
+      t.store.setTracking({ orderId: 'A', value: 'TRACK-A' });
+      t.store.ship({ orderId: 'A', status: ShipmentTransition.Shipped, tracking: 'TRACK-A' });
+      expect((await firstValueFrom(t.store.drafts$))['A']).toBe('TRACK-A');
+      expect((await firstValueFrom(t.store.operations$))['A']).toBe(FulfillmentOperation.Available);
+    } finally { t.close(); }
+  });
+
+  it('clears drafts on USER generation change', async () => {
+    const preparing = order('A', ShipmentStatus.Preparing);
+    const t = setup({ list: () => of(page(preparing)) });
+    try {
+      t.store.setTracking({ orderId: 'A', value: 'TRACK-A' });
+      expect((await firstValueFrom(t.store.drafts$))['A']).toBe('TRACK-A');
+      t.fence.advance(AccessContext.User);
+      expect(await firstValueFrom(t.store.drafts$)).toEqual({});
     } finally { t.close(); }
   });
 });

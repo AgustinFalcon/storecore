@@ -41,7 +41,7 @@
               <td>
                 @if (nextShip(order)?.requiresTracking) {
                   <label [for]="trackingId(order.id)">Tracking de la orden {{ order.id }}</label>
-                  <input [id]="trackingId(order.id)" [ngModel]="trackingOf(order.id)" (ngModelChange)="tracking[order.id] = $event" [name]="'tracking-' + order.id" [disabled]="!operation(order.id).maySend" [attr.aria-describedby]="operationErrors[order.id] ? errorId(order.id) : null" />
+                  <input [id]="trackingId(order.id)" [ngModel]="trackingOf(order.id)" (ngModelChange)="trackingChange.emit({ orderId: order.id, value: $event })" [name]="'tracking-' + order.id" [disabled]="!operation(order.id).maySend" [attr.aria-describedby]="operationErrors[order.id] ? errorId(order.id) : null" />
                 } @else if (order.deliveryDecision?.showsTracking) {
                   {{ order.tracking || 'No disponible' }}
                 }
@@ -58,7 +58,7 @@
                 @if (nextReturn(order); as next) {
                   <button type="button" class="sc-btn sc-btn--ghost" [disabled]="!operation(order.id).maySend" [attr.aria-describedby]="statusId(order.id)" (click)="emitRma($event, order.id, next)">{{ returnLabel(next) }}</button>
                 }
-                @if (operation(order.id).mayRead) { <button type="button" class="sc-btn sc-btn--ghost" (click)="emitRetry($event, order.id)">Volver a consultar</button> }
+                @if (operation(order.id).mayRead) { <button type="button" class="sc-btn sc-btn--ghost" [attr.aria-describedby]="statusId(order.id) + ' ' + errorId(order.id)" (click)="emitRetry($event, order.id)">Volver a consultar</button> }
               </td>
             </tr>
           }

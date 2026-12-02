@@ -25,13 +25,14 @@ export class FulfillmentViewComponent implements OnChanges {
   @Input() transportError = '';
   @Input() operations: Readonly<Record<string, FulfillmentOperation>> = {};
   @Input() operationErrors: Readonly<Record<string, string>> = {};
-  readonly tracking: Record<string, string> = {};
+  @Input() drafts: Readonly<Record<string, string>> = {};
 
   @Output() readonly ship = new EventEmitter<{ orderId: string; status: ShipmentTransition; tracking: string | null }>();
   @Output() readonly rma = new EventEmitter<{ orderId: string; status: RmaTransition }>();
   @Output() readonly retry = new EventEmitter<void>();
   @Output() readonly retryRead = new EventEmitter<string>();
   @Output() readonly resumeTransport = new EventEmitter<void>();
+  @Output() readonly trackingChange = new EventEmitter<{ orderId: string; value: string }>();
 
   ngOnChanges(changes: SimpleChanges): void {
     if (!changes['orders'] || typeof document === 'undefined') return;
@@ -41,7 +42,7 @@ export class FulfillmentViewComponent implements OnChanges {
   }
 
   trackingOf(orderId: string): string {
-    return this.tracking[orderId] || '';
+    return this.drafts[orderId] || '';
   }
 
   nextShip(order: AdminOrder) {
@@ -62,7 +63,7 @@ export class FulfillmentViewComponent implements OnChanges {
 
   emitShip(event: Event, orderId: string, status: ShipmentTransition): void {
     this.focusStatusIfActive(event, orderId);
-    this.ship.emit({ orderId, status, tracking: status.requiresTracking ? this.tracking[orderId] || null : null });
+    this.ship.emit({ orderId, status, tracking: status.requiresTracking ? this.drafts[orderId] || null : null });
   }
 
   emitRma(event: Event, orderId: string, status: RmaTransition): void {

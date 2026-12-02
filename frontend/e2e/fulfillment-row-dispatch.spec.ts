@@ -1,5 +1,6 @@
 import { expect, Page, test } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
+import { RmaTransition, ShipmentStatus, ShipmentTransition } from '../src/app/domain/order/commerce-states';
 
 const envelope = (data: unknown) => ({ code: 200, data, message: null, errorCode: null, retryable: null, traceId: null });
 const unavailable = { state: 'UNAVAILABLE', value: null, reason: 'SOURCE_MISSING' };
@@ -81,3 +82,32 @@ for (const width of [320, 390, 1440]) {
     expect(result.violations.filter((item) => item.impact === 'serious' || item.impact === 'critical')).toEqual([]);
   });
 }
+
+test('Packed and RMA read failures describe the retry control until recovery', async ({ page }) => {
+  await fixture(page);
+  const packed = { ...order('101', ShipmentStatus.Pending.wire), shipmentAction: ShipmentTransition.Packed.wire, rmaAction: null };
+  const returned = { ...order('102', ShipmentStatus.Delivered.wire), shipmentAction: null, rmaAction: RmaTransition.Received.wire };
+  const rows = new Map([['101', packed], ['102', returned]]);
+  const detailReads = new Map<string, number>();
+  await page.route(url => url.pathname === '/api/v1/user/orders', route => route.fulfill({
+    json: envelope({ items: [...rows.values()], page: 0, size: 25, total: 2, truncated: false }),
+  }));
+  await page.route(url => /^\/api\/v1\/user\/orders\/(101|102)(?:\/(?:shipments|rma))?$/.test(url.pathname), route => {
+    if (route.request().method() === 'POST') return route.fulfill({ status: 503, json: {} });
+    const id = new URL(route.request().url()).pathname.split('/')[5];
+    const count = (detailReads.get(id) ?? 0) + 1;
+    detailReads.set(id, count);
+    return count === 1 ? route.fulfill({ status: 503, json: {} })
+      : route.fulfill({ json: envelope(rows.get(id)) });
+  });
+  await page.goto('/user/orders');
+  for (const [id, action] of [['101', ShipmentTransition.Packed.label], ['102', RmaTransition.Received.label]] as const) {
+    const row = page.locator(`tr[data-order-id="${id}"]`);
+    await row.getByRole('button', { name: action }).click();
+    const retry = row.getByRole('button', { name: 'Volver a consultar' });
+    await expect(retry).toHaveAccessibleDescription(/Error del API. Intentá de nuevo/);
+    await retry.click();
+    await expect(retry).toHaveCount(0);
+    await expect(row.getByText('Error del API. Intentá de nuevo.')).toHaveCount(0);
+  }
+});

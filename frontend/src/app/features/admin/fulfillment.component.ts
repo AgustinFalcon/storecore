@@ -20,11 +20,13 @@ import { FulfillmentStore } from './fulfillment.store';
       [transportError]="(store.transportError$ | async) ?? ''"
       [operations]="(store.operations$ | async) ?? {}"
       [operationErrors]="(store.operationErrors$ | async) ?? {}"
+      [drafts]="(store.drafts$ | async) ?? {}"
       (ship)="store.ship($event)"
       (rma)="store.rma($event)"
       (retry)="store.load()"
       (retryRead)="store.retryRead($event)"
       (resumeTransport)="store.resume()"
+      (trackingChange)="store.setTracking($event)"
     />
   `,
 })
