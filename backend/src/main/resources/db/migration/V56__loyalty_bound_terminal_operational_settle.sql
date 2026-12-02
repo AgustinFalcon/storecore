@@ -162,14 +162,30 @@ BEGIN
  REVOKE ALL ON public.loyalty_terminal_settlement_cases_e30 FROM PUBLIC,storecore_runtime;
 END $$;
 
+-- Effect claims are trigger-only: block owner DML that would adopt pre-V56 history.
+CREATE FUNCTION public.loyalty_terminal_require_trigger_claim_e30() RETURNS TRIGGER
+ LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $$
+BEGIN
+ IF current_setting('loyalty.e30_claim_insert',true) IS DISTINCT FROM '1' THEN
+  RAISE EXCEPTION 'E30 effect claims are trigger-only' USING ERRCODE='23514'; END IF;
+ RETURN NEW;
+END $$;
+ALTER FUNCTION public.loyalty_terminal_require_trigger_claim_e30() OWNER TO storecore_migrator;
+REVOKE ALL ON FUNCTION public.loyalty_terminal_require_trigger_claim_e30() FROM PUBLIC,storecore_runtime;
+CREATE TRIGGER trg_loyalty_terminal_require_trigger_claim_e30
+ BEFORE INSERT ON public.loyalty_terminal_effect_claims_e30
+ FOR EACH ROW EXECUTE FUNCTION public.loyalty_terminal_require_trigger_claim_e30();
+
 -- Effect-claim population on future history / REDEEM inserts only
 CREATE FUNCTION public.loyalty_terminal_claim_history_e30() RETURNS TRIGGER
  LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $$
 BEGIN
  IF NEW.revision IN (2,3) AND NEW.to_state IN ('COMMITTED','RELEASED','RECONCILIATION_REQUIRED') THEN
+  PERFORM set_config('loyalty.e30_claim_insert','1',true);
   INSERT INTO public.loyalty_terminal_effect_claims_e30(
    source_kind,reservation_id,wallet_id,history_revision,history_to_state,creation_xid)
   VALUES('RESERVATION_HISTORY',NEW.reservation_id,NEW.wallet_id,NEW.revision,NEW.to_state,pg_catalog.pg_current_xact_id());
+  PERFORM set_config('loyalty.e30_claim_insert','0',true);
  END IF;
  RETURN NEW;
 END $$;
@@ -185,9 +201,11 @@ BEGIN
    FROM public.loyalty_source_applications s
    JOIN public.loyalty_checkout_bindings b ON b.reservation_id::text=s.source_id
    WHERE s.id=NEW.source_application_id AND s.wallet_id=NEW.wallet_id AND s.source_type='REDEMPTION';
+  PERFORM set_config('loyalty.e30_claim_insert','1',true);
   INSERT INTO public.loyalty_terminal_effect_claims_e30(
    source_kind,reservation_id,wallet_id,ledger_id,points,creation_xid)
   VALUES('REDEEM_LEDGER',reservation,NEW.wallet_id,NEW.id,NEW.points,pg_catalog.pg_current_xact_id());
+  PERFORM set_config('loyalty.e30_claim_insert','0',true);
  END IF;
  RETURN NEW;
 END $$;
@@ -204,9 +222,11 @@ BEGIN
    JOIN public.loyalty_source_applications s ON s.id=e.source_application_id AND s.wallet_id=e.wallet_id AND s.source_type='REDEMPTION'
    JOIN public.loyalty_checkout_bindings b ON b.reservation_id::text=s.source_id
    WHERE e.id=NEW.ledger_id AND e.wallet_id=NEW.wallet_id AND e.movement='REDEEM';
+  PERFORM set_config('loyalty.e30_claim_insert','1',true);
   INSERT INTO public.loyalty_terminal_effect_claims_e30(
    source_kind,reservation_id,wallet_id,ledger_id,allocation_event_id,lot_id,points,creation_xid)
   VALUES('REDEEM_ALLOCATION',reservation,NEW.wallet_id,NEW.ledger_id,NEW.id,NEW.lot_id,NEW.points,pg_catalog.pg_current_xact_id());
+  PERFORM set_config('loyalty.e30_claim_insert','0',true);
  END IF;
  RETURN NEW;
 END $$;
@@ -514,15 +534,36 @@ END $$;
 
 CREATE FUNCTION public.loyalty_terminal_final_evidence_hash_v1(p_order BIGINT) RETURNS TEXT
  LANGUAGE plpgsql STABLE SECURITY INVOKER CALLED ON NULL INPUT SET search_path=pg_catalog,pg_temp AS $$
-DECLARE s RECORD;
+DECLARE s RECORD; line RECORD; fields TEXT[]; n BIGINT:=0; subtotal NUMERIC:=0; earning NUMERIC:=0;
 BEGIN
  SELECT * INTO STRICT s FROM public.loyalty_order_snapshots WHERE order_id=p_order;
  IF s.availability<>'AVAILABLE' OR s.final_earning_minor IS NULL THEN RETURN NULL; END IF;
- -- Stable order-scoped digest for commit-proof reference; REDEEM bijection is enforced by E30 closures.
- RETURN public.loyalty_terminal_frame_hash_v1(ARRAY[
-  'loyalty-bound-final-evidence-ref-v1',s.order_id::text,s.snapshot_revision::text,COALESCE(s.quote_hash,''),
-  s.net_subtotal_minor::text,s.shipping_minor::text,s.total_minor::text,s.final_earning_minor::text,
-  s.cart_fingerprint]);
+ -- Closed LoyaltyFinalEvidence / V50 framing (loyalty-final-evidence-v1 + lines).
+ fields:=ARRAY[
+  'loyalty-final-evidence-v1',s.cart_fingerprint,s.snapshot_revision::text,'loyalty-policy-v1',COALESCE(s.quote_hash,''),
+  s.net_subtotal_minor::text,s.shipping_minor::text,s.total_minor::text,s.final_earning_minor::text];
+ FOR line IN
+  SELECT l.*,i.order_id item_order,i.variant_id item_variant,i.quantity item_quantity,
+   p.currency profile_currency,p.classification profile_classification,p.merchandise_unit_minor,p.excluded_tax_unit_minor,
+   p.evidence_kind,p.source_reference,p.admin_command_id,p.recorded_at profile_recorded
+  FROM public.loyalty_order_lines l
+  JOIN public.order_items i ON i.id=l.order_item_id
+  JOIN public.catalog_loyalty_price_profiles p ON p.id=l.profile_id AND p.variant_id=l.variant_id AND p.revision=l.profile_revision
+  WHERE l.order_id=p_order ORDER BY l.order_item_id LOOP
+  n:=n+1; subtotal:=subtotal+line.payable_minor; earning:=earning+line.final_earning_minor;
+  IF line.item_order<>p_order OR line.item_variant<>line.variant_id OR line.item_quantity<>line.quantity THEN RETURN NULL; END IF;
+  fields:=fields||ARRAY[
+   line.order_item_id::text,line.cart_item_id::text,line.variant_id::text,line.quantity::text,
+   line.original_unit_minor::text,line.effective_unit_minor::text,line.existing_discount_state,
+   line.profile_id::text,line.profile_revision::text,line.profile_currency,line.classification,
+   line.evidence_kind,line.source_reference,line.admin_command_id::text,public.loyalty_projection_instant(line.profile_recorded),
+   line.gross_minor::text,line.merchandise_minor::text,line.excluded_tax_minor::text,line.eligible_minor::text,
+   line.allocated_discount_minor::text,line.payable_minor::text,line.final_earning_minor::text];
+ END LOOP;
+ IF n=0 OR n<>(SELECT count(*) FROM public.order_items WHERE order_id=p_order)
+  OR n<>(SELECT count(*) FROM public.loyalty_order_lines WHERE order_id=p_order)
+  OR subtotal<>s.net_subtotal_minor OR earning<>s.final_earning_minor THEN RETURN NULL; END IF;
+ RETURN public.loyalty_projection_hash(fields);
 END $$;
 
 CREATE OR REPLACE FUNCTION public.loyalty_terminal_settle_v1(p_request JSONB) RETURNS JSONB
@@ -542,6 +583,7 @@ DECLARE
  next_rev BIGINT; transition_rev BIGINT; before_state TEXT; after_state TEXT; settle_outcome TEXT; in_flight BOOLEAN;
  new_case_id UUID; case_rev BIGINT; open_case BOOLEAN:=FALSE; reopen_reason TEXT;
  authority_fields TEXT[]; attempt_row_id BIGINT; expire_total BIGINT:=0; expire_ledger BIGINT;
+ credit_count BIGINT; unpaid_app_count BIGINT; credit_application_id BIGINT;
 BEGIN
  -- Strict envelope before any receipt
  IF p_request IS NULL OR pg_catalog.jsonb_typeof(p_request) IS DISTINCT FROM 'object' THEN
@@ -703,39 +745,78 @@ BEGIN
   SELECT 1 FROM public.mp_checkout_attempts t WHERE t.order_id=settle_order AND t.state IN (
    'CREATED','POSTING','RECOVERY_REQUIRED','READY_FOR_REDIRECT','AWAITING_RESULT','QUARANTINED'));
 
- -- Classify authority from persisted applications
+ -- Order-wide authority (LoyaltyTerminalAuthorityPolicy): not caller-selected alone.
+ SELECT count(*) INTO STRICT credit_count FROM public.mp_order_commercial_applications
+  WHERE order_id=settle_order AND transition='PAYMENT_ACCREDITED';
+ SELECT count(*) INTO STRICT unpaid_app_count FROM public.mp_order_commercial_applications
+  WHERE order_id=settle_order AND transition IN ('PAYMENT_CANCELLED','PAYMENT_REJECTED');
  IF source_kind='NO_APPLICATION' THEN
   IF EXISTS(SELECT 1 FROM public.mp_order_commercial_applications WHERE order_id=settle_order) THEN
    case_reason:='AUTHORITY_CONFLICT'; authority:='PENDING';
   ELSE case_reason:='AUTHORITY_PENDING'; authority:='PENDING'; END IF;
- ELSIF source_kind='CONTRADICTORY_SET' THEN
+ ELSIF source_kind='CONTRADICTORY_SET' OR credit_count>1 OR (credit_count=1 AND unpaid_app_count>0) THEN
   case_reason:='AUTHORITY_CONFLICT'; authority:='PENDING';
  ELSIF source_kind='APPLICATION' THEN
-  SELECT * INTO application FROM public.mp_order_commercial_applications WHERE id=settle_application AND order_id=settle_order;
-  IF NOT FOUND THEN case_reason:='AUTHORITY_PENDING'; authority:='PENDING';
-  ELSE
-   SELECT * INTO attempt FROM public.mp_checkout_attempts WHERE id=application.attempt_id AND order_id=settle_order;
-   SELECT * INTO payment FROM public.payments WHERE id=attempt.payment_id AND order_id=settle_order;
-   SELECT * INTO inbox FROM public.mp_order_notification_inbox WHERE id=application.inbox_id;
-   IF EXISTS(SELECT 1 FROM public.mp_order_reversal_cases r JOIN public.mp_checkout_attempts t ON t.id=r.attempt_id WHERE t.order_id=settle_order)
-    OR EXISTS(SELECT 1 FROM public.payments p WHERE p.order_id=settle_order AND p.status IN ('REFUNDED','CHARGED_BACK')) THEN
+  IF EXISTS(SELECT 1 FROM public.mp_order_reversal_cases r JOIN public.mp_checkout_attempts t ON t.id=r.attempt_id WHERE t.order_id=settle_order)
+   OR EXISTS(SELECT 1 FROM public.payments p WHERE p.order_id=settle_order AND p.status IN ('REFUNDED','CHARGED_BACK'))
+   OR EXISTS(SELECT 1 FROM public.mp_order_incidents i WHERE i.order_id=settle_order
+             AND i.review_status IN ('OPEN','UNDER_REVIEW')) THEN
+   case_reason:='AUTHORITY_CONFLICT'; authority:='PENDING';
+  ELSIF credit_count=1 THEN
+   SELECT id INTO STRICT credit_application_id FROM public.mp_order_commercial_applications
+    WHERE order_id=settle_order AND transition='PAYMENT_ACCREDITED';
+   IF settle_application IS DISTINCT FROM credit_application_id THEN
     case_reason:='AUTHORITY_CONFLICT'; authority:='PENDING';
-   ELSIF application.transition='PAYMENT_ACCREDITED' AND attempt.state='ACCREDITED' AND payment.status='APPROVED'
+   ELSE
+    SELECT * INTO STRICT application FROM public.mp_order_commercial_applications WHERE id=credit_application_id;
+    SELECT * INTO STRICT attempt FROM public.mp_checkout_attempts WHERE id=application.attempt_id AND order_id=settle_order;
+    SELECT * INTO STRICT payment FROM public.payments WHERE id=attempt.payment_id AND order_id=settle_order;
+    SELECT * INTO STRICT inbox FROM public.mp_order_notification_inbox WHERE id=application.inbox_id;
+    IF attempt.state='ACCREDITED' AND payment.status='APPROVED'
      AND application.applied_at<=settle_observed_at AND application.confirmed_currency='ARS'
      AND public.loyalty_terminal_ars_minor_v1(application.confirmed_amount,'ARS')=public.loyalty_terminal_ars_minor_v1(ord.total,'ARS')
      AND inbox.disposition='PROCESSABLE'
      AND attempt.provider_order_id IS NOT DISTINCT FROM application.provider_order_id
      AND inbox.provider_order_id_candidate IS NOT DISTINCT FROM application.provider_order_id
      AND inbox.query_data_id IS NOT DISTINCT FROM application.provider_order_id
-     AND NOT EXISTS(SELECT 1 FROM public.mp_checkout_attempts t WHERE t.order_id=settle_order
-                    AND t.id<>attempt.id AND t.state NOT IN ('TERMINAL_UNPAID_VERIFIED','SUPERSEDED','ACCREDITED')) THEN
-    authority:='ACCREDITED';
-   ELSIF application.transition IN ('PAYMENT_CANCELLED','PAYMENT_REJECTED') AND attempt.state='TERMINAL_UNPAID_VERIFIED'
-     AND application.confirmed_amount=0 AND application.applied_at<=settle_observed_at THEN
-    IF in_flight THEN case_reason:='PAYMENT_IN_FLIGHT'; authority:='PENDING';
+     AND (SELECT count(*) FROM public.mp_order_commercial_applications a WHERE a.attempt_id=attempt.id)=1
+     AND NOT EXISTS(
+      SELECT 1 FROM public.mp_checkout_attempts t WHERE t.order_id=settle_order AND t.id<>attempt.id AND NOT EXISTS(
+       SELECT 1 FROM public.mp_order_commercial_applications a
+       WHERE a.attempt_id=t.id AND a.order_id=settle_order AND a.transition IN ('PAYMENT_CANCELLED','PAYMENT_REJECTED')
+         AND a.confirmed_amount=0 AND t.state='TERMINAL_UNPAID_VERIFIED'))
+     AND NOT EXISTS(
+      SELECT 1 FROM public.payments p WHERE p.order_id=settle_order AND p.status IN ('APPROVED','REFUNDED','CHARGED_BACK')
+        AND p.id IS DISTINCT FROM payment.id) THEN
+     authority:='ACCREDITED';
+    ELSE case_reason:='AUTHORITY_PENDING'; authority:='PENDING'; END IF;
+   END IF;
+  ELSIF credit_count=0 THEN
+   SELECT * INTO application FROM public.mp_order_commercial_applications WHERE id=settle_application AND order_id=settle_order;
+   IF NOT FOUND THEN case_reason:='AUTHORITY_PENDING'; authority:='PENDING';
+   ELSE
+    SELECT * INTO attempt FROM public.mp_checkout_attempts WHERE id=application.attempt_id AND order_id=settle_order;
+    SELECT * INTO payment FROM public.payments WHERE id=attempt.payment_id AND order_id=settle_order;
+    SELECT * INTO inbox FROM public.mp_order_notification_inbox WHERE id=application.inbox_id;
+    IF application.transition NOT IN ('PAYMENT_CANCELLED','PAYMENT_REJECTED')
+     OR attempt.state<>'TERMINAL_UNPAID_VERIFIED' OR application.confirmed_amount<>0
+     OR application.applied_at>settle_observed_at
+     OR inbox.disposition IS DISTINCT FROM 'PROCESSABLE'
+     OR attempt.provider_order_id IS DISTINCT FROM application.provider_order_id
+     OR inbox.provider_order_id_candidate IS DISTINCT FROM application.provider_order_id
+     OR inbox.query_data_id IS DISTINCT FROM application.provider_order_id THEN
+     case_reason:='AUTHORITY_PENDING'; authority:='PENDING';
+    ELSIF in_flight OR EXISTS(SELECT 1 FROM public.mp_checkout_attempts t WHERE t.order_id=settle_order AND t.state='ACCREDITED') THEN
+     case_reason:='PAYMENT_IN_FLIGHT'; authority:='PENDING';
+    ELSIF EXISTS(SELECT 1 FROM public.mp_checkout_attempts t WHERE t.order_id=settle_order AND NOT EXISTS(
+           SELECT 1 FROM public.mp_order_commercial_applications a
+           WHERE a.attempt_id=t.id AND a.order_id=settle_order AND a.transition IN ('PAYMENT_CANCELLED','PAYMENT_REJECTED')
+             AND a.confirmed_amount=0 AND t.state='TERMINAL_UNPAID_VERIFIED'))
+     OR EXISTS(SELECT 1 FROM public.payments p WHERE p.order_id=settle_order AND p.status NOT IN ('REJECTED','CANCELLED')) THEN
+     case_reason:='AUTHORITY_PENDING'; authority:='PENDING';
     ELSE authority:='VERIFIED_UNPAID'; END IF;
-   ELSE case_reason:='AUTHORITY_PENDING'; authority:='PENDING'; END IF;
-  END IF;
+   END IF;
+  ELSE case_reason:='AUTHORITY_PENDING'; authority:='PENDING'; END IF;
  ELSE RAISE EXCEPTION 'INVALID_LOYALTY_TERMINAL_REQUEST' USING ERRCODE='22023'; END IF;
 
  IF recovery<>'SUPPORTED_ZERO' AND authority IN ('ACCREDITED','VERIFIED_UNPAID') THEN

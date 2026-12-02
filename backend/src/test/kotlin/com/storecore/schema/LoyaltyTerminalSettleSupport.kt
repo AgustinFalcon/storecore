@@ -186,6 +186,7 @@ internal object LoyaltyTerminalSettleSupport {
     }
 
     fun unpaidApplication(db: JdbcTemplate, bound: Bound, at: String = "2026-11-28T00:00:00.500Z"): Long {
+        db.update("UPDATE payments SET status='CANCELLED' WHERE id=?", bound.payment)
         val provider = UUID.randomUUID().toString()
         val attempt = db.queryForObject("INSERT INTO mp_checkout_attempts(order_id,payment_id,attempt_no,external_reference,idempotency_key,request_hash,amount,currency,snapshot,provider_order_id,state) VALUES (?,?,1,?,?,?,89410.03,'ARS','{}',?,'TERMINAL_UNPAID_VERIFIED') RETURNING id",
             Long::class.java, bound.order, bound.payment, UUID.randomUUID().toString(), UUID.randomUUID(), "c".repeat(64), provider)!!
