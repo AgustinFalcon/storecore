@@ -31,3 +31,14 @@ La especificación revisada corresponde a `c5c2a9549cc6ccd7f1186d871854f74c1e7db
 - El runner real requiere un JAR en `backend/target` y una base PostgreSQL descartable vacía. El worktree carecía del JAR. La revisión automática rechazó compilarlo porque escribir en backend excedía el alcance de esta ejecución. No se inició el runner ni se aprovisionó PostgreSQL.
 - Las trazas se tomaron del DOM y del árbol accesible de Chromium. Sigue pendiente el registro de voz de un lector de pantalla real para confirmar el único anuncio audible de cada transición.
 - El coordinador gestiona las dos revisiones independientes de implementación. TASK-005 permanece abierta y las tareas de revisión conservan su dependencia del recorrido real.
+
+## Correcciones de revisión UX sobre 2433533a
+
+La corrección de código corresponde a `b6a1b14b2d7ca1c87686d3af1f843d45562562c0`.
+
+- **Fulfillment USER.** La prueba Angular reprodujo «Moneda no disponible 150» y el total ARS sin importe. La lista ahora usa el mismo pipe comercial que el detalle. Se verificaron moneda desconocida, total ARS 150, total ausente y cero ARS válido.
+- **Líneas históricas CUSTOMER.** La prueba Chromium falló al intentar identificar dos artículos homónimos por SKU. El detalle ahora muestra el SKU del snapshot debajo del nombre. Chromium comprobó cada SKU junto a su cantidad y precio unitario. El E2E del backend real también ubica la fila por el SKU vendido antes de verificar los números.
+- **Carrito.** El test Angular encontró el descuento donde debía estar el subtotal. El nombre/SKU, el precio unitario vigente y el subtotal ocupan las tres primeras columnas. La cantidad, el precio original y el descuento siguen disponibles en la tabla. Chromium verificó dos líneas con y sin promoción a 320, 390, 768 y 1440 px. Midió los límites visibles de los dos importes principales antes de desplazar y comprobó el desplazamiento por teclado cuando la tabla desborda. [Captura móvil](responsive/cart-priority-320.png) y [captura de escritorio](responsive/cart-priority-1440.png).
+- **Gates focalizados.** RED de 2/2 Angular y del caso Chromium de SKU. GREEN de 2/2 Angular y 9/9 Chromium. `npm run check:ua-real` pasó y descubrió 38 pruebas. En esta corrección se verificó estáticamente el E2E real. No se inició Docker.
+- **F6.** La comprobación de voz por lector de pantalla sigue pendiente. Las trazas DOM previas continúan siendo evidencia de actualización de la región live y foco.
+- **Verify del frontend.** `npm run verify` terminó con código 0. Pasaron arquitectura, lint, smoke y 1863 pruebas en 263 archivos. El build de producción midió 781,76 kB iniciales y conserva el aviso de presupuesto de 700 kB.
