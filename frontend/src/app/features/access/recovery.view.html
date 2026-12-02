@@ -34,6 +34,6 @@
   @if (reset) {
     <p><a routerLink="/login" [queryParams]="loginQuery">Volver a ingresar</a></p>
   } @else {
-    <p><a href="/login" (click)="onReturnToLogin($event)">Volver a ingresar</a></p>
+    <p><a [attr.href]="'/login?returnTo=' + destination.wire" (click)="onReturnToLogin($event)">Volver a ingresar</a></p>
   }
 </div></section>

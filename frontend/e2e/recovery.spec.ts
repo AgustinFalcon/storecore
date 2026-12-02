@@ -45,6 +45,13 @@ test('request return revalidates the current tab intent and suppresses USER cont
   await page.goto(`/login?returnTo=CATALOG&resume=${original}`);
   await page.getByRole('link', { name: 'Olvidé mi contraseña' }).click();
   await expect(page.getByLabel('Acceso', { exact: true })).toHaveValue(RecoveryRealm.Customer.wire);
+  const returnLink = page.getByRole('link', { name: 'Volver a ingresar' });
+  await expect(returnLink).toHaveAttribute('href', '/login?returnTo=CATALOG');
+  const opened = page.context().waitForEvent('page');
+  await returnLink.click({ button: 'middle' });
+  const otherTab = await opened;
+  await expect(otherTab).toHaveURL(/\/login\?returnTo=CATALOG$/);
+  await otherTab.close();
 
   storage.save(PurchaseIntent.capture(replacement, 'SKU-B', 'SKU-B', 1, Date.now()));
   await page.evaluate(({ key, value }) => sessionStorage.setItem(key, value),
@@ -79,6 +86,7 @@ test('request preserves a closed destination and returns neutral outcomes for ei
   await page.goto('/login?returnTo=CUSTOMER_ORDERS');
   await page.getByRole('link', { name: 'Olvidé mi contraseña' }).click();
   await expect(page).toHaveURL(/\/recover\?returnTo=CUSTOMER_ORDERS$/);
+  await expect(page.getByRole('link', { name: 'Volver a ingresar' })).toHaveAttribute('href', '/login?returnTo=CUSTOMER_ORDERS');
   for (const realm of RecoveryRealm.all) for (const email of ['present@example.test', 'absent@example.test']) {
     await page.getByLabel('Acceso', { exact: true }).selectOption(realm.wire);
     await page.getByLabel('Email', { exact: true }).fill(email);
