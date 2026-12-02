@@ -12,3 +12,5 @@ Corte frontend StoreCore single-tenant. La auditoría Astra motivó revisar el n
 - Contrato previo en `sdd/features/20261006-commerce-closed-states-and-fulfillment-eligibility/` y cobertura en `frontend/e2e-real/commerce-fulfillment.spec.ts`. Este cambio conserva la autoridad de elegibilidad, las rutas y los DTO. Cierre sujeto a evidencia independiente de ejecución.
 
 Primera revisión Astra del candidato documental `0601db0e`: cambios solicitados en plazos, foco y evidencia RED/GREEN. La revisión de este ajuste queda pendiente.
+
+Segunda revisión Astra sobre `bed9a00b`: se corrige la planificación del transporte según la rotación de CSRF en la misma sesión USER, el destino de foco y la distinción entre evidencias de navegador y store.
