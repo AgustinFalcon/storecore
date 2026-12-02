@@ -17,9 +17,16 @@ import { FulfillmentStore } from './fulfillment.store';
       (queryChange)="store.changeQuery($event)"
       [loading]="(store.loading$ | async) ?? false"
       [error]="(store.errorMessage$ | async) ?? ''"
+      [transportState]="(store.transportState$ | async)!"
+      [operations]="(store.operations$ | async) ?? {}"
+      [operationErrors]="(store.operationErrors$ | async) ?? {}"
+      [drafts]="(store.drafts$ | async) ?? {}"
       (ship)="store.ship($event)"
       (rma)="store.rma($event)"
       (retry)="store.load()"
+      (retryRead)="store.retryRead($event)"
+      (resumeTransport)="store.resume()"
+      (trackingChange)="store.setTracking($event)"
     />
   `,
 })

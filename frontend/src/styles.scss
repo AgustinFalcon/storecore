@@ -1119,6 +1119,13 @@ sc-generic-variant-selector {
   gap: 0.4rem;
 }
 
+.sc-fulfillment__tracking { min-width: 12rem; }
+.sc-fulfillment__tracking input {
+  width: 10rem;
+  min-width: 10rem;
+  max-width: none;
+}
+
 .sc-console__pair,
 .sc-chip-list {
   display: grid;
