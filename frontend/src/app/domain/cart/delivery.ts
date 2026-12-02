@@ -80,7 +80,11 @@ export class DeliveryDecision {
 /** Decimal amounts are summed as safe minor units; Unknown never means free. */
 export function checkoutTotal(lines: readonly {effectiveUnitPrice:number;quantity:number}[], quote: DeliveryQuote): number | null {
   if (!quote.known) return null;
-  let minor = Math.round(quote.cost! * 100);
+  return productsTotal([...lines, { effectiveUnitPrice: quote.cost!, quantity: 1 }]);
+}
+
+export function productsTotal(lines: readonly {effectiveUnitPrice:number;quantity:number}[]): number | null {
+  let minor = 0;
   for (const line of lines) {
     if (!isArsAmount(line.effectiveUnitPrice) || !Number.isSafeInteger(line.quantity) || line.quantity <= 0) return null;
     minor += Math.round(line.effectiveUnitPrice * 100) * line.quantity;
