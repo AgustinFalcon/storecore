@@ -5,6 +5,8 @@ import { AccessHome } from '../src/app/domain/access/access-home';
 import { LoginResolution } from '../src/app/domain/access/login-resolution';
 import { ReturnDestination } from '../src/app/domain/access/return-destination';
 import { UserRole } from '../src/app/domain/user/user-role';
+import { SessionPurchaseIntentStorageAdapter } from '../src/app/data/purchase-intent/session-purchase-intent-storage.adapter';
+import { PurchaseIntent } from '../src/app/domain/purchase-intent/purchase-intent';
 
 const body = (kind: string, code = 200, extra = {}) => ({ code, data: { kind, ...extra }, errorCode: null });
 const secret = 'a'.repeat(43); // An HTTP-boundary test value; never a real captured token.
@@ -25,6 +27,50 @@ async function fillPassword(page: Page): Promise<void> {
   await page.locator('#new-password').fill('new-password-example');
   await page.getByLabel('Confirmar contraseña', { exact: true }).fill('new-password-example');
 }
+
+test('request return revalidates the current tab intent and suppresses USER continuation', async ({ page }) => {
+  await publicBoundary(page);
+  await page.goto('/login?returnTo=CATALOG');
+  const records = new Map<string, string>();
+  const storage = new SessionPurchaseIntentStorageAdapter(() => ({
+    getItem: key => records.get(key) ?? null,
+    setItem: (key, value) => { records.set(key, value); },
+    removeItem: key => { records.delete(key); },
+  }));
+  const original = 'A'.repeat(24);
+  const replacement = 'B'.repeat(24);
+  storage.save(PurchaseIntent.capture(original, 'SKU-A', 'SKU-A', 2, Date.now()));
+  await page.evaluate(({ key, value }) => sessionStorage.setItem(key, value),
+    { key: SessionPurchaseIntentStorageAdapter.key, value: records.get(SessionPurchaseIntentStorageAdapter.key)! });
+  await page.goto(`/login?returnTo=CATALOG&resume=${original}`);
+  await page.getByRole('link', { name: 'Olvidé mi contraseña' }).click();
+  await expect(page.getByLabel('Acceso', { exact: true })).toHaveValue(RecoveryRealm.Customer.wire);
+
+  storage.save(PurchaseIntent.capture(replacement, 'SKU-B', 'SKU-B', 1, Date.now()));
+  await page.evaluate(({ key, value }) => sessionStorage.setItem(key, value),
+    { key: SessionPurchaseIntentStorageAdapter.key, value: records.get(SessionPurchaseIntentStorageAdapter.key)! });
+  await page.getByRole('link', { name: 'Volver a ingresar' }).click();
+  await expect(page).toHaveURL(/\/login\?returnTo=CATALOG$/);
+
+  await page.goto(`/login?returnTo=CATALOG&resume=${replacement}`);
+  await page.getByRole('link', { name: 'Olvidé mi contraseña' }).click();
+  await page.getByLabel('Acceso', { exact: true }).selectOption(RecoveryRealm.User.wire);
+  await page.getByRole('link', { name: 'Volver a ingresar' }).click();
+  await expect(page).toHaveURL(/\/login\?returnTo=CATALOG$/);
+
+  await page.goto(`/recover?returnTo=CATALOG&resume=${replacement}`);
+  await page.evaluate(key => {
+    const record = JSON.parse(sessionStorage.getItem(key)!) as { intent: { expiresAt: number } };
+    record.intent.expiresAt = Date.now() - 1;
+    sessionStorage.setItem(key, JSON.stringify(record));
+  }, SessionPurchaseIntentStorageAdapter.key);
+  await page.getByRole('link', { name: 'Volver a ingresar' }).click();
+  await expect(page).toHaveURL(/\/login\?returnTo=CATALOG$/);
+
+  await page.goto('/recover?returnTo=CATALOG&resume=malformed');
+  await page.getByRole('link', { name: 'Volver a ingresar' }).click();
+  await expect(page).toHaveURL(/\/login\?returnTo=CATALOG$/);
+});
 
 test('request preserves a closed destination and returns neutral outcomes for either context', async ({ page }) => {
   await publicBoundary(page);
