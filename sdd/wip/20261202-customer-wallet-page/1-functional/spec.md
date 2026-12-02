@@ -1,0 +1,9 @@
+# Contrato funcional
+
+AC1: /customer/loyalty exige CUSTOMER activo y dispone de enlace Puntos desde cuenta. Login conserva destino cerrado.
+AC2: presenta disponibles, retenidos y próximo vencimiento sólo desde wallet admitida. Identificadores/revisión/recovery no son contenido de pantalla. Cero disponible se distingue de error y acceso denegado.
+AC3: estados cerrados Idle/Loading/Ready/Empty/Denied/Unavailable/Unknown con etiqueta y regla en el tipo. Refresh explícito, foco conservado, región accesible y sin overflow a 390/1440.
+AC4: cambios actor/época/contexto/revocación limpian sincrónicamente datos; cancelan solicitudes y descartan éxito/error tardíos. No persiste browser ni infiere autorización de saldo.
+AC5: reutiliza GET existente y traductor estricto; payload inválido/versión desconocida/recovery no cero falla Unknown sin datos crudos. 401/403 denied; otros errores unavailable con copy estático.
+
+PCC-016 partial. NO-GO movimientos y ADMIN: no existe contrato aprobado para expandir este subcorte.

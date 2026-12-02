@@ -174,6 +174,7 @@ export async function installProductiveRouteFixture(page: Page, actor: RouteActo
     }) });
     if (path === '/api/v1/customer/me/addresses' && get) return route.fulfill({ json: envelope([{ id: 'ROUTE-ADDRESS-1', street: 'Calle de ruta', number: '42', city: 'Córdoba', province: 'Córdoba', postalCode: '5000', isDefault: true, revision: '2026-11-14T10:00:00Z' }]) });
     if (path === '/api/v1/customer/favorites' && get) return route.fulfill({ json: envelope([{ sku: 'ROUTE-SKU-1', name: 'Taladro de ruta', price: 112500, imageUrl: null, availability: 'AVAILABLE', addedAt: '2026-11-14T10:00:00Z' }]) });
+    if (path === '/api/v1/customer/loyalty' && get) return route.fulfill({ json: envelope({ walletId: '42', revision: '7', policyVersion: 'loyalty-policy-v1', availablePoints: '1000', heldPoints: '0', recoveryPendingPoints: '0', nextExpiryAt: null, nextExpiryPoints: '0' }) });
     if (path === '/api/v1/customer/orders' && get) return route.fulfill({ json: envelope({ items: [order], page: 0, size: 25, total: 1, truncated: false }) });
     if (path === '/api/v1/customer/orders/ROUTE-ORDER-1' && get) return route.fulfill({ json: envelope(order) });
 

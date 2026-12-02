@@ -1,0 +1,22 @@
+<section class="wallet" aria-labelledby="wallet-title" [attr.aria-busy]="phase.loading">
+  <header>
+    <div><p class="eyebrow">MI CUENTA</p><h1 id="wallet-title">Mis puntos</h1>
+      <p>Consultá tu saldo y el próximo vencimiento.</p></div>
+    <button class="sc-btn sc-btn--secondary" type="button" (click)="requestRefresh()"
+      [attr.aria-disabled]="!authority.canRead || phase.loading">Actualizar saldo</button>
+  </header>
+  <p class="wallet-status" role="status" aria-live="polite">{{ authority.canRead ? phase.label : authority.label }}</p>
+  @if (authority.canRead && phase.showsBalance && wallet; as balance) {
+    <dl class="balances">
+      <div class="available"><dt>Disponibles</dt><dd>{{ balance.availablePoints }} <span>puntos</span><small>Tu saldo disponible para usar en compras.</small></dd></div>
+      <div><dt>Retenidos</dt><dd>{{ balance.heldPoints }} <span>puntos</span><small>Puntos reservados para operaciones pendientes.</small></dd></div>
+      <div><dt>Próximo vencimiento</dt>
+        @if (balance.nextExpiryAt) {
+          <dd>{{ balance.nextExpiryPoints }} <span>puntos</span>
+          <small><time [attr.datetime]="balance.nextExpiryAt">{{ balance.nextExpiryAt | date:'dd/MM/yyyy HH:mm':'UTC' }} UTC</time></small></dd>
+        } @else { <dd class="no-expiry">Sin próximo vencimiento<small>No hay puntos próximos a vencer.</small></dd> }
+      </div>
+    </dl>
+    <p class="wallet-note">El saldo corresponde a esta consulta. Actualizalo para ver cambios recientes.</p>
+  }
+</section>
