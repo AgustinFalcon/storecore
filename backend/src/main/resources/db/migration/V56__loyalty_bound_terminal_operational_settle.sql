@@ -130,6 +130,8 @@ BEGIN
   IF ROW(NEW.id,NEW.order_id,NEW.reservation_id,NEW.opened_command_id,NEW.contract_generation,NEW.creation_xid)
      IS DISTINCT FROM ROW(OLD.id,OLD.order_id,OLD.reservation_id,OLD.opened_command_id,OLD.contract_generation,OLD.creation_xid) THEN
    RAISE EXCEPTION 'E30 case identity is immutable' USING ERRCODE='23514'; END IF;
+  IF NEW.reason IN ('LATE_CREDIT_AFTER_RELEASE','LATE_UNPAID_AFTER_COMMIT') THEN
+   RAISE EXCEPTION 'E30 late conflict reasons require E33-L' USING ERRCODE='23514'; END IF;
   IF NOT ((OLD.state='OPEN' AND OLD.resolution IS NULL AND NEW.revision=OLD.revision+1 AND NEW.observation_hash IS DISTINCT FROM OLD.observation_hash
            AND ((NEW.state='OPEN' AND NEW.resolution IS NULL) OR (NEW.state='RESOLVED' AND NEW.resolution IN ('COMMITTED','RELEASED')))) ) THEN
    RAISE EXCEPTION 'invalid E30 case advance' USING ERRCODE='23514'; END IF;
@@ -258,6 +260,8 @@ END $$;
 CREATE CONSTRAINT TRIGGER trg_loyalty_terminal_receipt_late_e30 AFTER INSERT ON public.loyalty_terminal_settlement_receipts_e30
  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.loyalty_terminal_reject_late_reason_e30();
 CREATE CONSTRAINT TRIGGER trg_loyalty_terminal_case_late_e30 AFTER INSERT ON public.loyalty_terminal_settlement_cases_e30
+ DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.loyalty_terminal_reject_late_reason_e30();
+CREATE CONSTRAINT TRIGGER trg_loyalty_terminal_case_late_update_e30 AFTER UPDATE ON public.loyalty_terminal_settlement_cases_e30
  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.loyalty_terminal_reject_late_reason_e30();
 CREATE CONSTRAINT TRIGGER trg_loyalty_terminal_case_event_late_e30 AFTER INSERT ON public.loyalty_terminal_settlement_case_events_e30
  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.loyalty_terminal_reject_late_reason_e30();
@@ -500,6 +504,7 @@ DECLARE
  allocation_hash TEXT; release_proof JSONB; commit_proof JSONB; wallet_json JSONB; final_hash TEXT;
  next_rev BIGINT; transition_rev BIGINT; before_state TEXT; after_state TEXT; settle_outcome TEXT; in_flight BOOLEAN;
  new_case_id UUID; case_rev BIGINT; open_case BOOLEAN:=FALSE; reopen_reason TEXT;
+ authority_fields TEXT[]; attempt_row_id BIGINT; expire_total BIGINT:=0; expire_ledger BIGINT;
 BEGIN
  -- Strict envelope before any receipt
  IF p_request IS NULL OR pg_catalog.jsonb_typeof(p_request) IS DISTINCT FROM 'object' THEN
@@ -549,8 +554,11 @@ BEGIN
  PERFORM f.order_id FROM public.loyalty_unpaid_retry_fences f WHERE f.order_id=settle_order FOR UPDATE;
  PERFORM b.reservation_id FROM public.loyalty_checkout_bindings b WHERE b.order_id=settle_order AND b.reservation_id=settle_reservation FOR UPDATE;
 
+ -- Wallet before reservation/state/case/lots (matches V45/V46 and E32/E33 lock list).
+ SELECT * INTO STRICT wallet FROM public.loyalty_wallets w
+  WHERE w.id=(SELECT r.wallet_id FROM public.loyalty_reservations r WHERE r.id=settle_reservation)
+  FOR UPDATE;
  SELECT * INTO STRICT reservation FROM public.loyalty_reservations r WHERE r.id=settle_reservation FOR UPDATE;
- SELECT * INTO STRICT wallet FROM public.loyalty_wallets w WHERE w.id=reservation.wallet_id FOR UPDATE;
  SELECT * INTO STRICT state FROM public.loyalty_reservation_states s WHERE s.reservation_id=settle_reservation FOR UPDATE;
  SELECT * INTO case_row FROM public.loyalty_terminal_settlement_cases_e30 c WHERE c.reservation_id=settle_reservation FOR UPDATE;
  PERFORM l.id FROM public.loyalty_lots l JOIN public.loyalty_lot_partitions p ON p.lot_id=l.id
@@ -653,11 +661,10 @@ BEGIN
   recovery:='UNSUPPORTED';
  END IF;
 
- -- In-flight remote work for release refusal
+ -- Uncertain / live / recoverable remote work refuses verified-unpaid release (RED item 8).
  in_flight:=EXISTS(
-  SELECT 1 FROM public.mp_checkout_attempts t WHERE t.order_id=settle_order AND (
-   t.state IN ('POSTING','CREATED','READY_FOR_REDIRECT','AWAITING_RESULT')
-   OR (t.state='RECOVERY_REQUIRED' AND t.error_sanitized='RECOVER_SEARCH_IN_FLIGHT')));
+  SELECT 1 FROM public.mp_checkout_attempts t WHERE t.order_id=settle_order AND t.state IN (
+   'CREATED','POSTING','RECOVERY_REQUIRED','READY_FOR_REDIRECT','AWAITING_RESULT','QUARANTINED'));
 
  -- Classify authority from persisted applications
  IF source_kind='NO_APPLICATION' THEN
@@ -712,17 +719,21 @@ BEGIN
   INSERT INTO public.loyalty_reservation_history(reservation_id,wallet_id,revision,from_state,to_state,recorded_at)
    VALUES(settle_reservation,wallet.id,next_rev,before_state,'COMMITTED',truncated);
   settle_witness:=gen_random_uuid();
+  authority_fields:=ARRAY[
+   'loyalty-terminal-authority-v1',application.id::text,application.inbox_id::text,attempt.id::text,payment.id::text,
+   settle_order::text,ord.customer_id::text,application.provider_order_id,'PAYMENT_ACCREDITED',
+   public.loyalty_terminal_ars_minor_v1(ord.total,'ARS')::text,'ARS','loyalty-policy-v1',
+   public.loyalty_projection_instant(application.applied_at)];
+  FOR attempt_row_id IN SELECT id FROM public.mp_checkout_attempts WHERE order_id=settle_order ORDER BY id LOOP
+   authority_fields:=authority_fields||attempt_row_id::text;
+  END LOOP;
   INSERT INTO public.loyalty_terminal_authority_witnesses(
    id,authority,application_id,order_id,customer_id,payment_id,attempt_id,inbox_id,provider_order_id,transition,currency,
    order_total_minor,confirmed_paid_minor,applied_at,observed_at,evidence_hash)
   VALUES(settle_witness,'ACCREDITED',application.id,settle_order,ord.customer_id,payment.id,attempt.id,application.inbox_id,
    application.provider_order_id,'PAYMENT_ACCREDITED','ARS',
    public.loyalty_terminal_ars_minor_v1(ord.total,'ARS'),public.loyalty_terminal_ars_minor_v1(application.confirmed_amount,'ARS'),
-   application.applied_at,settle_observed_at,public.loyalty_terminal_frame_hash_v1(ARRAY[
-    'loyalty-terminal-authority-v1',application.id::text,application.inbox_id::text,attempt.id::text,payment.id::text,
-    settle_order::text,ord.customer_id::text,application.provider_order_id,'PAYMENT_ACCREDITED',
-    public.loyalty_terminal_ars_minor_v1(ord.total,'ARS')::text,'ARS','loyalty-policy-v1',
-    public.loyalty_terminal_instant_v1(application.applied_at)]));
+   application.applied_at,settle_observed_at,public.loyalty_projection_hash(authority_fields));
   INSERT INTO public.loyalty_terminal_authority_attempts(witness_id,order_id,attempt_id,payment_id)
    SELECT settle_witness,settle_order,id,payment_id FROM public.mp_checkout_attempts WHERE order_id=settle_order ORDER BY id;
   source_id:=gen_random_uuid();
@@ -807,29 +818,39 @@ BEGIN
   INSERT INTO public.loyalty_reservation_history(reservation_id,wallet_id,revision,from_state,to_state,recorded_at)
    VALUES(settle_reservation,wallet.id,next_rev,before_state,'RELEASED',truncated);
   settle_witness:=gen_random_uuid();
+  authority_fields:=ARRAY[
+   'loyalty-terminal-authority-v1',application.id::text,application.inbox_id::text,attempt.id::text,payment.id::text,
+   settle_order::text,ord.customer_id::text,application.provider_order_id,application.transition,'0','ARS','loyalty-policy-v1',
+   public.loyalty_projection_instant(application.applied_at)];
+  FOR attempt_row_id IN SELECT id FROM public.mp_checkout_attempts WHERE order_id=settle_order ORDER BY id LOOP
+   authority_fields:=authority_fields||attempt_row_id::text;
+  END LOOP;
   INSERT INTO public.loyalty_terminal_authority_witnesses(
    id,authority,application_id,order_id,customer_id,payment_id,attempt_id,inbox_id,provider_order_id,transition,currency,
    order_total_minor,confirmed_paid_minor,applied_at,observed_at,evidence_hash)
   VALUES(settle_witness,'VERIFIED_UNPAID',application.id,settle_order,ord.customer_id,payment.id,attempt.id,application.inbox_id,
    application.provider_order_id,application.transition,'ARS',
    public.loyalty_terminal_ars_minor_v1(ord.total,'ARS'),0,application.applied_at,settle_observed_at,
-   public.loyalty_terminal_frame_hash_v1(ARRAY[
-    'loyalty-terminal-authority-v1',application.id::text,application.inbox_id::text,attempt.id::text,payment.id::text,
-    settle_order::text,ord.customer_id::text,application.provider_order_id,application.transition,'0','ARS','loyalty-policy-v1',
-    public.loyalty_terminal_instant_v1(application.applied_at)]));
+   public.loyalty_projection_hash(authority_fields));
   INSERT INTO public.loyalty_terminal_authority_attempts(witness_id,order_id,attempt_id,payment_id)
    SELECT settle_witness,settle_order,id,payment_id FROM public.mp_checkout_attempts WHERE order_id=settle_order ORDER BY id;
-  FOR alloc IN SELECT a.*,l.expires_at FROM public.loyalty_reservation_allocations a
+  -- One EXPIRY source/ledger for the sum of expired lots (V46 cancel/expire cardinality), then one allocation event per lot.
+  SELECT coalesce(sum(a.points::numeric),0)::bigint INTO STRICT expire_total
+   FROM public.loyalty_reservation_allocations a JOIN public.loyalty_lots l ON l.id=a.lot_id
+   WHERE a.reservation_id=settle_reservation AND l.expires_at<=settle_observed_at;
+  IF expire_total>0 THEN
+   source_id:=gen_random_uuid();
+   INSERT INTO public.loyalty_source_applications(id,wallet_id,source_type,source_id,policy_version,points,accepted_at)
+    VALUES(source_id,wallet.id,'EXPIRY','reservation-terminal-expiry:'||settle_command::text,'loyalty-policy-v1',expire_total,truncated);
+   INSERT INTO public.loyalty_ledger(wallet_id,source_application_id,movement,points,recorded_at)
+    VALUES(wallet.id,source_id,'EXPIRE',expire_total,settle_observed_at) RETURNING id INTO expire_ledger;
+  END IF;
+  FOR alloc IN SELECT a.lot_id,a.points,l.expires_at FROM public.loyalty_reservation_allocations a
    JOIN public.loyalty_lots l ON l.id=a.lot_id WHERE a.reservation_id=settle_reservation ORDER BY a.lot_id LOOP
    IF settle_observed_at>=alloc.expires_at THEN
     UPDATE public.loyalty_lot_partitions SET held=held-alloc.points,expired=expired+alloc.points WHERE lot_id=alloc.lot_id;
-    source_id:=gen_random_uuid();
-    INSERT INTO public.loyalty_source_applications(id,wallet_id,source_type,source_id,policy_version,points,accepted_at)
-     VALUES(source_id,wallet.id,'EXPIRY',settle_reservation::text,'loyalty-policy-v1',alloc.points,truncated);
-    INSERT INTO public.loyalty_ledger(wallet_id,source_application_id,movement,points,recorded_at)
-     VALUES(wallet.id,source_id,'EXPIRE',alloc.points,settle_observed_at) RETURNING id INTO redeem_ledger;
     INSERT INTO public.loyalty_allocation_events(id,wallet_id,lot_id,ledger_id,kind,points,recorded_at)
-     VALUES(gen_random_uuid(),wallet.id,alloc.lot_id,redeem_ledger,'EXPIRE',alloc.points,settle_observed_at);
+     VALUES(gen_random_uuid(),wallet.id,alloc.lot_id,expire_ledger,'EXPIRE',alloc.points,settle_observed_at);
    ELSE
     UPDATE public.loyalty_lot_partitions SET held=held-alloc.points,free=free+alloc.points WHERE lot_id=alloc.lot_id;
    END IF;

@@ -5,7 +5,7 @@ import org.junit.jupiter.api.Test
 import java.util.UUID
 
 class LoyaltyTerminalSettleLateReasonForgeryTest {
-    @Test fun `owner forged late reasons fail at commit`() = LoyaltyTerminalSettleSupport.withDatabase { pg, db ->
+    @Test fun `owner forged late reasons fail at commit including case update`() = LoyaltyTerminalSettleSupport.withDatabase { pg, db ->
         LoyaltyTerminalSettleSupport.migration(pg).migrate()
         val bound = LoyaltyTerminalSettleSupport.bound(db)
         for (reason in listOf("LATE_CREDIT_AFTER_RELEASE", "LATE_UNPAID_AFTER_COMMIT")) {
@@ -22,5 +22,25 @@ class LoyaltyTerminalSettleLateReasonForgeryTest {
             })
         }
         assertEquals(0, db.queryForObject("SELECT count(*) FROM loyalty_terminal_settlement_cases_e30", Int::class.java))
+
+        // Insert a permitted reason, then UPDATE the mutable case head to a late-conflict reason.
+        // BEFORE UPDATE rejects immediately; deferred UPDATE trigger also covers COMMIT-time paths.
+        val command = UUID.randomUUID()
+        val caseId = UUID.randomUUID()
+        LoyaltyTerminalSettleSupport.inTx(db) { tx ->
+            tx.update("INSERT INTO loyalty_command_bindings(command_id,realm,actor_id,operation,aggregate_type,aggregate_ref,request_hash) VALUES (?,'SYSTEM',1,'TERMINAL_SETTLE','ORDER',?,?)", command, bound.order.toString(), "b".repeat(64))
+            tx.update("""INSERT INTO loyalty_terminal_settlement_cases_e30(
+              id,order_id,reservation_id,state,reason,resolution,revision,observation_hash,opened_command_id,recorded_at)
+              VALUES (?,?,?,'OPEN','AUTHORITY_PENDING',NULL,1,?,?,clock_timestamp())""", caseId, bound.order, bound.reservation, "c".repeat(64), command)
+            tx.update("""INSERT INTO loyalty_terminal_settlement_case_events_e30(
+              case_id,revision,state,reason,resolution,observation_hash,command_id,recorded_at)
+              VALUES (?,1,'OPEN','AUTHORITY_PENDING',NULL,?,?,clock_timestamp())""", caseId, "c".repeat(64), command)
+        }
+        assertEquals("23514", LoyaltyTerminalSettleSupport.sqlState {
+            db.update("""UPDATE loyalty_terminal_settlement_cases_e30
+              SET revision=2,observation_hash=?,reason='LATE_CREDIT_AFTER_RELEASE',recorded_at=clock_timestamp()
+              WHERE id=?""", "d".repeat(64), caseId)
+        })
+        assertEquals("AUTHORITY_PENDING", db.queryForObject("SELECT reason FROM loyalty_terminal_settlement_cases_e30 WHERE id=?", String::class.java, caseId))
     }
 }
