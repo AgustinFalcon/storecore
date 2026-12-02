@@ -99,7 +99,6 @@ for (const actor of [RouteActor.Anonymous, RouteActor.Operator]) test(`guard pre
   expect(reads).toBe(0); await expect(page.locator('sc-customer-wallet-view')).toHaveCount(0);
 });
 
-
 test('real interceptor turns controlled wallet 401 into actionable sign-in without stale balance', async ({ page }) => {
   await installProductiveRouteFixture(page, RouteActor.Customer); let reads = 0;
   await page.route('**/api/v1/customer/loyalty', route => ++reads === 1 ? route.fulfill({ json: envelope({ ...wallet(), availablePoints: '999713' }) }) : route.fulfill({ status: 401, json: { message: 'PRIVATE-401' } }));
@@ -110,4 +109,3 @@ test('real interceptor turns controlled wallet 401 into actionable sign-in witho
   await expect(view.getByRole('link', { name: 'Iniciar sesión' })).toHaveAttribute('href', '/login?returnTo=CUSTOMER_LOYALTY');
   await view.getByRole('button', { name: 'Actualizar saldo' }).press('Enter'); expect(reads).toBe(2);
 });
-
