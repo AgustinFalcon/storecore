@@ -11,6 +11,8 @@ import com.storecore.identity.domain.InternalUserPrincipal
 import com.storecore.identity.infrastructure.web.InstallationOrigin
 import com.storecore.identity.infrastructure.web.RequestAuth
 import jakarta.servlet.http.Cookie
+import jakarta.servlet.http.HttpServletRequest
+import jakarta.servlet.http.Part
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -75,6 +77,13 @@ class MediaMultipartResourceFilterTest {
         assertEquals("no-store", response.getHeader(HttpHeaders.CACHE_CONTROL))
         assertNull(response.getHeader(HttpHeaders.RETRY_AFTER))
         assertEquals(0, hits.get())
+    }
+
+    @Test
+    fun `chunked body under the limit is admitted from the counted bytes`() {
+        val response = mvc.perform(chunkedUnderLimit()).andReturn().response
+        assertEquals(204, response.status)
+        assertEquals(1, hits.get())
     }
 
     @Test
@@ -150,6 +159,42 @@ class MediaMultipartResourceFilterTest {
         assertEquals(0, hits.get())
     }
 
+    private fun chunkedUnderLimit(): org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder {
+        val boundary = "StoreCoreTask006"
+        val crlf = "\r\n"
+        val file = byteArrayOf(1, 2, 3)
+        val preamble = buildString {
+            append("--$boundary$crlf")
+            append("Content-Disposition: form-data; name=\"uploadId\"$crlf$crlf")
+            append(UUID.randomUUID().toString())
+            append(crlf)
+            append("--$boundary$crlf")
+            append("Content-Disposition: form-data; name=\"file\"; filename=\"a.bin\"$crlf")
+            append("Content-Type: application/octet-stream$crlf$crlf")
+        }.toByteArray(Charsets.ISO_8859_1)
+        val body = preamble + file + "\r\n--$boundary--\r\n".toByteArray(Charsets.ISO_8859_1)
+        return MockMvcRequestBuilders.post(PATH)
+            .header(HttpHeaders.ORIGIN, ORIGIN)
+            .header(HttpHeaders.TRANSFER_ENCODING, "chunked")
+            .cookie(session)
+            .contentType("multipart/form-data; boundary=$boundary")
+            .content(body)
+            .with { incoming: MockHttpServletRequest ->
+                val spy = Mockito.spy(incoming)
+                Mockito.doReturn(-1).`when`(spy).getContentLength()
+                Mockito.doReturn(-1L).`when`(spy).getContentLengthLong()
+                Mockito.doAnswer {
+                    val leftover = incoming.inputStream.readAllBytes()
+                    if (leftover.isEmpty()) {
+                        emptyList<Part>()
+                    } else {
+                        listOf(MockPart("file", "a.bin", leftover.copyOf(minOf(3, leftover.size))))
+                    }
+                }.`when`(spy).parts
+                spy
+            }
+    }
+
     private fun admitted() = multipart(
         MockPart("uploadId", UUID.randomUUID().toString().toByteArray()),
         MockPart("file", "a.bin", byteArrayOf(1, 2, 3)),
@@ -183,7 +228,9 @@ class MediaMultipartResourceFilterTest {
     @RestController
     class Probe(private val hits: AtomicInteger) {
         @PostMapping("/api/v1/user/catalog/media-drafts/{draftId}/uploads")
-        fun accept(): org.springframework.http.ResponseEntity<Void> {
+        fun accept(request: HttpServletRequest): org.springframework.http.ResponseEntity<Void> {
+            val files = request.parts.count { it.submittedFileName != null }
+            check(files == 1) { "handler must see the counted file part, saw $files" }
             hits.incrementAndGet()
             return org.springframework.http.ResponseEntity.noContent().build()
         }

@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import org.springframework.util.unit.DataSize
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermission
@@ -37,5 +38,15 @@ class MediaMultipartSpoolTest {
         assertThrows(IllegalStateException::class.java) {
             MediaMultipartSpool(link.toString()).createDedicatedDirectory()
         }
+    }
+
+    @Test
+    fun `spring multipart YAML uses a DataSize suffix this runtime binds`() {
+        assertEquals(10L * 1024 * 1024, DataSize.parse("10MB").toBytes())
+        assertThrows(IllegalArgumentException::class.java) { DataSize.parse("10MiB") }
+        val yaml = Files.readString(Path.of("src/main/resources/application.yml"))
+        assertTrue(yaml.contains("max-file-size: 10MB"))
+        assertTrue(yaml.contains("max-request-size: 10MB"))
+        assertFalse(yaml.contains("10MiB"))
     }
 }

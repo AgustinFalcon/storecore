@@ -20,6 +20,12 @@ import jakarta.servlet.http.HttpServletRequest
 import jakarta.servlet.http.HttpServletRequestWrapper
 import jakarta.servlet.http.HttpServletResponse
 import jakarta.servlet.http.Part
+import org.apache.tomcat.util.http.fileupload.FileItem
+import org.apache.tomcat.util.http.fileupload.FileUpload
+import org.apache.tomcat.util.http.fileupload.FileUploadException
+import org.apache.tomcat.util.http.fileupload.UploadContext
+import org.apache.tomcat.util.http.fileupload.disk.DiskFileItemFactory
+import org.apache.tomcat.util.http.fileupload.impl.SizeException
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.core.Ordered
 import org.springframework.core.annotation.Order
@@ -29,6 +35,8 @@ import org.springframework.stereotype.Component
 import org.springframework.web.filter.OncePerRequestFilter
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.util.Collections
+import java.util.Enumeration
 import java.util.Locale
 
 /** Pre-DispatcherServlet envelope for media uploads. Origin, USER session, size, and quota only. */
@@ -141,11 +149,40 @@ class MediaMultipartResourceFilter(
             }
         }
         val bytes = body.toByteArray()
-        return object : HttpServletRequestWrapper(request) {
-            override fun getContentLength(): Int = bytes.size
-            override fun getContentLengthLong(): Long = bytes.size.toLong()
-            override fun getInputStream(): ServletInputStream = ReplayStream(bytes)
+        val parts = try {
+            parseCountedParts(bytes, request)
+        } catch (ex: FileUploadException) {
+            reject(
+                response,
+                if (ex is SizeException) MediaUploadEnvelopeReject.REQUEST_TOO_LARGE
+                else MediaUploadEnvelopeReject.ENVELOPE_INVALID,
+            )
+            return null
+        } catch (_: Exception) {
+            reject(response, MediaUploadEnvelopeReject.ENVELOPE_INVALID)
+            return null
         }
+        return CountedMultipartRequest(request, bytes, parts)
+    }
+
+    private fun parseCountedParts(bytes: ByteArray, request: HttpServletRequest): List<Part> {
+        val factory = DiskFileItemFactory()
+        factory.sizeThreshold = limits.maxRequestBytes.value.toInt()
+        val upload = FileUpload()
+        upload.fileItemFactory = factory
+        upload.sizeMax = limits.maxRequestBytes.value
+        upload.fileSizeMax = limits.maxRequestBytes.value
+        upload.fileCountMax = limits.maxParts.value.toLong()
+        upload.partHeaderSizeMax = limits.maxPartHeaderBytes.value.toInt()
+        val contentType = request.contentType ?: throw FileUploadException("multipart content-type required")
+        val encoding = request.characterEncoding ?: Charsets.UTF_8.name()
+        val items = upload.parseRequest(object : UploadContext {
+            override fun getCharacterEncoding(): String = encoding
+            override fun getContentType(): String = contentType
+            override fun getInputStream() = ByteArrayInputStream(bytes)
+            override fun contentLength() = bytes.size.toLong()
+        })
+        return items.map(::FileItemPart)
     }
 
     private fun inspect(request: HttpServletRequest): MediaUploadEnvelopeDecision {
@@ -208,6 +245,52 @@ class MediaMultipartResourceFilter(
             response.outputStream,
             BaseResponse(status, null, "Request rejected", "MEDIA_UPLOAD_${reason.wire}", reason == MediaUploadEnvelopeReject.QUOTA_EXHAUSTED, null),
         )
+    }
+
+    private class CountedMultipartRequest(
+        request: HttpServletRequest,
+        private val bytes: ByteArray,
+        private val countedParts: List<Part>,
+    ) : HttpServletRequestWrapper(request) {
+        override fun getContentLength(): Int = bytes.size
+        override fun getContentLengthLong(): Long = bytes.size.toLong()
+        override fun getInputStream(): ServletInputStream = ReplayStream(bytes)
+        override fun getParts(): Collection<Part> = countedParts
+        override fun getPart(name: String): Part? = countedParts.firstOrNull { it.name == name }
+        override fun getHeader(name: String): String? =
+            if (name.equals(HttpHeaders.CONTENT_LENGTH, ignoreCase = true)) bytes.size.toString() else super.getHeader(name)
+        override fun getHeaders(name: String): Enumeration<String> =
+            if (name.equals(HttpHeaders.CONTENT_LENGTH, ignoreCase = true)) {
+                Collections.enumeration(listOf(bytes.size.toString()))
+            } else {
+                super.getHeaders(name)
+            }
+        override fun getIntHeader(name: String): Int =
+            if (name.equals(HttpHeaders.CONTENT_LENGTH, ignoreCase = true)) bytes.size else super.getIntHeader(name)
+    }
+
+    private class FileItemPart(private val item: FileItem) : Part {
+        override fun getInputStream() = item.inputStream
+        override fun getContentType(): String? = item.contentType
+        override fun getName(): String = item.fieldName
+        override fun getSubmittedFileName(): String? = if (item.isFormField) null else item.name
+        override fun getSize(): Long = item.size
+        override fun write(fileName: String) {
+            item.write(java.io.File(fileName))
+        }
+        override fun delete() {
+            item.delete()
+        }
+        override fun getHeader(name: String): String? = item.headers?.getHeader(name)
+        override fun getHeaders(name: String): Collection<String> = headerValues(name)
+        override fun getHeaderNames(): Collection<String> {
+            val names = item.headers?.headerNames ?: return emptyList()
+            return buildList { while (names.hasNext()) add(names.next()) }
+        }
+        private fun headerValues(name: String): Collection<String> {
+            val values = item.headers?.getHeaders(name) ?: return emptyList()
+            return buildList { while (values.hasNext()) add(values.next()) }
+        }
     }
 
     private class ReplayStream(bytes: ByteArray) : ServletInputStream() {
