@@ -465,6 +465,8 @@ contract. It must cover LATE_CREDIT_AFTER_RELEASE and
 LATE_UNPAID_AFTER_COMMIT for direct terminal r2 and reconciled terminal r3,
 without reopening a reservation or changing wallet/stock/payment. Replay,
 case episode, stale hash, race, least-privilege and actual-COMMIT evidence are
-required. No forward migration number is assigned yet. E32/E33 end-to-end
+required. The forward-allocation amendment reserves V58 for the first E33-L
+migration after V56 and V57 only upon its approval and merge; additional schema needs a new
+reviewed number. E32/E33 end-to-end
 closure, E35 and activation remain blocked until E33-L is implemented and
 verified; a V56 partial writer is never reported as full E3 completion.

@@ -102,10 +102,12 @@ quarantine es observable y probada para cada caso de la matriz.
 
 La exclusividad requiere columnas durables de tipo/UUID (o un envoltorio
 equivalente que demuestre la misma atomicidad), agregadas sólo por migración
-forward tras coordinar numeración: V55 pertenece a #517, V56 a E32/E33 y V57
-está reservado condicionalmente por ese plan. Este PR no agrega DDL ni asigna
-un número en conflicto. La implementación exige enmienda de numeración,
-upgrade tests y gate de compatibilidad; no edita migraciones publicadas. El
+forward tras coordinar numeración: V55 pertenece a #517, V56 a E32/E33 y la
+enmienda de asignación en `plan.md` reserva V57 exclusivamente a E34-A2
+solamente cuando esa enmienda quede aprobada y fusionada.
+Este PR documental no agrega DDL. La implementación V57 sólo puede fusionarse
+después de V56 y requiere upgrade tests y gate de compatibilidad; no edita
+migraciones publicadas. V58 pertenece al primer corte E33-L, no a este guard. El
 worker permanece bajo `storecore_runtime` sin DML de lealtad. La futura release
 E33 releerá membership completa y rechazará cualquier trabajo vivo o incierto.
 
