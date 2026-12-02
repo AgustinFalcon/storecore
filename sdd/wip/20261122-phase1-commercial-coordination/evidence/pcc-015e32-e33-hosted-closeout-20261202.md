@@ -12,7 +12,7 @@ This closeout does **not** activate settlement: no Spring bean, route, invoker, 
 ## Identity and merge
 
 - PR: `https://github.com/AgustinFalcon/storecore/pull/546`
-- Plan GO: PR #524 documentary cut (`reviews_as_go`); stuck-marker plan #530 is a separate lane and is **not** part of this closeout
+- Plan GO: PR #524 documentary cut (`reviews_as_go`); stuck-marker plan #530 / implementation #555 are a separate lane and are **not** part of this closeout
 - Reviewed head: `09ad5f544b0ad82f45d77f85199be4e1c6a08609`
 - Merge: `31abf95dd1ce7055ed3fa36de1e5f2b328c68cfd` (America/Buenos_Aires 2026-12-02 01:00 / `2026-12-02T04:00:22Z`)
 - PR base at merge: `4ea1cb21cbd5b9d53310773ca12b8bfa800fb77e`
@@ -53,7 +53,7 @@ Earlier backend failure on tip `0a2361f9` (run `46797341587`) was test-only: lat
 ## Honest remaining work
 
 - **E34-B item 9** (cached redirect returned after the guarding read commits) remains a **documented residual** outside E32/E33 and outside the stuck-marker driver cut. Closing it needs a durable publication record or a lock held across the HTTP response; that may need a migration and a separate reviewed plan. Not a silent waiver. The `runCatching` swallow in `JdbcCartService.attachRemoteCheckout` stays deferred with item 9.
-- **Stuck-marker driver** implementation is a separate worker/lane after plan #530; this closeout does not implement or close it.
+- **Stuck-marker driver** landed separately on master via PR #555 after plan #530; this closeout does not implement, re-review, or claim that cut.
 - **E33-L** terminal late-conflict provenance/versioned wire remains mandatory before E3/E35 closeout or activation; V56 rejects `LATE_*` forges and does not claim positive late-conflict delivery.
 - **E31** task status is not rewritten here beyond acknowledging published V52–V55 baseline scaffolding that V56 builds on; E34/E35/E3/E4 and E2 activation remain open.
 - No runtime grant, scheduler, route, or settlement activation.
