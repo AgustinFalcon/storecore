@@ -35,8 +35,10 @@ for (const width of [390, 1440]) test(`controlled HTTP wallet states, precision,
   await expect(refresh).toHaveAttribute('aria-disabled', 'true');
   await pending.fulfill({ json: envelope(payload) });
   await expect(view).toContainText(payload.availablePoints); await expect(view).toContainText(payload.heldPoints);
-  await expect(view).toContainText('42 puntos'); await expect(view.locator('time')).toContainText('01/01/2027 00:00 UTC');
+  await expect(view.locator('.points').nth(2)).toHaveText('42'); await expect(view.locator('time')).toContainText('01/01/2027 00:00 UTC');
   await expect(page.getByRole('link', { name: 'Puntos', exact: true })).toBeVisible();
+  const amounts = await view.locator('.points').evaluateAll(elements => elements.map(element => ({ width: element.getBoundingClientRect().width, textWidth: (() => { const range = document.createRange(); range.selectNodeContents(element); return range.getBoundingClientRect().width; })(), lines: (() => { const range = document.createRange(); range.selectNodeContents(element); return range.getClientRects().length; })() })));
+  expect(amounts.every(amount => amount.lines === 1 && amount.textWidth <= amount.width)).toBe(true);
   await view.screenshot({ path: info.outputPath(`wallet-${width}.png`) });
   status = 503; await refresh.focus(); await refresh.press('Enter');
   await expect(view.getByRole('status')).toHaveText(CustomerWalletPhase.Unavailable.label);
@@ -75,5 +77,17 @@ for (const actor of [RouteActor.Anonymous, RouteActor.Operator]) test(`guard pre
   await page.route('**/api/v1/customer/loyalty', route => { reads++; return route.fulfill({ json: envelope(wallet()) }); });
   await page.goto('/customer/loyalty'); await expect(page).toHaveURL(/\/login\?returnTo=CUSTOMER_LOYALTY/);
   expect(reads).toBe(0); await expect(page.locator('sc-customer-wallet-view')).toHaveCount(0);
+});
+
+
+test('real interceptor turns controlled wallet 401 into actionable sign-in without stale balance', async ({ page }) => {
+  await installProductiveRouteFixture(page, RouteActor.Customer); let reads = 0;
+  await page.route('**/api/v1/customer/loyalty', route => ++reads === 1 ? route.fulfill({ json: envelope({ ...wallet(), availablePoints: '999713' }) }) : route.fulfill({ status: 401, json: { message: 'PRIVATE-401' } }));
+  await page.goto('/customer/loyalty'); const view = page.locator('sc-customer-wallet-view'); await expect(view).toContainText('999713');
+  await view.getByRole('button', { name: 'Actualizar saldo' }).click();
+  await expect(view.getByRole('status')).toHaveText(CustomerWalletAuthority.SignIn.label);
+  await expect(view.locator('dl')).toHaveCount(0); await expect(view).not.toContainText('999713'); await expect(view).not.toContainText('PRIVATE-401');
+  await expect(view.getByRole('link', { name: 'Iniciar sesión' })).toHaveAttribute('href', '/login?returnTo=CUSTOMER_LOYALTY');
+  await view.getByRole('button', { name: 'Actualizar saldo' }).press('Enter'); expect(reads).toBe(2);
 });
 

@@ -7,3 +7,5 @@ AC4: cambios actor/época/contexto/revocación limpian sincrónicamente datos; c
 AC5: reutiliza GET existente y traductor estricto; payload inválido/versión desconocida/recovery no cero falla Unknown sin datos crudos. 401/403 denied; otros errores unavailable con copy estático.
 
 PCC-016 partial. NO-GO movimientos y ADMIN: no existe contrato aprobado para expandir este subcorte.
+
+Corrección de review: el saldo es informativo; su uso depende de cotización/condiciones en checkout. AC5 401 real: al limpiar actor el fence publica autoridad SignIn y phase Denied, elimina datos sincrónicamente y ofrece login con retorno CUSTOMER_LOYALTY. 403 conserva Denied y acción login. Saldos Int64 completos permanecen en una sola línea a 390/1440.

@@ -26,7 +26,7 @@ export class CustomerWalletStore extends ComponentStore<CustomerWalletState> {
     this.setState(CustomerWalletStore.empty(this.fence.authority));
   }
   private static empty(authority: CustomerWalletAuthority): CustomerWalletState {
-    return { authority, phase: CustomerWalletPhase.Idle, wallet: null };
+    return { authority, phase: authority.offersSignIn ? CustomerWalletPhase.Denied : CustomerWalletPhase.Idle, wallet: null };
   }
   readonly vm$ = this.select(state => state);
   load(): void {

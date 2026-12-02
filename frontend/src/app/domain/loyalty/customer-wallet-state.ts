@@ -18,11 +18,14 @@ export class CustomerWalletAuthority {
     return CustomerWalletAuthority.cases.find((item) => item.wire === value) ?? CustomerWalletAuthority.Unknown;
   }
 
+  get offersSignIn(): boolean { return this === CustomerWalletAuthority.SignIn; }
+
   static resolve(access: AccessState, actor: string | null, permitsAuthentication: boolean): CustomerWalletAuthority {
     if (!permitsAuthentication) return CustomerWalletAuthority.Unknown;
     if (access.activeContext === AccessContext.Customer && access.permits(AccessContext.Customer) && actor) {
       return CustomerWalletAuthority.Ready;
     }
+    if (!actor && access.activeContext === AccessContext.Customer && access.permits(AccessContext.Customer)) return CustomerWalletAuthority.SignIn;
     if (access.kind === AccessStateKind.Anonymous) return CustomerWalletAuthority.SignIn;
     if (access.activeContext === AccessContext.User && access.permits(AccessContext.Customer)) {
       return CustomerWalletAuthority.SelectCustomer;
@@ -42,6 +45,7 @@ export class CustomerWalletPhase {
   static readonly Unknown = new CustomerWalletPhase('UNKNOWN', 'La información de puntos no está disponible.');
   private static readonly cases = [this.Idle, this.Loading, this.Ready, this.Empty, this.Denied, this.Unavailable, this.Unknown];
   static fromWire(raw: unknown): CustomerWalletPhase { return this.cases.find(value => value.wire === raw) ?? this.Unknown; }
+  get offersSignIn(): boolean { return this === CustomerWalletPhase.Denied; }
   static forBalance(wallet: LoyaltyWallet): CustomerWalletPhase {
     return wallet.availablePoints === '0' && wallet.heldPoints === '0' ? this.Empty : this.Ready;
   }

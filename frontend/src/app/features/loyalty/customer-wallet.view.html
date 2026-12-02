@@ -6,17 +6,20 @@
       [attr.aria-disabled]="!authority.canRead || phase.loading">Actualizar saldo</button>
   </header>
   <p class="wallet-status" role="status" aria-live="polite">{{ authority.canRead ? phase.label : authority.label }}</p>
+  @if (authority.offersSignIn || phase.offersSignIn) {
+    <a class="sc-btn sc-btn--secondary" routerLink="/login" [queryParams]="signInQuery">Iniciar sesión</a>
+  }
   @if (authority.canRead && phase.showsBalance && wallet; as balance) {
     <dl class="balances">
-      <div class="available"><dt>Disponibles</dt><dd>{{ balance.availablePoints }} <span>puntos</span><small>Tu saldo disponible para usar en compras.</small></dd></div>
-      <div><dt>Retenidos</dt><dd>{{ balance.heldPoints }} <span>puntos</span><small>Puntos reservados para operaciones pendientes.</small></dd></div>
+      <div class="available"><dt>Disponibles</dt><dd><strong class="points">{{ balance.availablePoints }}</strong> <span>puntos</span><small>Saldo informado de tu cuenta.</small></dd></div>
+      <div><dt>Retenidos</dt><dd><strong class="points">{{ balance.heldPoints }}</strong> <span>puntos</span><small>Puntos reservados para operaciones pendientes.</small></dd></div>
       <div><dt>Próximo vencimiento</dt>
         @if (balance.nextExpiryAt) {
-          <dd>{{ balance.nextExpiryPoints }} <span>puntos</span>
+          <dd><strong class="points">{{ balance.nextExpiryPoints }}</strong> <span>puntos</span>
           <small><time [attr.datetime]="balance.nextExpiryAt">{{ balance.nextExpiryAt | date:'dd/MM/yyyy HH:mm':'UTC' }} UTC</time></small></dd>
         } @else { <dd class="no-expiry">Sin próximo vencimiento<small>No hay puntos próximos a vencer.</small></dd> }
       </div>
     </dl>
-    <p class="wallet-note">El saldo corresponde a esta consulta. Actualizalo para ver cambios recientes.</p>
+    <p class="wallet-note">El saldo corresponde a esta consulta. El uso de puntos depende de la cotización y las condiciones aplicables en checkout. Actualizalo para ver cambios recientes.</p>
   }
 </section>

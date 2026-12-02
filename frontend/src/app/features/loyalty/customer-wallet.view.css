@@ -5,11 +5,12 @@ h1 { margin: .3rem 0 .5rem; font-size: clamp(1.8rem, 4vw, 2.5rem); }
 p { line-height: 1.6; }
 .eyebrow { font-size: .8rem; letter-spacing: .12em; font-weight: 700; }
 .wallet-status { min-height: 1.6rem; margin: 1.5rem 0; }
-.balances { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; margin: 0; }
+.balances { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); gap: 1rem; margin: 0; }
 .balances > div { border: 1px solid var(--sc-border, #cbd5e1); border-radius: 1rem; padding: 1.5rem; min-width: 0; background: var(--sc-surface, #fff); }
 .balances > .available { border: 2px solid currentColor; }
 dt { font-size: 1rem; font-weight: 650; }
-dd { margin: 1rem 0; font-size: clamp(1.4rem, 2.4vw, 2rem); font-weight: 750; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+dd { margin: 1rem 0; font-size: clamp(1.4rem, 2.4vw, 2rem); font-weight: 750; font-variant-numeric: tabular-nums; }
+.points { display: block; white-space: nowrap; font-size: clamp(1.1rem, 1.55vw, 1.4rem); }
 dd span { display: block; font-size: 1rem; font-weight: 400; }
 dd.no-expiry { font-size: 1.25rem; }
 .balances p, .wallet-note { font-size: .95rem; }

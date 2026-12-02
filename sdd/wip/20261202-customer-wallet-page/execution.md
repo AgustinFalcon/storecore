@@ -17,3 +17,14 @@ Validación local del 2026-12-02:
 Sin push, PR, merge ni despliegue. NO-GO movimientos/historial/ledger y ADMIN; PCC-016 sigue partial y abierto. Revisiones independientes, CI alojado y coordinación de base final pendientes. Playwright administra y detiene su servidor local 4338; no queda servicio propio iniciado.
 
 Resultado final unitario: 267/267 archivos, 1947/1947 tests passed (114.74 s). No quedan fallos locales conocidos.
+
+## Correcciones de review posteriores a daadd280
+
+- UX P2: disponibles es saldo informado; la nota aclara cotización y condiciones de checkout, sin prometer puntos utilizables.
+- UX P3: token numérico en una línea, tamaño acotado y grid adaptativo. Browser mide rects/ancho de cada importe y screenshots revisadas visualmente a 390/1440; Int64 completo legible sin quiebres ni overflow.
+- Security P2: authInterceptor puede cancelar el subscriber antes de emitir 401. El fence sigue limpiando inmediatamente; la pérdida de actor con CUSTOMER previamente admitido resuelve SignIn, y el store publica Denied. Hay acción Iniciar sesión con retorno cerrado. No se modifica interceptor ni otros dominios.
+- Nueva integración real de interceptor, HTTP repository, use case, store y view cubre 401 wallet y 401 de otra lectura CUSTOMER con saldo visible; valida actor borrado, wallet null, SignIn/Denied y href de login, sin nuevo GET mientras falta autoridad.
+- Focal unitario: 4 archivos / 50 tests passed. Playwright final: 8/8 passed con transporte sintético controlado (incluye 401 real del interceptor), medición de números y axe. Un intento previo falló únicamente por aserción de texto concatenado después de introducir strong; se corrigió para verificar el token semántico exacto.
+- PCC-016 permanece partial y movimientos/ADMIN NO-GO. Sin push/PR/merge.
+
+Verify completo posterior a correcciones: passed arquitectura 9/9+scan, smoke 3/3, lint, 268/268 archivos unitarios y 1949/1949 tests, build productivo. Warning inicial 789.39 kB/700 kB. Puerto 4338 confirmado sin listeners. Capturas 390/1440 inspeccionadas visualmente, números completos en una línea.
