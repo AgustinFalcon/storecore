@@ -393,6 +393,10 @@ jobs:
         run: |
           npm run check:ua-real
           npm run test:ua-real
+          # This job owns only the disposable PostgreSQL service/database. The
+          # second runner requires an empty database and never deletes data itself.
+          dropdb --if-exists --force --host 127.0.0.1 --port 5434 --username storecore storecore_ua_e2e
+          createdb --host 127.0.0.1 --port 5434 --username storecore storecore_ua_e2e
           npm run test:showcase-commerce-real
           test -s ua-real-results/showcase-commerce-receipt.json
           npm run check:recovery-success-real
