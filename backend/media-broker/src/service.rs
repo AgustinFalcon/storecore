@@ -5,13 +5,12 @@
 //! reconcile finishes. Each connection is authenticated with `SO_PEERCRED`
 //! against the configured backend uid and gid before the frame is read. The
 //! worker uid is rejected with [`BrokerResult::PeerDenied`] and the request is
-//! left queued. Only [`BrokerOperation::SealInput`],
-//! [`BrokerOperation::ClaimOutput`] and [`BrokerOperation::AckOutput`] reach an
-//! [`Effect`]. `reconcile_lost_ack` is not an opcode. Unknown framing is
-//! answered [`BrokerResult::Rejected`] and does not call the effect. The
-//! binary's effect remains [`ClosedDispatcher`]: this slice wires boot
-//! reconciliation only, so a recognized operation still has no store, mount or
-//! systemd effect until a later slice.
+//! left queued. Recognized opcodes — seal, claim, ack, and the lifecycle set
+//! allocate/start/terminate/inspect/quarantine — reach an [`Effect`].
+//! `reconcile_lost_ack` is not an opcode. Unknown framing is answered
+//! [`BrokerResult::Rejected`] and does not call the effect. The binary's
+//! effect remains [`ClosedDispatcher`]: lifecycle opcodes decode, but still
+//! have no store, mount or systemd effect until a later slice.
 
 use std::mem::MaybeUninit;
 use std::os::fd::{AsFd, OwnedFd};
@@ -51,6 +50,11 @@ pub trait Effect {
     fn seal(&mut self, request: BrokerRequest, input: impl AsFd) -> BrokerResult;
     fn claim(&mut self, request: BrokerRequest) -> BrokerResult;
     fn acknowledge(&mut self, request: BrokerRequest) -> BrokerResult;
+    fn allocate(&mut self, request: BrokerRequest) -> BrokerResult;
+    fn start(&mut self, request: BrokerRequest) -> BrokerResult;
+    fn terminate(&mut self, request: BrokerRequest) -> BrokerResult;
+    fn inspect(&mut self, request: BrokerRequest) -> BrokerResult;
+    fn quarantine(&mut self, request: BrokerRequest) -> BrokerResult;
 }
 
 /// Fail-closed effect used by the daemon binary. Recognized operations are
@@ -68,6 +72,26 @@ impl Effect for ClosedDispatcher {
     }
 
     fn acknowledge(&mut self, _request: BrokerRequest) -> BrokerResult {
+        BrokerResult::Rejected
+    }
+
+    fn allocate(&mut self, _request: BrokerRequest) -> BrokerResult {
+        BrokerResult::Rejected
+    }
+
+    fn start(&mut self, _request: BrokerRequest) -> BrokerResult {
+        BrokerResult::Rejected
+    }
+
+    fn terminate(&mut self, _request: BrokerRequest) -> BrokerResult {
+        BrokerResult::Rejected
+    }
+
+    fn inspect(&mut self, _request: BrokerRequest) -> BrokerResult {
+        BrokerResult::Rejected
+    }
+
+    fn quarantine(&mut self, _request: BrokerRequest) -> BrokerResult {
         BrokerResult::Rejected
     }
 }
@@ -238,6 +262,36 @@ pub(crate) fn serve_connection(
                 return reject_frame(socket.as_fd());
             }
             effect.acknowledge(request)
+        }
+        BrokerOperation::Allocate => {
+            if !descriptors.is_empty() {
+                return reject_frame(socket.as_fd());
+            }
+            effect.allocate(request)
+        }
+        BrokerOperation::Start => {
+            if !descriptors.is_empty() {
+                return reject_frame(socket.as_fd());
+            }
+            effect.start(request)
+        }
+        BrokerOperation::Terminate => {
+            if !descriptors.is_empty() {
+                return reject_frame(socket.as_fd());
+            }
+            effect.terminate(request)
+        }
+        BrokerOperation::Inspect => {
+            if !descriptors.is_empty() {
+                return reject_frame(socket.as_fd());
+            }
+            effect.inspect(request)
+        }
+        BrokerOperation::Quarantine => {
+            if !descriptors.is_empty() {
+                return reject_frame(socket.as_fd());
+            }
+            effect.quarantine(request)
         }
         BrokerOperation::Unknown => return reject_frame(socket.as_fd()),
     };
@@ -664,6 +718,73 @@ mod tests {
         );
     }
 
+    #[test]
+    fn lifecycle_opcodes_reach_the_closed_effect_without_descriptors() {
+        for request in [
+            allocate_request(),
+            start_request(),
+            terminate_request(),
+            inspect_request(),
+            quarantine_request(),
+        ] {
+            let (client, broker) = pair();
+            send(client.as_fd(), &request.encode(), SendFlags::NOSIGNAL).expect("send");
+            let mut effect = Recording::default();
+            assert_eq!(
+                serve_connection(
+                    broker.as_fd(),
+                    getuid().as_raw(),
+                    getgid().as_raw(),
+                    other_uid(),
+                    &mut effect
+                ),
+                Ok(BrokerResult::Rejected)
+            );
+            assert_eq!(effect.calls, 1);
+            assert_eq!(effect.last, Some(request.operation()));
+            assert_eq!(
+                receive_response(client.as_fd()).expect("response").result(),
+                BrokerResult::Rejected
+            );
+        }
+
+        let (client, broker) = pair();
+        let source = File::open("/dev/null").expect("null");
+        send_request(client.as_fd(), start_request(), source.as_fd()).expect("send");
+        let mut effect = Recording::default();
+        assert_eq!(
+            serve_connection(
+                broker.as_fd(),
+                getuid().as_raw(),
+                getgid().as_raw(),
+                other_uid(),
+                &mut effect
+            ),
+            Err(ServeError::RejectedFrame)
+        );
+        assert_eq!(effect.calls, 0);
+    }
+
+    #[test]
+    fn an_undefined_opcode_never_reaches_an_effect() {
+        let (client, broker) = pair();
+        let mut bytes = claim().encode();
+        bytes[6] = 9;
+        send(client.as_fd(), &bytes, SendFlags::NOSIGNAL).expect("send");
+        let mut effect = Recording::default();
+        assert_eq!(
+            serve_connection(
+                broker.as_fd(),
+                getuid().as_raw(),
+                getgid().as_raw(),
+                other_uid(),
+                &mut effect
+            ),
+            Err(ServeError::RejectedFrame)
+        );
+        assert_eq!(effect.calls, 0);
+    }
+
     #[derive(Default)]
     struct Recording {
         calls: u32,
@@ -682,6 +803,31 @@ mod tests {
         }
 
         fn acknowledge(&mut self, request: BrokerRequest) -> BrokerResult {
+            self.note(request);
+            BrokerResult::Rejected
+        }
+
+        fn allocate(&mut self, request: BrokerRequest) -> BrokerResult {
+            self.note(request);
+            BrokerResult::Rejected
+        }
+
+        fn start(&mut self, request: BrokerRequest) -> BrokerResult {
+            self.note(request);
+            BrokerResult::Rejected
+        }
+
+        fn terminate(&mut self, request: BrokerRequest) -> BrokerResult {
+            self.note(request);
+            BrokerResult::Rejected
+        }
+
+        fn inspect(&mut self, request: BrokerRequest) -> BrokerResult {
+            self.note(request);
+            BrokerResult::Rejected
+        }
+
+        fn quarantine(&mut self, request: BrokerRequest) -> BrokerResult {
             self.note(request);
             BrokerResult::Rejected
         }
@@ -971,6 +1117,28 @@ mod tests {
 
     fn seal() -> BrokerRequest {
         BrokerRequest::create(BrokerOperation::SealInput, [4; 16], 1, [5; 32], 1).expect("seal")
+    }
+
+    fn allocate_request() -> BrokerRequest {
+        BrokerRequest::create(BrokerOperation::Allocate, [4; 16], 1, [5; 32], 1).expect("allocate")
+    }
+
+    fn start_request() -> BrokerRequest {
+        BrokerRequest::create(BrokerOperation::Start, [4; 16], 1, [0; 32], 0).expect("start")
+    }
+
+    fn terminate_request() -> BrokerRequest {
+        BrokerRequest::create(BrokerOperation::Terminate, [4; 16], 1, [0; 32], 0)
+            .expect("terminate")
+    }
+
+    fn inspect_request() -> BrokerRequest {
+        BrokerRequest::create(BrokerOperation::Inspect, [4; 16], 1, [0; 32], 0).expect("inspect")
+    }
+
+    fn quarantine_request() -> BrokerRequest {
+        BrokerRequest::create(BrokerOperation::Quarantine, [4; 16], 1, [0; 32], 0)
+            .expect("quarantine")
     }
 
     fn other_uid() -> u32 {

@@ -62,6 +62,43 @@ fn claim_and_ack_frames_match_the_cross_language_golden_vectors() {
 }
 
 #[test]
+fn lifecycle_frames_match_the_cross_language_golden_vectors() {
+    let allocate =
+        BrokerRequest::create(BrokerOperation::Allocate, job_id(), 7, digest(), 5).expect("alloc");
+    let start =
+        BrokerRequest::create(BrokerOperation::Start, job_id(), 7, [0; 32], 0).expect("start");
+    let terminate =
+        BrokerRequest::create(BrokerOperation::Terminate, job_id(), 7, [0; 32], 0).expect("term");
+    let inspect =
+        BrokerRequest::create(BrokerOperation::Inspect, job_id(), 7, [0; 32], 0).expect("inspect");
+    let quarantine =
+        BrokerRequest::create(BrokerOperation::Quarantine, job_id(), 7, [0; 32], 0).expect("q");
+
+    assert_eq!(allocate.encode().as_slice(), vector("request_allocate"));
+    assert_eq!(start.encode().as_slice(), vector("request_start"));
+    assert_eq!(terminate.encode().as_slice(), vector("request_terminate"));
+    assert_eq!(inspect.encode().as_slice(), vector("request_inspect"));
+    assert_eq!(quarantine.encode().as_slice(), vector("request_quarantine"));
+    assert_eq!(
+        BrokerRequest::decode(&vector("request_allocate")),
+        Ok(allocate)
+    );
+    assert_eq!(BrokerRequest::decode(&vector("request_start")), Ok(start));
+    assert_eq!(
+        BrokerRequest::decode(&vector("request_terminate")),
+        Ok(terminate)
+    );
+    assert_eq!(
+        BrokerRequest::decode(&vector("request_inspect")),
+        Ok(inspect)
+    );
+    assert_eq!(
+        BrokerRequest::decode(&vector("request_quarantine")),
+        Ok(quarantine)
+    );
+}
+
+#[test]
 fn decoder_fails_closed_for_unknown_and_malformed_wire_values() {
     let mut unknown_operation = vector("request");
     unknown_operation[6] = 99;
