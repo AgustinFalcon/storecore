@@ -25,8 +25,9 @@ class LoyaltyTerminalSettleFreshClaimTest {
             tx.update("INSERT INTO loyalty_terminal_settlement_audit_e30(command_id,order_id,reservation_id,before_state,before_revision,after_state,after_revision,transition_revision,recorded_at) SELECT command_id,order_id,reservation_id,before_state,before_revision,after_state,after_revision,transition_revision,recorded_at FROM loyalty_terminal_settlement_receipts_e30 WHERE command_id=?", command)
         })
 
-        // Manual claim insert is rejected even when timestamps would match the pre-V56 history row.
+        // Direct claim insert rejected even after setting a session GUC (no GUC authority).
         assertEquals("23514", LoyaltyTerminalSettleSupport.sqlState {
+            db.execute("SELECT set_config('loyalty.e30_claim_insert','1',true)")
             db.update("""INSERT INTO loyalty_terminal_effect_claims_e30(
               source_kind,reservation_id,wallet_id,history_revision,history_to_state)
               VALUES ('RESERVATION_HISTORY',?,?,2,'RECONCILIATION_REQUIRED')""", bound.reservation, bound.wallet)
