@@ -904,8 +904,23 @@ class MpOrdersCheckoutIntegrationTest(
         assertEquals(creates, Fakes.createRequests.size, "a later recovery must never open a second provider create")
     }
 
+    /** Shared SpringBootTest DB can retain aged stuck markers from earlier cases; neutralize them before a driver assertion. */
+    private fun clearAgedStuckMarkersExcept(keepAttemptId: Long? = null) {
+        jdbc.update(
+            """UPDATE mp_checkout_attempts
+               SET error_sanitized='OTHER_RECOVERY',updated_at=clock_timestamp()
+               WHERE state='RECOVERY_REQUIRED'
+                 AND error_sanitized=?
+                 AND (?::bigint IS NULL OR id<>?)""",
+            RecoverSearchMarker.IN_FLIGHT.wire,
+            keepAttemptId,
+            keepAttemptId ?: -1L,
+        )
+    }
+
     @Test
     fun `StuckMarkerDriverSelectsOnlyMarkerTest`() {
+        clearAgedStuckMarkersExcept()
         val markerOrder = checkout("SKU-STUCK-SELECT-${UUID.randomUUID()}")
         val markerAttempt = latestAttemptId(markerOrder)
         jdbc.update(
@@ -938,6 +953,7 @@ class MpOrdersCheckoutIntegrationTest(
             }
             attemptId to state
         }
+        clearAgedStuckMarkersExcept(markerAttempt)
         val creates = Fakes.createRequests.size
         val searches = Fakes.searchRequests.size
         assertEquals(1, stuckMarkerDriver.process())
@@ -950,6 +966,7 @@ class MpOrdersCheckoutIntegrationTest(
 
     @Test
     fun `StuckMarkerDriverRecoverClearsMarkerTest`() {
+        clearAgedStuckMarkersExcept()
         val providerOrderId = "ORD-STUCK-CLEAR-${UUID.randomUUID()}"
         val checkoutUrl = "https://www.mercadopago.com.ar/checkout/$providerOrderId"
         Fakes.createResult.set(CreationObservation.VerifiedSuccess(providerOrderId, checkoutUrl))
@@ -964,6 +981,7 @@ class MpOrdersCheckoutIntegrationTest(
         val crash = try { runCatching { attempts.recover(attemptId) }.exceptionOrNull() } finally { Fakes.searchHandler.set(null) }
         assertTrue(crash is IllegalStateException, crash.toString())
         assertEquals(RecoverSearchMarker.IN_FLIGHT, RecoverSearchMarker.fromWire(jdbc.queryForObject("SELECT error_sanitized FROM mp_checkout_attempts WHERE id=?", String::class.java, attemptId)))
+        clearAgedStuckMarkersExcept(attemptId)
         jdbc.update("UPDATE mp_checkout_attempts SET updated_at=clock_timestamp()-interval '5 seconds' WHERE id=?", attemptId)
 
         Fakes.searchResult.set(OfficialOrderSearchResult(listOf(RemoteOrderCandidate(providerOrderId, reference, "user-1", "app-1", amount, PaymentCurrency.ARS)), 1, true))
@@ -980,6 +998,7 @@ class MpOrdersCheckoutIntegrationTest(
 
     @Test
     fun `StuckMarkerDriverLeaseBackoffTest`() {
+        clearAgedStuckMarkersExcept()
         val providerOrderId = "ORD-STUCK-LEASE-${UUID.randomUUID()}"
         val checkoutUrl = "https://www.mercadopago.com.ar/checkout/$providerOrderId"
         Fakes.createResult.set(CreationObservation.VerifiedSuccess(providerOrderId, checkoutUrl))
@@ -991,6 +1010,7 @@ class MpOrdersCheckoutIntegrationTest(
 
         Fakes.searchHandler.set { throw IllegalStateException("leave stuck marker") }
         try { runCatching { attempts.recover(attemptId) } } finally { Fakes.searchHandler.set(null) }
+        clearAgedStuckMarkersExcept(attemptId)
         jdbc.update("UPDATE mp_checkout_attempts SET updated_at=clock_timestamp()-interval '5 seconds' WHERE id=?", attemptId)
 
         val entered = CountDownLatch(1)

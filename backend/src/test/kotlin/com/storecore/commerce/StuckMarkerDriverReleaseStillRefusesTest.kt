@@ -31,8 +31,8 @@ class StuckMarkerDriverReleaseStillRefusesTest {
             LoyaltyTerminalSettleSupport.settlementRequest(bound, UUID.randomUUID(), "APPLICATION", app, obs),
         )
         assertTrue(result.contains("PAYMENT_IN_FLIGHT") || result.contains("RECONCILIATION"), result.take(500))
-        assertEquals(0, db.queryForObject("SELECT count(*) FROM loyalty_unpaid_retry_fences WHERE order_id=?", Int::class.java, bound.order))
-        assertEquals(600L, db.queryForObject("SELECT held FROM loyalty_lot_partitions WHERE lot_id=?", Long::class.java, bound.lot))
+        assertEquals(0, db.queryForObject("SELECT count(*) FROM loyalty_unpaid_retry_fences WHERE order_id=?", Int::class.java, bound.order)!!)
+        assertEquals(600L, db.queryForObject("SELECT held FROM loyalty_lot_partitions WHERE lot_id=?", Long::class.java, bound.lot)!!)
         val state = db.queryForObject("SELECT state FROM loyalty_reservation_states WHERE reservation_id=?", String::class.java, bound.reservation)
         assertTrue(state == "PAYMENT_PENDING" || state == "RECONCILIATION_REQUIRED", state)
 
