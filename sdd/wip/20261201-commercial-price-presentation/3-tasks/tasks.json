@@ -1,0 +1,80 @@
+{
+  "feature": "commercial-price-presentation",
+  "status": "draft",
+  "implementationGate": "pending_go",
+  "tasks": [
+    {
+      "id": "PRICE-01",
+      "title": "Proyectar dinero validado en el borde",
+      "status": "pending",
+      "requirements": [
+        "F1",
+        "F4",
+        "F5"
+      ],
+      "depends_on": [],
+      "acceptance": "Tests de mappers productivos, moneda desconocida, total legado/ausente y cero real; compatibilidad admin."
+    },
+    {
+      "id": "PRICE-02",
+      "title": "Localizar importes y derivados seguros del carrito",
+      "status": "pending",
+      "requirements": [
+        "F3",
+        "F5"
+      ],
+      "depends_on": [
+        "PRICE-01"
+      ],
+      "acceptance": "Pruebas de formato ARS es-AR, centavos, cantidades, máximo y overflow."
+    },
+    {
+      "id": "PRICE-03",
+      "title": "Conectar tarjeta y ficha al precio de su SKU",
+      "status": "pending",
+      "requirements": [
+        "F1",
+        "F2",
+        "F6"
+      ],
+      "depends_on": [
+        "PRICE-02"
+      ],
+      "acceptance": "Tests DOM de exacto/desde/desconocido, cambio de SKU, oferta y ausencia de afirmaciones de pago."
+    },
+    {
+      "id": "PRICE-04",
+      "title": "Presentar carrito y snapshot CUSTOMER",
+      "status": "pending",
+      "requirements": [
+        "F3",
+        "F4",
+        "F5",
+        "F6"
+      ],
+      "depends_on": [
+        "PRICE-02"
+      ],
+      "acceptance": "Tests de unitario, descuentos, subtotal, envío, total y hechos compartidos; sin coerción histórica."
+    },
+    {
+      "id": "PRICE-05",
+      "title": "Verificar flujo productivo local y accesibilidad",
+      "status": "pending",
+      "requirements": [
+        "F1",
+        "F2",
+        "F3",
+        "F4",
+        "F5",
+        "F6",
+        "F7"
+      ],
+      "depends_on": [
+        "PRICE-03",
+        "PRICE-04"
+      ],
+      "acceptance": "E2E correlacionado con las respuestas, capturas a tres tamaños, reflow 320, teclado, axe y resultados de verify."
+    }
+  ]
+}
