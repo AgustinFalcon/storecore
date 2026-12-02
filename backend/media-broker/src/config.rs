@@ -99,7 +99,7 @@ impl DaemonConfig {
     /// Shared checker. Production [`Self::load`] fixes the owner at uid 0.
     /// In-crate tests pass the fixture uid so the unprivileged job can reach
     /// the mode, symlink and identity checks. No other production caller uses it.
-    fn open_with_owner(path: &Path, expected_owner: u32) -> Result<Self, ConfigError> {
+    pub(crate) fn open_with_owner(path: &Path, expected_owner: u32) -> Result<Self, ConfigError> {
         let file = open_trusted(path, expected_owner, Leaf::RegularFile)?;
         let before = fstat(&file).map_err(|_| ConfigError::Unavailable)?;
         let bytes = read_exact(&file, before.st_size)?;

@@ -1,18 +1,22 @@
 //! Daemon accept loop.
 //!
-//! Each connection is authenticated with `SO_PEERCRED` against the configured
-//! backend uid and gid before the frame is read. The worker uid is rejected
-//! with [`BrokerResult::PeerDenied`] and the request is left queued. Only
-//! [`BrokerOperation::SealInput`], [`BrokerOperation::ClaimOutput`] and
-//! [`BrokerOperation::AckOutput`] reach an [`Effect`]. `reconcile_lost_ack` is
-//! not an opcode. Unknown framing is answered [`BrokerResult::Rejected`] and
-//! does not call the effect. The binary's effect is [`ClosedDispatcher`]: this
-//! slice does not wire the production runtime adapter, so a recognized
-//! operation still has no store, mount or systemd effect.
+//! Boot opens [`BrokerStore`], runs one [`reconcile`] against the production
+//! runtime adapter, then binds the socket. No client is accepted before that
+//! reconcile finishes. Each connection is authenticated with `SO_PEERCRED`
+//! against the configured backend uid and gid before the frame is read. The
+//! worker uid is rejected with [`BrokerResult::PeerDenied`] and the request is
+//! left queued. Only [`BrokerOperation::SealInput`],
+//! [`BrokerOperation::ClaimOutput`] and [`BrokerOperation::AckOutput`] reach an
+//! [`Effect`]. `reconcile_lost_ack` is not an opcode. Unknown framing is
+//! answered [`BrokerResult::Rejected`] and does not call the effect. The
+//! binary's effect remains [`ClosedDispatcher`]: this slice wires boot
+//! reconciliation only, so a recognized operation still has no store, mount or
+//! systemd effect until a later slice.
 
 use std::mem::MaybeUninit;
 use std::os::fd::{AsFd, OwnedFd};
 use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use rustix::io::IoSliceMut;
 use rustix::net::sockopt::socket_peercred;
@@ -21,11 +25,15 @@ use rustix::net::{
     recvmsg,
 };
 
-use crate::config::DaemonConfig;
+use crate::config::{DaemonConfig, ROOT_OWNER};
+use crate::inventory::ProductionAdapter;
 use crate::listen::bind_for_daemon;
 use crate::protocol::{
     BrokerOperation, BrokerRequest, BrokerResponse, BrokerResult, REQUEST_LENGTH,
 };
+use crate::reconcile::reconcile;
+use crate::state::Principal;
+use crate::store::BrokerStore;
 use crate::transport::{TransportError, send_response};
 
 const DENIAL_REVISION: u64 = 1;
@@ -66,6 +74,9 @@ impl Effect for ClosedDispatcher {
 
 struct Running {
     config: DaemonConfig,
+    /// Opened and reconciled at boot; effects stay closed until a later slice.
+    #[allow(dead_code)]
+    store: BrokerStore,
     listener: OwnedFd,
 }
 
@@ -73,9 +84,10 @@ struct Running {
 ///
 /// # Errors
 ///
-/// Returns `1` when the arguments, the config or the socket bind fail. A
-/// listening daemon returns `1` only when `accept` itself fails. One rejected
-/// connection does not stop the process.
+/// Returns `1` when the arguments, the config, the journal open, the production
+/// adapter, reconciliation or the socket bind fail. A listening daemon returns
+/// `1` only when `accept` itself fails. One rejected connection does not stop
+/// the process.
 pub fn run<I, S>(args: I) -> i32
 where
     I: IntoIterator<Item = S>,
@@ -96,8 +108,50 @@ where
 
 fn prepare(path: &Path) -> Result<Running, ServeError> {
     let config = DaemonConfig::load(path).map_err(|_| ServeError::Unavailable)?;
+    let mut store = BrokerStore::open(config.journal_path(), ROOT_OWNER, config.limits())
+        .map_err(|_| ServeError::Unavailable)?;
+    let mut adapter = ProductionAdapter::system(
+        config.mount_root().to_path_buf(),
+        Principal::create(config.worker_uid(), config.worker_gid()),
+        config.runtime().clone(),
+    )
+    .map_err(|_| ServeError::Unavailable)?;
+    reconcile(&mut store, &mut adapter, wall_clock_ms()).map_err(|_| ServeError::Unavailable)?;
     let listener = bind_for_daemon(config.socket_path()).map_err(|_| ServeError::Unavailable)?;
-    Ok(Running { config, listener })
+    Ok(Running {
+        config,
+        store,
+        listener,
+    })
+}
+
+#[cfg(test)]
+struct Booted {
+    store: BrokerStore,
+}
+
+/// Test seam: load config, open the journal and run one reconcile before any bind.
+#[cfg(test)]
+fn boot_with(
+    path: &Path,
+    expected_owner: u32,
+    adapter: &mut impl crate::reconcile::RuntimeAdapter,
+    now_ms: u64,
+) -> Result<Booted, ServeError> {
+    let config =
+        DaemonConfig::open_with_owner(path, expected_owner).map_err(|_| ServeError::Unavailable)?;
+    let mut store = BrokerStore::open(config.journal_path(), expected_owner, config.limits())
+        .map_err(|_| ServeError::Unavailable)?;
+    reconcile(&mut store, adapter, now_ms).map_err(|_| ServeError::Unavailable)?;
+    let _ = config;
+    Ok(Booted { store })
+}
+
+fn wall_clock_ms() -> u64 {
+    match SystemTime::now().duration_since(UNIX_EPOCH) {
+        Ok(duration) => u64::try_from(duration.as_millis()).unwrap_or(u64::MAX),
+        Err(_) => 0,
+    }
 }
 
 fn serve_forever(running: &Running) -> i32 {
@@ -223,17 +277,26 @@ fn from_transport(error: &TransportError) -> ServeError {
 
 #[cfg(test)]
 mod tests {
-    use super::{ClosedDispatcher, Effect, ServeError, run, serve_connection};
+    use super::{ClosedDispatcher, Effect, ServeError, boot_with, run, serve_connection};
+    use crate::budget::BudgetLimits;
     use crate::protocol::{BrokerOperation, BrokerRequest, BrokerResult, REQUEST_LENGTH};
+    use crate::reconcile::{AdapterError, ObservedJob, RuntimeAdapter, RuntimeState, reconcile};
+    use crate::state::{JobId, JobState, OutputPhase, Principal, Reservation};
+    use crate::store::{AdmissionBlock, AdmissionStatus, BrokerStore};
     use crate::transport::{receive_response, send_request};
     use rustix::fd::OwnedFd;
     use rustix::net::{
         AddressFamily, Protocol, RecvFlags, SendFlags, SocketFlags, SocketType, send, socketpair,
     };
     use rustix::process::{getgid, getuid};
-    use std::fs::File;
+    use sha2::{Digest, Sha256};
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::fs::{self, File};
     use std::os::fd::AsFd;
     use std::os::unix::fs::PermissionsExt;
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::{Mutex, OnceLock};
 
     #[test]
     fn the_binary_entry_rejects_missing_args_and_a_runner_owned_config() {
@@ -250,6 +313,163 @@ mod tests {
         let _ = std::fs::remove_dir_all(&path);
         assert_eq!(code, 1);
         assert_eq!(run([config.as_os_str(), path.as_os_str()]), 1);
+    }
+
+    #[test]
+    fn boot_quarantines_active_jobs_that_lost_their_units() {
+        let fixture = Fixture::new();
+        let job = fixture.seed_active(JobState::Starting);
+        let mut adapter = FakeAdapter::empty();
+        let booted = boot_with(&fixture.config, fixture.owner, &mut adapter, 9).expect("boot");
+        assert_eq!(
+            booted.store.record(job).expect("record").state(),
+            JobState::Quarantined
+        );
+        assert_eq!(
+            booted.store.admission_status(),
+            AdmissionStatus::Blocked(AdmissionBlock::ReconciliationMismatch)
+        );
+    }
+
+    #[test]
+    fn boot_with_an_unknown_observation_closes_admission_and_refuses_to_serve() {
+        let fixture = Fixture::new();
+        let job = fixture.seed_active(JobState::Running);
+        let mut adapter = FakeAdapter::with(job, RuntimeState::Unknown);
+        assert!(matches!(
+            boot_with(&fixture.config, fixture.owner, &mut adapter, 9),
+            Err(ServeError::Unavailable)
+        ));
+        let restored =
+            BrokerStore::open(&fixture.journal, fixture.owner, Fixture::limits()).expect("reopen");
+        assert_eq!(
+            restored.admission_status(),
+            AdmissionStatus::RecoveryPending
+        );
+        assert_eq!(
+            restored.durable_block(),
+            Some(crate::journal::DurableBlockReason::ReconciliationUnavailable)
+        );
+    }
+
+    #[test]
+    fn boot_with_a_consistent_empty_inventory_opens_admission() {
+        let fixture = Fixture::new();
+        let mut adapter = FakeAdapter::empty();
+        let booted = boot_with(&fixture.config, fixture.owner, &mut adapter, 1).expect("boot");
+        assert_eq!(booted.store.admission_status(), AdmissionStatus::Open);
+    }
+
+    #[test]
+    fn boot_keeps_a_prior_quarantine_closed() {
+        let fixture = Fixture::new();
+        {
+            let mut store = fixture.ready_store();
+            let allocated = store
+                .allocate([0x51; 16], principal(), [0x52; 16], reservation(), 1)
+                .expect("allocate");
+            store
+                .quarantine_and_latch(allocated.job_id(), allocated.revision(), 2)
+                .expect("quarantine");
+        }
+        let mut adapter = FakeAdapter::empty();
+        let booted = boot_with(&fixture.config, fixture.owner, &mut adapter, 3).expect("boot");
+        assert_eq!(
+            booted.store.admission_status(),
+            AdmissionStatus::Blocked(AdmissionBlock::ReconciliationMismatch)
+        );
+    }
+
+    #[test]
+    fn boot_reopens_terminal_without_ack_and_retained_mount_without_quarantine() {
+        let fixture = Fixture::new();
+        let terminal = fixture.seed_terminal(OutputPhase::None);
+        let mut adapter = FakeAdapter::with(terminal, RuntimeState::Retained);
+        let first = boot_with(&fixture.config, fixture.owner, &mut adapter, 4).expect("first");
+        assert_eq!(first.store.admission_status(), AdmissionStatus::Open);
+        assert_eq!(
+            first.store.record(terminal).expect("record").state(),
+            JobState::Terminal
+        );
+        drop(first);
+        let mut adapter = FakeAdapter::with(terminal, RuntimeState::Retained);
+        let second = boot_with(&fixture.config, fixture.owner, &mut adapter, 5).expect("second");
+        assert_eq!(second.store.admission_status(), AdmissionStatus::Open);
+        assert_eq!(
+            second.store.record(terminal).expect("record").state(),
+            JobState::Terminal
+        );
+        assert_eq!(second.store.durable_block(), None);
+    }
+
+    #[test]
+    fn boot_with_unit_mount_disagreement_refuses_to_serve() {
+        let fixture = Fixture::new();
+        let job = fixture.seed_active(JobState::Running);
+        let mut adapter = FakeAdapter::with(job, RuntimeState::Unknown);
+        assert!(matches!(
+            boot_with(&fixture.config, fixture.owner, &mut adapter, 6),
+            Err(ServeError::Unavailable)
+        ));
+    }
+
+    #[test]
+    fn boot_keeps_terminal_acked_when_cleanup_only_proves_loaded_inactive() {
+        let fixture = Fixture::new();
+        let terminal = fixture.seed_terminal(OutputPhase::Acked);
+        let mut adapter = FakeAdapter::with(terminal, RuntimeState::Terminal)
+            .cleaning(terminal, Ok(RuntimeState::Terminal));
+        assert!(matches!(
+            boot_with(&fixture.config, fixture.owner, &mut adapter, 7),
+            Err(ServeError::Unavailable)
+        ));
+        let pending =
+            BrokerStore::open(&fixture.journal, fixture.owner, Fixture::limits()).expect("reopen");
+        assert_eq!(
+            pending.record(terminal).expect("record").state(),
+            JobState::Terminal
+        );
+        assert_eq!(
+            pending.durable_block(),
+            Some(crate::journal::DurableBlockReason::ReconciliationUnavailable)
+        );
+    }
+
+    #[test]
+    fn boot_releases_terminal_acked_when_cleanup_proves_absence() {
+        let fixture = Fixture::new();
+        let terminal = fixture.seed_terminal(OutputPhase::Acked);
+        let mut adapter = FakeAdapter::with(terminal, RuntimeState::Retained)
+            .cleaning(terminal, Ok(RuntimeState::Absent));
+        let mut booted =
+            boot_with(&fixture.config, fixture.owner, &mut adapter, 30).expect("release");
+        assert_eq!(
+            booted.store.record(terminal).expect("record").state(),
+            JobState::Released
+        );
+        assert_eq!(booted.store.admission_status(), AdmissionStatus::Open);
+        assert_eq!(booted.store.usage().jobs(), 0);
+        booted
+            .store
+            .allocate([0x61; 16], principal(), [0x62; 16], reservation(), 9)
+            .expect("new job fits");
+    }
+
+    #[test]
+    fn boot_runs_reconcile_before_any_socket_bind() {
+        let fixture = Fixture::new();
+        let stages = stage_log();
+        stages.lock().expect("stages").clear();
+        let mut adapter = StageAdapter {
+            stages: stages.clone(),
+            socket: fixture.socket.clone(),
+        };
+        let booted = boot_with(&fixture.config, fixture.owner, &mut adapter, 1).expect("boot");
+        assert_eq!(booted.store.admission_status(), AdmissionStatus::Open);
+        assert!(!fixture.socket.exists(), "boot must not bind the socket");
+        let recorded = stages.lock().expect("stages").clone();
+        assert_eq!(recorded, vec!["enumerate"]);
+        assert!(!fixture.socket.exists());
     }
 
     #[test]
@@ -474,6 +694,263 @@ mod tests {
         }
     }
 
+    struct FakeAdapter {
+        inventory: Vec<ObservedJob>,
+        termination: BTreeMap<JobId, RuntimeState>,
+        residual: BTreeSet<JobId>,
+        cleanup: BTreeMap<JobId, Result<RuntimeState, AdapterError>>,
+    }
+
+    impl FakeAdapter {
+        const fn empty() -> Self {
+            Self {
+                inventory: Vec::new(),
+                termination: BTreeMap::new(),
+                residual: BTreeSet::new(),
+                cleanup: BTreeMap::new(),
+            }
+        }
+
+        fn with(job_id: JobId, state: RuntimeState) -> Self {
+            let mut termination = BTreeMap::new();
+            termination.insert(job_id, RuntimeState::Terminal);
+            Self {
+                inventory: vec![ObservedJob::create(job_id, state)],
+                termination,
+                residual: BTreeSet::new(),
+                cleanup: BTreeMap::new(),
+            }
+        }
+
+        fn cleaning(mut self, job_id: JobId, result: Result<RuntimeState, AdapterError>) -> Self {
+            self.cleanup.insert(job_id, result);
+            self
+        }
+    }
+
+    impl RuntimeAdapter for FakeAdapter {
+        fn enumerate(&mut self) -> Result<Vec<ObservedJob>, AdapterError> {
+            Ok(self.inventory.clone())
+        }
+
+        fn terminate(&mut self, job_id: JobId) -> Result<RuntimeState, AdapterError> {
+            if self.residual.contains(&job_id) {
+                return Err(AdapterError::Residual);
+            }
+            self.termination
+                .get(&job_id)
+                .copied()
+                .ok_or(AdapterError::Unavailable)
+        }
+
+        fn cleanup(&mut self, job_id: JobId) -> Result<RuntimeState, AdapterError> {
+            self.cleanup
+                .get(&job_id)
+                .copied()
+                .unwrap_or(Err(AdapterError::Unavailable))
+        }
+    }
+
+    struct StageAdapter {
+        stages: std::sync::Arc<Mutex<Vec<&'static str>>>,
+        socket: PathBuf,
+    }
+
+    impl RuntimeAdapter for StageAdapter {
+        fn enumerate(&mut self) -> Result<Vec<ObservedJob>, AdapterError> {
+            assert!(
+                !self.socket.exists(),
+                "socket must not exist before reconcile finishes"
+            );
+            self.stages.lock().expect("stages").push("enumerate");
+            Ok(Vec::new())
+        }
+
+        fn terminate(&mut self, _job_id: JobId) -> Result<RuntimeState, AdapterError> {
+            Err(AdapterError::Unavailable)
+        }
+    }
+
+    fn stage_log() -> std::sync::Arc<Mutex<Vec<&'static str>>> {
+        static STAGES: OnceLock<std::sync::Arc<Mutex<Vec<&'static str>>>> = OnceLock::new();
+        STAGES
+            .get_or_init(|| std::sync::Arc::new(Mutex::new(Vec::new())))
+            .clone()
+    }
+
+    struct Fixture {
+        root: PathBuf,
+        config: PathBuf,
+        socket: PathBuf,
+        journal: PathBuf,
+        owner: u32,
+    }
+
+    impl Fixture {
+        fn new() -> Self {
+            let id = NEXT.fetch_add(1, Ordering::Relaxed);
+            let root = std::env::temp_dir().join(format!(
+                "storecore-media-broker-service-{}-{id}",
+                std::process::id()
+            ));
+            fs::create_dir(&root).expect("root");
+            fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).expect("root mode");
+            let journal = root.join("journal");
+            let mounts = root.join("mounts");
+            fs::create_dir(&journal).expect("journal");
+            fs::create_dir(&mounts).expect("mounts");
+            fs::set_permissions(&journal, fs::Permissions::from_mode(0o700)).expect("journal mode");
+            fs::set_permissions(&mounts, fs::Permissions::from_mode(0o700)).expect("mounts mode");
+            let socket = root.join("broker.sock");
+            write_runtime(&root);
+            let config = root.join("broker.conf");
+            write_config(
+                &config,
+                &document(
+                    &socket,
+                    &journal,
+                    &mounts,
+                    principal().uid(),
+                    principal().gid(),
+                    principal().uid().saturating_add(1),
+                    principal().gid().saturating_add(1),
+                ),
+            );
+            Self {
+                root,
+                config,
+                socket,
+                journal,
+                owner: getuid().as_raw(),
+            }
+        }
+
+        fn limits() -> BudgetLimits {
+            BudgetLimits::create(8, 8, 4096, 256, 4096, 256).expect("limits")
+        }
+
+        fn ready_store(&self) -> BrokerStore {
+            let mut store =
+                BrokerStore::open(&self.journal, self.owner, Self::limits()).expect("store");
+            let mut adapter = FakeAdapter::empty();
+            let _ = reconcile(&mut store, &mut adapter, 1).expect("open");
+            store
+        }
+
+        fn seed_active(&self, target: JobState) -> JobId {
+            let mut store = self.ready_store();
+            let allocated = store
+                .allocate([0x71; 16], principal(), [0x72; 16], reservation(), 1)
+                .expect("allocate");
+            let sealed = store
+                .transition(
+                    allocated.job_id(),
+                    allocated.revision(),
+                    principal(),
+                    allocated.boot_id(),
+                    JobState::InputSealed,
+                    2,
+                )
+                .expect("seal");
+            let mut current = sealed;
+            for (offset, next) in [JobState::Starting, JobState::Running, JobState::Terminating]
+                .into_iter()
+                .enumerate()
+            {
+                if current.state() == target {
+                    break;
+                }
+                current = store
+                    .transition(
+                        current.job_id(),
+                        current.revision(),
+                        principal(),
+                        current.boot_id(),
+                        next,
+                        3 + offset as u64,
+                    )
+                    .expect("advance");
+                if current.state() == target {
+                    break;
+                }
+            }
+            assert_eq!(current.state(), target);
+            current.job_id()
+        }
+
+        fn seed_terminal(&self, phase: OutputPhase) -> JobId {
+            let mut store = self.ready_store();
+            let allocated = store
+                .allocate([0x81; 16], principal(), [0x82; 16], reservation(), 1)
+                .expect("allocate");
+            let mut current = allocated;
+            for (offset, next) in [
+                JobState::InputSealed,
+                JobState::Starting,
+                JobState::Running,
+                JobState::Terminating,
+                JobState::Terminal,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                current = store
+                    .transition(
+                        current.job_id(),
+                        current.revision(),
+                        principal(),
+                        current.boot_id(),
+                        next,
+                        2 + offset as u64,
+                    )
+                    .expect("advance");
+            }
+            if phase != OutputPhase::None {
+                current = store
+                    .advance_output_phase(
+                        current.job_id(),
+                        current.revision(),
+                        principal(),
+                        current.boot_id(),
+                        OutputPhase::Claimed,
+                        20,
+                    )
+                    .expect("claimed");
+                if phase == OutputPhase::Acked {
+                    current = store
+                        .advance_output_phase(
+                            current.job_id(),
+                            current.revision(),
+                            principal(),
+                            current.boot_id(),
+                            OutputPhase::Acked,
+                            21,
+                        )
+                        .expect("acked");
+                }
+            }
+            current.job_id()
+        }
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.root);
+        }
+    }
+
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    const JAVA_BYTES: &[u8] = b"approved java";
+    const JAR_BYTES: &[u8] = b"approved jar";
+
+    fn principal() -> Principal {
+        Principal::create(1000, 1000)
+    }
+
+    fn reservation() -> Reservation {
+        Reservation::create(100, 4, 1).expect("reservation")
+    }
+
     fn pair() -> (OwnedFd, OwnedFd) {
         socketpair(
             AddressFamily::UNIX,
@@ -499,5 +976,51 @@ mod tests {
     fn other_uid() -> u32 {
         let uid = getuid().as_raw();
         if uid <= 1 { 2 } else { uid - 1 }
+    }
+
+    #[allow(clippy::similar_names)]
+    fn document(
+        socket: &Path,
+        journal: &Path,
+        mounts: &Path,
+        backend_uid: u32,
+        backend_gid: u32,
+        worker_uid: u32,
+        worker_gid: u32,
+    ) -> String {
+        let runtime = socket.parent().expect("socket parent");
+        format!(
+            "backend_uid={backend_uid}\nbackend_gid={backend_gid}\nworker_uid={worker_uid}\nworker_gid={worker_gid}\nsocket_path={}\njournal_path={}\nmount_root={}\njobs=8\nmounts=8\nbytes=4096\ninodes=256\nquarantine_bytes=4096\nquarantine_inodes=256\njava_path={}\njava_sha256={}\njar_path={}\njar_sha256={}\n",
+            socket.display(),
+            journal.display(),
+            mounts.display(),
+            runtime.join("java").display(),
+            hex(Sha256::digest(JAVA_BYTES).into()),
+            runtime.join("app.jar").display(),
+            hex(Sha256::digest(JAR_BYTES).into()),
+        )
+    }
+
+    fn hex(bytes: [u8; 32]) -> String {
+        use std::fmt::Write as _;
+        let mut text = String::new();
+        for byte in bytes {
+            write!(text, "{byte:02x}").expect("string write");
+        }
+        text
+    }
+
+    fn write_runtime(directory: &Path) {
+        write_file(&directory.join("java"), 0o555, JAVA_BYTES);
+        write_file(&directory.join("app.jar"), 0o444, JAR_BYTES);
+    }
+
+    fn write_config(path: &Path, body: &str) {
+        write_file(path, 0o600, body.as_bytes());
+    }
+
+    fn write_file(path: &Path, mode: u32, body: &[u8]) {
+        fs::write(path, body).expect("write");
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).expect("mode");
     }
 }
