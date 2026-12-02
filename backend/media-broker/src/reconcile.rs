@@ -126,6 +126,18 @@ pub enum ReconcileError {
     Store(StoreError),
 }
 
+/// Root-configured TTL for terminal work that never received an ACK (D5).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum UnackedTtl {
+    /// Keep terminal evidence indefinitely. Safe default used by tests that
+    /// are not the D5 slice.
+    Retain,
+    /// Latch `AckLost` once `now_ms` is at least this many milliseconds after
+    /// the job's last durable update, and only when terminate/unmount is proven
+    /// (`Absent` or `Terminal`). A retained mount is never evicted.
+    ExpireAfter(u64),
+}
+
 /// Reconciles durable jobs against an exact fake/real runtime inventory.
 ///
 /// # Errors
@@ -138,6 +150,20 @@ pub fn reconcile(
     store: &mut BrokerStore,
     adapter: &mut impl RuntimeAdapter,
     now_ms: u64,
+) -> Result<ReconcileReport, ReconcileError> {
+    reconcile_with_ttl(store, adapter, now_ms, UnackedTtl::Retain)
+}
+
+/// Reconciles durable jobs and applies [`UnackedTtl`] for terminal work without ACK.
+///
+/// # Errors
+///
+/// Same closed failures as [`reconcile`].
+pub fn reconcile_with_ttl(
+    store: &mut BrokerStore,
+    adapter: &mut impl RuntimeAdapter,
+    now_ms: u64,
+    ttl: UnackedTtl,
 ) -> Result<ReconcileReport, ReconcileError> {
     store
         .require_recovery_pending()
@@ -200,7 +226,7 @@ pub fn reconcile(
         if record.state().expects_runtime() {
             reconcile_expected(store, adapter, record, observed, now_ms, &mut report)?;
         } else {
-            reconcile_non_running(store, adapter, record, observed, now_ms, &mut report)?;
+            reconcile_non_running(store, adapter, record, observed, now_ms, ttl, &mut report)?;
         }
     }
 
@@ -274,6 +300,7 @@ fn reconcile_non_running(
     record: crate::state::JobRecord,
     observed: RuntimeState,
     now_ms: u64,
+    ttl: UnackedTtl,
     report: &mut MutableReport,
 ) -> Result<(), ReconcileError> {
     if record.state() == JobState::Released {
@@ -315,6 +342,7 @@ fn reconcile_non_running(
         )
     );
     if consistent {
+        expire_unacked_if_due(store, record, observed, now_ms, ttl)?;
         return Ok(());
     }
     record_mismatch(store, report)?;
@@ -328,6 +356,30 @@ fn reconcile_non_running(
         report.transitioned += 1;
     }
     Ok(())
+}
+
+fn expire_unacked_if_due(
+    store: &mut BrokerStore,
+    record: crate::state::JobRecord,
+    observed: RuntimeState,
+    now_ms: u64,
+    ttl: UnackedTtl,
+) -> Result<(), ReconcileError> {
+    let UnackedTtl::ExpireAfter(ttl_ms) = ttl else {
+        return Ok(());
+    };
+    if record.state() != JobState::Terminal || record.output_phase() == OutputPhase::Acked {
+        return Ok(());
+    }
+    if !matches!(observed, RuntimeState::Absent | RuntimeState::Terminal) {
+        return Ok(());
+    }
+    if now_ms.saturating_sub(record.updated_at_ms()) < ttl_ms {
+        return Ok(());
+    }
+    store
+        .persist_intervention(DurableBlockReason::AckLost)
+        .map_err(ReconcileError::Store)
 }
 
 fn resume_cleanup(
@@ -510,7 +562,7 @@ mod tests {
     use super::*;
     use crate::budget::BudgetLimits;
     use crate::state::{JobRecord, OutputPhase, Principal, Reservation};
-    use crate::store::{AdmissionStatus, BrokerStore};
+    use crate::store::{AdmissionBlock, AdmissionStatus, BrokerStore};
 
     static NEXT_FIXTURE: AtomicU64 = AtomicU64::new(1);
 
@@ -1064,6 +1116,101 @@ mod tests {
             assert_eq!(store.record(terminal.job_id()), Ok(terminal));
             assert_eq!(store.usage().jobs(), 1);
         }
+    }
+
+    #[test]
+    fn unacked_ttl_latches_ack_lost_when_terminate_is_proven() {
+        for (phase, job) in [
+            (OutputPhase::None, [0x41; 16]),
+            (OutputPhase::Claimed, [0x42; 16]),
+        ] {
+            for observed in [RuntimeState::Absent, RuntimeState::Terminal] {
+                let fixture = Fixture::new();
+                let mut active = fixture.ready_store();
+                let terminal = terminal_job(&mut active, job, phase);
+                let usage = active.usage();
+                drop(active);
+                let mut store = fixture.pending_store();
+                let mut adapter = FakeAdapter::with(terminal.job_id(), observed);
+                let report =
+                    reconcile_with_ttl(&mut store, &mut adapter, 100, UnackedTtl::ExpireAfter(1))
+                        .expect("ttl");
+                assert_eq!(
+                    report.status(),
+                    ReconcileStatus::AdmissionBlocked,
+                    "{phase:?} {observed:?}"
+                );
+                assert_eq!(adapter.cleanup_calls, Vec::new(), "{phase:?} {observed:?}");
+                assert_eq!(
+                    store.record(terminal.job_id()),
+                    Ok(terminal),
+                    "{phase:?} {observed:?}"
+                );
+                assert_eq!(store.usage(), usage, "{phase:?} {observed:?}");
+                assert_eq!(
+                    store.admission_status(),
+                    AdmissionStatus::Blocked(AdmissionBlock::AckLost),
+                    "{phase:?} {observed:?}"
+                );
+                assert_eq!(
+                    store.durable_block(),
+                    Some(DurableBlockReason::AckLost),
+                    "{phase:?} {observed:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn unacked_ttl_does_not_evict_a_retained_mount() {
+        let fixture = Fixture::new();
+        let mut active = fixture.ready_store();
+        let terminal = terminal_job(&mut active, [0x43; 16], OutputPhase::None);
+        drop(active);
+        let mut store = fixture.pending_store();
+        let mut adapter = FakeAdapter::with(terminal.job_id(), RuntimeState::Retained);
+        let report = reconcile_with_ttl(&mut store, &mut adapter, 100, UnackedTtl::ExpireAfter(1))
+            .expect("ttl");
+        assert_eq!(report.status(), ReconcileStatus::Clean);
+        assert_eq!(adapter.cleanup_calls, Vec::new());
+        assert_eq!(store.record(terminal.job_id()), Ok(terminal));
+        assert_eq!(store.admission_status(), AdmissionStatus::Open);
+        assert_eq!(store.durable_block(), None);
+    }
+
+    #[test]
+    fn unacked_ttl_does_not_latch_before_the_deadline() {
+        let fixture = Fixture::new();
+        let mut active = fixture.ready_store();
+        let terminal = terminal_job(&mut active, [0x44; 16], OutputPhase::None);
+        drop(active);
+        let mut store = fixture.pending_store();
+        let mut adapter = FakeAdapter::with(terminal.job_id(), RuntimeState::Absent);
+        let report = reconcile_with_ttl(&mut store, &mut adapter, 9, UnackedTtl::ExpireAfter(100))
+            .expect("ttl");
+        assert_eq!(report.status(), ReconcileStatus::Clean);
+        assert_eq!(store.record(terminal.job_id()), Ok(terminal));
+        assert_eq!(store.admission_status(), AdmissionStatus::Open);
+    }
+
+    #[test]
+    fn unacked_ttl_does_not_release_or_latch_an_acked_job() {
+        let fixture = Fixture::new();
+        let mut active = fixture.ready_store();
+        let terminal = terminal_job(&mut active, [0x45; 16], OutputPhase::Acked);
+        drop(active);
+        let mut store = fixture.pending_store();
+        let mut adapter = FakeAdapter::with(terminal.job_id(), RuntimeState::Absent)
+            .cleaning(terminal.job_id(), Ok(RuntimeState::Absent));
+        let report = reconcile_with_ttl(&mut store, &mut adapter, 100, UnackedTtl::ExpireAfter(1))
+            .expect("acked");
+        assert_eq!(report.status(), ReconcileStatus::Clean);
+        assert_eq!(
+            store.record(terminal.job_id()).expect("record").state(),
+            JobState::Released
+        );
+        assert_eq!(store.admission_status(), AdmissionStatus::Open);
+        assert_eq!(store.durable_block(), None);
     }
 
     #[test]

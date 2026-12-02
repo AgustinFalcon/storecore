@@ -34,7 +34,7 @@ use crate::output::{OutputBroker, RootCopyStore};
 use crate::protocol::{
     BrokerOperation, BrokerRequest, BrokerResponse, BrokerResult, REQUEST_LENGTH,
 };
-use crate::reconcile::reconcile;
+use crate::reconcile::{UnackedTtl, reconcile_with_ttl};
 use crate::state::{BootId, Principal};
 use crate::store::BrokerStore;
 use crate::transport::{TransportError, send_response};
@@ -153,7 +153,13 @@ fn prepare(path: &Path) -> Result<Running, ServeError> {
         config.runtime().clone(),
     )
     .map_err(|_| ServeError::Unavailable)?;
-    reconcile(&mut store, &mut adapter, wall_clock_ms()).map_err(|_| ServeError::Unavailable)?;
+    reconcile_with_ttl(
+        &mut store,
+        &mut adapter,
+        wall_clock_ms(),
+        UnackedTtl::ExpireAfter(config.unacked_ttl_ms()),
+    )
+    .map_err(|_| ServeError::Unavailable)?;
     let systemd = ZbusSystemd::connect_system().map_err(|_| ServeError::Unavailable)?;
     let daemon = BrokerDaemon::new(
         store,
@@ -236,7 +242,13 @@ fn boot_with(
         DaemonConfig::open_with_owner(path, expected_owner).map_err(|_| ServeError::Unavailable)?;
     let mut store = BrokerStore::open(config.journal_path(), expected_owner, config.limits())
         .map_err(|_| ServeError::Unavailable)?;
-    reconcile(&mut store, adapter, now_ms).map_err(|_| ServeError::Unavailable)?;
+    reconcile_with_ttl(
+        &mut store,
+        adapter,
+        now_ms,
+        UnackedTtl::ExpireAfter(config.unacked_ttl_ms()),
+    )
+    .map_err(|_| ServeError::Unavailable)?;
     let _ = config;
     Ok(Booted { store })
 }
@@ -535,6 +547,43 @@ mod tests {
             JobState::Terminal
         );
         assert_eq!(second.store.durable_block(), None);
+    }
+
+    #[test]
+    fn boot_latches_ack_lost_when_unacked_ttl_elapses_and_units_are_absent() {
+        let fixture = Fixture::new();
+        fixture.set_unacked_ttl(1);
+        let terminal = fixture.seed_terminal(OutputPhase::None);
+        let mut adapter = FakeAdapter::with(terminal, RuntimeState::Absent);
+        let booted = boot_with(&fixture.config, fixture.owner, &mut adapter, 100).expect("boot");
+        assert_eq!(
+            booted.store.admission_status(),
+            AdmissionStatus::Blocked(AdmissionBlock::AckLost)
+        );
+        assert_eq!(
+            booted.store.durable_block(),
+            Some(crate::journal::DurableBlockReason::AckLost)
+        );
+        assert_eq!(
+            booted.store.record(terminal).expect("record").state(),
+            JobState::Terminal
+        );
+        assert_eq!(booted.store.usage().jobs(), 1);
+    }
+
+    #[test]
+    fn boot_does_not_evict_retained_unacked_work_past_ttl() {
+        let fixture = Fixture::new();
+        fixture.set_unacked_ttl(1);
+        let terminal = fixture.seed_terminal(OutputPhase::None);
+        let mut adapter = FakeAdapter::with(terminal, RuntimeState::Retained);
+        let booted = boot_with(&fixture.config, fixture.owner, &mut adapter, 100).expect("boot");
+        assert_eq!(booted.store.admission_status(), AdmissionStatus::Open);
+        assert_eq!(booted.store.durable_block(), None);
+        assert_eq!(
+            booted.store.record(terminal).expect("record").state(),
+            JobState::Terminal
+        );
     }
 
     #[test]
@@ -1177,6 +1226,16 @@ mod tests {
             }
             current.job_id()
         }
+
+        fn set_unacked_ttl(&self, ttl_ms: u64) {
+            let text = fs::read_to_string(&self.config).expect("read").replacen(
+                "unacked_ttl_ms=86400000",
+                &format!("unacked_ttl_ms={ttl_ms}"),
+                1,
+            );
+            fs::remove_file(&self.config).expect("remove");
+            write_config(&self.config, &text);
+        }
     }
 
     impl Drop for Fixture {
@@ -1258,7 +1317,7 @@ mod tests {
     ) -> String {
         let runtime = socket.parent().expect("socket parent");
         format!(
-            "backend_uid={backend_uid}\nbackend_gid={backend_gid}\nworker_uid={worker_uid}\nworker_gid={worker_gid}\nsocket_path={}\njournal_path={}\nmount_root={}\njobs=8\nmounts=8\nbytes=4096\ninodes=256\nquarantine_bytes=4096\nquarantine_inodes=256\njava_path={}\njava_sha256={}\njar_path={}\njar_sha256={}\n",
+            "backend_uid={backend_uid}\nbackend_gid={backend_gid}\nworker_uid={worker_uid}\nworker_gid={worker_gid}\nsocket_path={}\njournal_path={}\nmount_root={}\njobs=8\nmounts=8\nbytes=4096\ninodes=256\nquarantine_bytes=4096\nquarantine_inodes=256\njava_path={}\njava_sha256={}\njar_path={}\njar_sha256={}\nunacked_ttl_ms=86400000\n",
             socket.display(),
             journal.display(),
             mounts.display(),
