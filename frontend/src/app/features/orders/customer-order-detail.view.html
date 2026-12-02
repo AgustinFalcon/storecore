@@ -1,11 +1,21 @@
 <section class="sc-page sc-order-detail" aria-labelledby="order-detail-title">
-  <p class="sc-pdp__crumb"><a routerLink="/customer/orders">Volver a órdenes</a></p>
+  <p class="sc-pdp__crumb"><a routerLink="/customer/orders">Volver a mis pedidos</a></p>
   @if (authority !== Authority.Ready) {
     <h1 id="order-detail-title">Detalle del pedido</h1>
     <p class="sc-callout" role="status">{{ authority.label }}</p>
   } @else {
+  <header class="sc-page-head">
+    <p class="sc-kicker">Mis pedidos</p>
+    <h1 id="order-detail-title">{{ identity.detailTitle(order) }}</h1>
+    @if (phase === Phase.Loaded && order) {
+      <p>
+        <span class="sc-badge">orden {{ order.orderStatus.label }}</span>
+        <span class="sc-badge sc-badge--info">pago {{ order.payment.value?.label ?? order.payment.state.label }}</span>
+        <span class="sc-badge">entrega {{ order.shipmentStatus.label }}</span>
+      </p>
+    }
+  </header>
   @if (phase === Phase.Idle) {
-    <h1 id="order-detail-title">Detalle del pedido</h1>
     <p class="sc-callout" role="status">{{ phase.label }}</p>
     <button type="button" class="sc-btn sc-btn--secondary" (click)="retry.emit()">Consultar pedido</button>
   }
@@ -13,19 +23,10 @@
     [loading]="loading"
     [error]="error"
     [empty]="phase === Phase.Loaded && order === null"
-    emptyText="Orden no disponible para este customer."
+    emptyText="No encontramos este pedido en tu cuenta."
     (retry)="retry.emit()"
   />
-  @if (order) {
-    <header class="sc-page-head">
-      <p class="sc-kicker">Snapshot</p>
-      <h1 id="order-detail-title">Orden {{ order.id }}</h1>
-      <p>
-        <span class="sc-badge">orden {{ order.orderStatus.label }}</span>
-        <span class="sc-badge sc-badge--info">pago {{ order.payment.value?.label ?? order.payment.state.label }}</span>
-        <span class="sc-badge sc-badge--warn">entrega {{ order.shipmentStatus.label }}</span>
-      </p>
-    </header>
+  @if (phase === Phase.Loaded && order) {
     <sc-order-facts [order]="order" />
     <div class="sc-workbench">
       <div class="sc-table-wrap" tabindex="0" role="region" aria-label="Artículos de la orden">
@@ -58,9 +59,9 @@
       </div>
       <aside class="sc-summary">
         <h2>Entrega</h2>
-        @if (order.deliveryDecision?.showsTracking) { <p class="sc-price__meta">Tracking {{ order.tracking || 'No disponible' }}</p> }
+        @if (order.deliveryDecision?.showsTracking) { <p class="sc-price__meta">Código de seguimiento {{ order.tracking || 'No disponible' }}</p> }
         <p class="sc-price sc-price--hero"><span class="sc-price__kind">Total del pedido</span> {{ order.total | commercialAmount:order.currency }}</p>
-        <p class="sc-callout">Lectura solamente. Esta orden no se edita desde acá.</p>
+        <p class="sc-callout">Estos son los datos registrados al momento de tu compra.</p>
       </aside>
     </div>
   }

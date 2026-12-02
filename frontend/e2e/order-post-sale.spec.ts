@@ -33,30 +33,37 @@ async function mockSession(page: Page, realm: 'customer' | 'user', reads: URL[],
       if (!path.includes('/' + realm + '/orders')) return route.fulfill({ status: 403, json: {} });
       if (path.endsWith('/101')) return route.fulfill({ json: envelope(detail) });
       const second = url.searchParams.get('page') === '1';
-      const item = second ? { ...detail, id: '102', orderStatus: 'UNKNOWN', paymentStatus: 'UNKNOWN', payment: { state: 'UNAVAILABLE', value: null, reason: 'SOURCE_CONTRADICTORY' } } : detail;
+      const item = second ? { ...detail, id: '102', orderNumber: 'ORD-102', orderStatus: 'UNKNOWN', paymentStatus: 'UNKNOWN', payment: { state: 'UNAVAILABLE', value: null, reason: 'SOURCE_CONTRADICTORY' } } : detail;
       return route.fulfill({ json: envelope({ items: [item], page: second ? 1 : 0, size: 25, total: 26, truncated: !second }) });
     }
     return route.fulfill({ status: path.endsWith('/me') ? 401 : 503, json: {} });
   });
 }
 
-for (const width of [390, 768, 1440]) {
+for (const width of [320, 390, 768, 1440]) {
   test(`customer order paging, safe post-sale facts and accessibility at ${width}`, async ({ page }) => {
     await page.setViewportSize({ width, height: 1000 });
     const reads: URL[] = []; const methods: string[] = [];
     await mockSession(page, 'customer', reads, methods);
     await page.goto('/customer/orders');
-    await expect(page.getByRole('link', { name: '101', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Mis pedidos', exact: true })).toBeVisible();
+    const orderLink = page.getByRole('link', { name: `Pedido ${detail.orderNumber}`, exact: true });
+    await expect(orderLink).toBeVisible();
+    await expect(orderLink).toHaveAttribute('href', '/customer/orders/101');
+    await expect(page.getByRole('link', { name: detail.id, exact: true })).toHaveCount(0);
     await page.getByRole('button', { name: 'Siguiente', exact: true }).click();
-    await expect(page.getByRole('link', { name: '102', exact: true })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Pedido ORD-102', exact: true })).toBeVisible();
     expect(reads.at(-1)?.searchParams.get('page')).toBe('1');
     await expect(page.getByText('pago ' + OrderFactState.Unavailable.label, { exact: true })).toBeVisible();
     await page.getByRole('combobox', { name: 'Estado de orden', exact: true }).selectOption({ label: OrderStatus.Paid.label });
-    await expect(page.getByRole('link', { name: '101', exact: true })).toBeVisible();
+    await expect(orderLink).toBeVisible();
     expect(reads.at(-1)?.searchParams.get('orderStatus')).toBe(OrderStatus.Paid.wire);
     expect(reads.at(-1)?.searchParams.get('page')).toBe('0');
-    await page.getByRole('link', { name: '101', exact: true }).click();
-    await expect(page.getByRole('heading', { name: 'Orden 101', exact: true })).toBeVisible();
+    await orderLink.focus();
+    await expect(orderLink).toBeFocused();
+    await orderLink.press('Enter');
+    await expect(page).toHaveURL(/\/customer\/orders\/101$/);
+    await expect(page.getByRole('heading', { name: 'Pedido ORD-101', exact: true })).toBeVisible();
     await expect(page.getByText(ReturnEligibility.Eligible.label, { exact: true })).toBeVisible();
     await expect(page.getByText('Calle 123', { exact: true })).toBeVisible();
     await expect(page.locator('body')).not.toContainText('INTERNAL-SECRET');
@@ -68,8 +75,155 @@ for (const width of [390, 768, 1440]) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     const results = await new AxeBuilder({ page }).analyze();
     expect(results.violations.filter((item) => item.impact === 'serious' || item.impact === 'critical')).toEqual([]);
+    await page.getByRole('link', { name: 'Volver a mis pedidos', exact: true }).click();
+    await expect(page).toHaveURL(/\/customer\/orders$/);
+    await expect(orderLink).toBeVisible();
   });
 }
+
+test('missing public number preserves a generic buyer identity through list, detail and back', async ({ page }) => {
+  const reads: URL[] = []; const methods: string[] = [];
+  await mockSession(page, 'customer', reads, methods);
+  const order = { ...detail, id: 'technical-secret-87', orderNumber: null };
+  await page.route('**/api/v1/customer/orders**', route => {
+    reads.push(new URL(route.request().url())); methods.push(route.request().method());
+    return route.fulfill({ json: envelope(route.request().url().endsWith('/technical-secret-87') ? order :
+      { items: [order], page: 0, size: 25, total: 1, truncated: false }) });
+  });
+  await page.goto('/customer/orders');
+  const link = page.getByRole('link', { name: 'Ver detalle del pedido', exact: true });
+  await expect(link).toHaveAttribute('href', '/customer/orders/technical-secret-87');
+  await expect(page.locator('body')).not.toContainText(order.id);
+  await link.focus();
+  await link.press('Enter');
+  await expect(page.getByRole('heading', { name: 'Detalle del pedido', exact: true })).toBeVisible();
+  await expect(page.locator('body')).not.toContainText(order.id);
+  await page.getByRole('link', { name: 'Volver a mis pedidos', exact: true }).click();
+  await expect(link).toBeVisible();
+  expect(methods.every(method => method === 'GET')).toBe(true);
+});
+
+for (const width of [320, 390, 768, 1440]) {
+  test(`long public order identity and historical facts remain readable at ${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 1000 });
+    const reads: URL[] = []; const methods: string[] = [];
+    await mockSession(page, 'customer', reads, methods);
+    const order = { ...detail, orderNumber: 'SC-' + '481'.repeat(25),
+      createdAt: '2026-11-08T02:30:00Z', updatedAt: '2026-11-08T03:30:00+01:00',
+      lines: [{ ...detail.lines[0], name: 'Descripción histórica extensa del producto comprado '.repeat(5) + 'MODEL'.repeat(50) }] };
+    await page.route('**/api/v1/customer/orders**', route => {
+      methods.push(route.request().method());
+      return route.fulfill({ json: envelope(route.request().url().endsWith('/101') ? order :
+        { items: [order], page: 0, size: 25, total: 1, truncated: false }) });
+    });
+    await page.goto('/customer/orders');
+    const link = page.getByRole('link', { name: `Pedido ${order.orderNumber}`, exact: true });
+    await expect(link).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    const listAxe = await new AxeBuilder({ page }).analyze();
+    expect(listAxe.violations.filter(item => item.impact === 'serious' || item.impact === 'critical')).toEqual([]);
+    for (let tab = 0; tab < 30 && !(await link.evaluate(node => node === document.activeElement)); tab++) {
+      await page.keyboard.press('Tab');
+    }
+    await expect(link).toBeFocused();
+    await link.press('Enter');
+    await expect(page.getByRole('heading', { name: `Pedido ${order.orderNumber}`, exact: true })).toBeVisible();
+    await expect(page.getByText(/Hora de Argentina/).first()).toBeVisible();
+    await page.getByRole('region', { name: 'Artículos de la orden', exact: true }).focus();
+    await expect(page.getByRole('region', { name: 'Artículos de la orden', exact: true })).toBeFocused();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    const axe = await new AxeBuilder({ page }).analyze();
+    expect(axe.violations.filter(item => item.impact === 'serious' || item.impact === 'critical')).toEqual([]);
+    expect(methods.every(method => method === 'GET')).toBe(true);
+  });
+}
+
+test('detail retains its generic accessible heading during loading, failure and absent data', async ({ page }) => {
+  await mockSession(page, 'customer', [], []);
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/api/v1/customer/orders/101', async route => {
+    await pending;
+    await route.fulfill({ status: 503, json: {} });
+  });
+  await page.goto('/customer/orders/101');
+  const heading = page.getByRole('heading', { name: 'Detalle del pedido', exact: true });
+  await expect(heading).toBeVisible();
+  await expect(page.locator('h1')).toHaveCount(1);
+  release();
+  await expect(page.getByRole('button', { name: /Reintentar/i })).toBeVisible();
+  await expect(heading).toBeVisible();
+  await page.route('**/api/v1/customer/orders/101', route => route.fulfill({ status: 404, json: {} }));
+  await page.reload();
+  await expect(heading).toBeVisible();
+  await expect(page.locator('section[aria-labelledby="order-detail-title"]')).toBeVisible();
+});
+
+test('buyer empty results distinguish filters, account and later pages without masking errors', async ({ page }) => {
+  await mockSession(page, 'customer', [], []);
+  await page.route('**/api/v1/customer/orders?*', route => {
+    const query = new URL(route.request().url()).searchParams;
+    const later = query.get('page') === '1';
+    return route.fulfill({ json: envelope({ items: later || query.has('orderStatus') ? [] : [detail],
+      page: later ? 1 : 0, size: 25, total: later ? 25 : query.has('orderStatus') ? 0 : 26,
+      truncated: !later && !query.has('orderStatus') }) });
+  });
+  await page.goto('/customer/orders');
+  await page.getByRole('button', { name: 'Siguiente', exact: true }).click();
+  await expect(page.getByText('No hay pedidos en esta página. Volvé a la anterior.', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Anterior', exact: true })).toBeEnabled();
+  await page.getByRole('combobox', { name: 'Estado de orden', exact: true }).selectOption({ label: OrderStatus.Paid.label });
+  await expect(page.getByText('No encontramos pedidos con esos filtros.', { exact: true })).toBeVisible();
+  await page.route('**/api/v1/customer/orders**', route => route.fulfill({ json: envelope({ items: [], page: 0, size: 25, total: 0, truncated: false }) }));
+  await page.reload();
+  await expect(page.getByText('Todavía no tenés pedidos.', { exact: true })).toBeVisible();
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/api/v1/customer/orders**', async route => {
+    await pending;
+    await route.fulfill({ status: 503, json: {} });
+  });
+  await page.reload();
+  await expect(page.getByRole('region', { name: 'Mis pedidos', exact: true }).locator('.status--loading')).toBeVisible();
+  await expect(page.getByText('Todavía no tenés pedidos.', { exact: true })).toHaveCount(0);
+  release();
+  await expect(page.getByRole('button', { name: /Reintentar/i })).toBeVisible();
+  await expect(page.getByText('Todavía no tenés pedidos.', { exact: true })).toHaveCount(0);
+});
+
+test('buyer loading and failed refresh hide stale results and retain disabled pagination', async ({ page }) => {
+  await mockSession(page, 'customer', [], []);
+  await page.goto('/customer/orders');
+  const region = page.getByRole('region', { name: 'Mis pedidos', exact: true });
+  const pagination = region.getByRole('navigation', { name: 'Páginas de órdenes', exact: true });
+  const count = region.getByText('Página 1 · 26 órdenes', { exact: true });
+  const truncated = region.getByText('Se muestran los resultados de esta página. Hay más órdenes.', { exact: true });
+  await expect(pagination).toBeVisible();
+  await expect(count).toBeVisible();
+  await expect(truncated).toBeVisible();
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/api/v1/customer/orders**', async route => {
+    await pending;
+    await route.fulfill({ status: 503, json: {} });
+  });
+  await region.getByRole('combobox', { name: 'Estado de orden', exact: true }).selectOption({ label: OrderStatus.Paid.label });
+  await expect(region.locator('.status--loading')).toBeVisible();
+  await expect(pagination).toBeVisible();
+  await expect(pagination.getByRole('button', { name: 'Anterior', exact: true })).toHaveAttribute('aria-disabled', 'true');
+  await expect(pagination.getByRole('button', { name: 'Siguiente', exact: true })).toHaveAttribute('aria-disabled', 'true');
+  await expect(count).toHaveCount(0);
+  await expect(truncated).toHaveCount(0);
+  await expect(region.getByText(/Página \d+ · \d+ órdenes/)).toHaveCount(0);
+  release();
+  await expect(region.getByRole('button', { name: /Reintentar/i })).toBeVisible();
+  await expect(pagination).toBeVisible();
+  await expect(pagination.getByRole('button', { name: 'Anterior', exact: true })).toHaveAttribute('aria-disabled', 'true');
+  await expect(pagination.getByRole('button', { name: 'Siguiente', exact: true })).toHaveAttribute('aria-disabled', 'true');
+  await expect(count).toHaveCount(0);
+  await expect(truncated).toHaveCount(0);
+  await expect(region.getByText(/Página \d+ · \d+ órdenes/)).toHaveCount(0);
+});
 
 test('operator order pages use USER reads and preserve safe detail projection', async ({ page }) => {
   const reads: URL[] = []; const methods: string[] = [];

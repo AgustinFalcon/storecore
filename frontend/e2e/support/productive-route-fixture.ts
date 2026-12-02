@@ -18,7 +18,7 @@ const product = {
 };
 
 const order = {
-  id: 'ROUTE-ORDER-1', orderNumber: 'ROUTE-ORDER-1', createdAt: '2026-11-14T10:00:00Z', updatedAt: '2026-11-14T11:00:00Z',
+  id: 'ROUTE-ORDER-1', orderNumber: 'SC-481', createdAt: '2026-11-14T10:00:00Z', updatedAt: '2026-11-14T11:00:00Z',
   orderStatus: 'PAID', paymentStatus: 'APPROVED', shipmentStatus: 'PREPARING', tracking: null,
   rmaStatus: 'NONE', fulfillmentEligibility: 'ELIGIBLE', shipmentAction: 'SHIPPED', rmaAction: null,
   currency: 'ARS', subtotal: 112500, shippingCost: 0, total: 112500,

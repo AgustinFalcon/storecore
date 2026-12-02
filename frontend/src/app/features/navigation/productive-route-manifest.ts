@@ -88,8 +88,8 @@ export const productiveHttpRouteBindings: readonly ProductiveRouteAcceptance[] =
   httpBinding('customer/profile', '/customer/profile', 'Perfil customer', 'input[name="profileEmail"]'),
   httpBinding('customer/addresses', '/customer/addresses', 'Direcciones', 'text=Calle de ruta'),
   httpBinding('customer/favorites', '/customer/favorites', 'Tus favoritos', 'text=ROUTE-SKU-1'),
-  httpBinding('customer/orders', '/customer/orders', 'Mis órdenes', 'text=ROUTE-ORDER-1'),
-  httpBinding('customer/orders/:id', '/customer/orders/ROUTE-ORDER-1', 'Orden ROUTE-ORDER-1', 'text=Taladro de ruta'),
+  httpBinding('customer/orders', '/customer/orders', 'Mis pedidos', 'text=SC-481'),
+  httpBinding('customer/orders/:id', '/customer/orders/ROUTE-ORDER-1', 'Pedido SC-481', 'text=Taladro de ruta'),
   httpBinding('user/account', '/user/account', 'Mi cuenta', '#account-title'),
   httpBinding('user/home', '/user/home', 'Resumen operativo', 'text=Taladro de ruta'),
   httpBinding('user/settings', '/user/settings', 'Apariencia', '#branding-name'),
@@ -126,7 +126,7 @@ export const productiveRedirectManifest = new Map<string, string>([
 export const productiveWildcardManifest = ['**', 'customer/**', 'user/**'] as const;
 
 /** Each real binding is resolved from a validated receipt, never the HTTP fixture. */
-export function bindProductiveRealRoutes(receipt: RealRouteReceipt): readonly ProductiveRouteAcceptance[] {
+export function bindProductiveRealRoutes(receipt: RealRouteReceipt, publicOrderNumber: string | null = null): readonly ProductiveRouteAcceptance[] {
   if (!(receipt instanceof RealRouteReceipt) || receipt.pendingOrderId === null) throw new Error('Real matrix requires a validated pending order');
   if (!receipt.notification) throw new Error('Real matrix requires a persisted notification receipt');
   if (!receipt.commercialCalendar) throw new Error('Real matrix requires a persisted calendar event receipt');
@@ -159,8 +159,8 @@ export function bindProductiveRealRoutes(receipt: RealRouteReceipt): readonly Pr
     real('customer/profile', '/customer/profile', 'Perfil customer', 'input[name="profileEmail"]'),
     real('customer/addresses', '/customer/addresses', 'Direcciones', `text=${receipt.addressStreet}`),
     real('customer/favorites', '/customer/favorites', 'Tus favoritos', '.sc-favorite-card'),
-    real('customer/orders', '/customer/orders', 'Mis órdenes', textSelector(orderId)),
-    real('customer/orders/:id', `/customer/orders/${encodeURIComponent(orderId)}`, `Orden ${orderId}`, textSelector(product.name)),
+    real('customer/orders', '/customer/orders', 'Mis pedidos', `a[href="/customer/orders/${encodeURIComponent(orderId)}"]`),
+    real('customer/orders/:id', `/customer/orders/${encodeURIComponent(orderId)}`, publicOrderNumber ? `Pedido ${publicOrderNumber}` : 'Detalle del pedido', textSelector(product.name)),
     real('user/account', '/user/account', 'Mi cuenta', '#account-title'),
     real('user/home', '/user/home', 'Resumen operativo', '[aria-label="Indicadores del período"]'),
     real('user/settings', '/user/settings', 'Apariencia', '#branding-name'),

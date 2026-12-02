@@ -15,7 +15,7 @@ import { CapabilityModuleId } from '../src/app/domain/user/capability-module-id'
 import { CapabilityModuleState } from '../src/app/domain/user/capability-module-state';
 import { PolicyStatus, PolicyTransition } from '../src/app/domain/user/channel-pricing';
 import { UserRole } from '../src/app/domain/user/user-role';
-import { mapAdminOrder, mapCart, mapCapabilities, mapProductDetail, mapProductSummaries } from '../src/app/data/mappers/http-mappers';
+import { mapAdminOrder, mapCustomerOrder, mapCart, mapCapabilities, mapProductDetail, mapProductSummaries } from '../src/app/data/mappers/http-mappers';
 import { mapPricePolicy } from '../src/app/data/user/channel-pricing.mapper';
 import { mapHomeComposition } from '../src/app/data/content/home-composition.mapper';
 import { ApiErrorCode } from '../src/app/core/api/api-error-code';
@@ -294,8 +294,12 @@ test('PRM action: cart checkout preserves authoritative revisions and rejects fo
     await page.reload();
     expect(await body(page, `customer/orders/${id}`)).toEqual(persisted);
     await page.goto('/customer/orders');
-    await expect(page.getByRole('link', { name: id, exact: true })).toBeVisible();
-    await page.getByRole('link', { name: id, exact: true }).click();
+    const order = mapCustomerOrder(persisted);
+    const link = page.getByRole('link', { name: order.orderNumber ? `Pedido ${order.orderNumber}` : 'Ver detalle del pedido', exact: true })
+      .and(page.locator(`a[href="/customer/orders/${id}"]`));
+    await expect(link).toBeVisible();
+    await link.click();
+    await expect(page.getByRole('heading', { name: order.orderNumber ? `Pedido ${order.orderNumber}` : 'Detalle del pedido', exact: true })).toBeVisible();
     await expect(page).toHaveURL(new RegExp(`/customer/orders/${id}$`));
     expect((await stranger.page.request.get(`/api/v1/customer/orders/${id}`)).status()).toBe(404);
     expect(await body(stranger.page, 'customer/orders')).toMatchObject({ items: [] });

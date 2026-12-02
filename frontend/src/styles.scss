@@ -602,6 +602,21 @@ pre {
   align-items: center;
 }
 
+.sc-order-list,
+.sc-order-card,
+.sc-order-detail,
+.sc-order-detail .sc-page-head,
+.sc-order-card a,
+.sc-order-detail h1 {
+  min-width: 0;
+}
+
+.sc-order-card a,
+.sc-order-card__lines li,
+.sc-order-detail h1 {
+  overflow-wrap: anywhere;
+}
+
 .sc-order-card__lines {
   gap: var(--sc-space-2);
   color: var(--sc-color-muted-ink);

@@ -9,7 +9,7 @@ import { VerificationOutcome } from '../src/app/domain/access/email-verification
 import { SurfaceIdentity } from '../src/app/domain/navigation/surface-identity';
 import { ReturnDestination } from '../src/app/domain/access/return-destination';
 import { readApiBody } from '../src/app/core/api/base-response';
-import { mapUserSession } from '../src/app/data/mappers/http-mappers';
+import { mapCustomerOrder, mapUserSession } from '../src/app/data/mappers/http-mappers';
 import { UserRole } from '../src/app/domain/user/user-role';
 import { bindProductiveRealRoutes, productiveRouteDefinitions, RouteActor, RouteEvidenceMode, RouteGateResult, type ProductiveRouteAcceptance } from '../src/app/features/navigation/productive-route-manifest';
 import { RealRouteReceipt } from '../src/app/features/navigation/real-fixture-receipt';
@@ -25,8 +25,6 @@ let bindings: readonly ProductiveRouteAcceptance[];
 // once so worker restarts cannot consume the real five-attempt/15-minute budget.
 test.beforeAll(async ({ browser }) => {
   receipt = RealRouteReceipt.fromWire(JSON.parse(readFileSync(resolve('psd-real-results/fixture-receipt.json'), 'utf8')));
-  bindings = bindProductiveRealRoutes(receipt);
-  expect(bindings).toHaveLength(37);
   for (const actor of [RouteActor.Anonymous, RouteActor.Customer, RouteActor.Admin, RouteActor.Operator]) {
     const authDir = process.env['STORECORE_PSD_AUTH_DIR'];
     if (!authDir) throw new Error('Missing ephemeral route auth directory');
@@ -56,6 +54,14 @@ test.beforeAll(async ({ browser }) => {
       expect(cookies.some(cookie => cookie.name === `__Host-storecore-${other}`)).toBe(false);
     } finally { await page.close(); }
   }
+  const customerContext = contexts.get(RouteActor.Customer);
+  if (!customerContext) throw new Error('Missing authorized customer context');
+  const response = await customerContext.request.get(`/api/v1/customer/orders/${receipt.pendingOrderId}`);
+  expect(response.status()).toBe(200);
+  const order = mapCustomerOrder(readApiBody(await response.json()));
+  expect(order.id).toBe(receipt.pendingOrderId);
+  bindings = bindProductiveRealRoutes(receipt, order.orderNumber);
+  expect(bindings).toHaveLength(37);
 });
 
 test.afterAll(async () => {

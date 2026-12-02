@@ -5,6 +5,7 @@ import { CustomerOrder } from '../../domain/order/order.entity';
 import { CustomerOrderReadAuthority, CustomerOrderReadPhase } from '../../domain/order/customer-order-read-state';
 import { FeatureStatusComponent } from '../../shared/feature-status.component';
 import { OrderFactsComponent } from './order-facts.component';
+import { CustomerOrderIdentity } from './customer-order-identity';
 
 @Component({
   selector: 'sc-customer-order-detail-view',
@@ -18,6 +19,7 @@ export class CustomerOrderDetailViewComponent {
   @Input() phase = CustomerOrderReadPhase.Idle;
   readonly Authority = CustomerOrderReadAuthority;
   readonly Phase = CustomerOrderReadPhase;
+  readonly identity = CustomerOrderIdentity;
   @Input() order: CustomerOrder | null = null;
   @Input() loading = false;
   @Input() error = '';

@@ -23,11 +23,12 @@ import { CustomerOrderReadPhase } from '../../domain/order/customer-order-read-s
         @for (state of shipmentStates; track state.wire) { <option [ngValue]="state">{{ state.label }}</option> }
       </select></label>
       <nav aria-label="Páginas de órdenes">
-        <button type="button" [disabled]="!phase.hasResponse || loading || query.page === 0" (click)="navigate(query.page - 1)">Anterior</button>
-        <span>@if (phase.hasResponse) { Página {{ query.page + 1 }} · {{ total }} órdenes } @else { {{ phase.label }} }</span>
-        <button type="button" [disabled]="!phase.hasResponse || loading || (query.page + 1) * query.size >= total" (click)="navigate(query.page + 1)">Siguiente</button>
+        <button type="button" class="sc-btn" [attr.aria-disabled]="!canPrevious" (click)="navigate(query.page - 1)">Anterior</button>
+        @if (countVisible) { <span>Página {{ query.page + 1 }} · {{ total }} órdenes</span> }
+        @else if (!phase.hasResponse) { <span>{{ phase.label }}</span> }
+        <button type="button" class="sc-btn" [attr.aria-disabled]="!canNext" (click)="navigate(query.page + 1)">Siguiente</button>
       </nav>
-      @if (truncated) { <p>Se muestran los resultados de esta página. Hay más órdenes.</p> }
+      @if (countVisible && truncated) { <p>Se muestran los resultados de esta página. Hay más órdenes.</p> }
     </div>
   `,
 })
@@ -39,10 +40,18 @@ export class OrderListControlsComponent {
   // Fulfillment USER shares these controls and retains its existing loaded-count contract.
   // CUSTOMER always supplies its explicit read phase.
   @Input() phase = CustomerOrderReadPhase.Loaded;
+  @Input() showResultCount = true;
   @Output() readonly queryChange = new EventEmitter<OrderQuery>();
   readonly orderStates = [OrderStatus.Created, OrderStatus.PendingPayment, OrderStatus.Paid, OrderStatus.PaidStockReview, OrderStatus.Cancelled, OrderStatus.Expired, OrderStatus.Refunded];
   readonly paymentStates = [PaymentStatus.Pending, PaymentStatus.Approved, PaymentStatus.Rejected, PaymentStatus.Cancelled, PaymentStatus.Refunded, PaymentStatus.ChargedBack];
   readonly shipmentStates = [ShipmentStatus.NotCreated, ShipmentStatus.Pending, ShipmentStatus.Preparing, ShipmentStatus.Shipped, ShipmentStatus.Delivered, ShipmentStatus.ReadyForPickup, ShipmentStatus.PickedUp, ShipmentStatus.Cancelled];
+  get countVisible(): boolean { return this.phase.hasResponse && this.showResultCount; }
+  get canPrevious(): boolean { return !this.loading && this.countVisible && this.query.page > 0; }
+  get canNext(): boolean { return !this.loading && this.countVisible && (this.query.page + 1) * this.query.size < this.total; }
   change(filter: Partial<OrderQuery>): void { this.queryChange.emit({ ...this.query, ...filter, page: 0 }); }
-  navigate(page: number): void { this.queryChange.emit({ ...this.query, page }); }
+  navigate(page: number): void {
+    if ((page === this.query.page - 1 && this.canPrevious) || (page === this.query.page + 1 && this.canNext)) {
+      this.queryChange.emit({ ...this.query, page });
+    }
+  }
 }

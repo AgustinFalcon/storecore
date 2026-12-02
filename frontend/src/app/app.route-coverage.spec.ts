@@ -20,7 +20,7 @@ function receiptWire() {
       ({ scenario: scenario.wire, evidence: RouteEvidenceMode.RealBackend.wire })),
   };
 }
-const realBindings = () => bindProductiveRealRoutes(RealRouteReceipt.fromWire(receiptWire()));
+const realBindings = () => bindProductiveRealRoutes(RealRouteReceipt.fromWire(receiptWire()), 'SC-481');
 function check(tree: readonly Route[] = routes, definitions = productiveRouteDefinitions,
   http = productiveHttpRouteBindings, real = realBindings(),
   redirects = [...productiveRedirectManifest.entries()], wildcards: readonly string[] = productiveWildcardManifest): void {
@@ -66,7 +66,9 @@ describe('productive route acceptance contract', () => {
   it('resolves real identities and sanitised final URLs without relabelling HTTP bindings', () => {
     const real = realBindings();
     expect(real.find(row => row.pattern === 'catalog/:sku')?.url).toBe('/catalog/REAL-SKU%20%2F%207');
-    expect(real.find(row => row.pattern === 'customer/orders/:id')?.heading).toBe('Orden 8001');
+    expect(real.find(row => row.pattern === 'customer/orders/:id')?.heading).toBe('Pedido SC-481');
+    expect(real.find(row => row.pattern === 'customer/orders/:id')?.url).toBe('/customer/orders/8001');
+    expect(real.find(row => row.pattern === 'user/orders/:id')?.heading).toBe('Fulfillment 8001');
     expect(real[0].heading).toBe('Inicio');
     expect(real[0].readiness).toContain('Inicio persistido');
     expect(real.every(row => row.evidence === RouteEvidenceMode.RealBackend)).toBe(true);
@@ -82,6 +84,13 @@ describe('productive route acceptance contract', () => {
     expect(real.find(row => row.pattern === 'user/notifications')?.actor).toBe(RouteActor.Operator);
     expect(real.find(row => row.pattern === 'user/notifications/:alertId')?.url).toContain(receiptWire().notification.id);
     expect(real.find(row => row.pattern === 'user/notifications')?.readiness).toContain(receiptWire().notification.sourceId);
+  });
+  it('keeps missing public numbers generic without exposing the technical identity', () => {
+    const real = bindProductiveRealRoutes(RealRouteReceipt.fromWire(receiptWire()));
+    const detail = real.find(row => row.pattern === 'customer/orders/:id');
+    expect(detail?.heading).toBe('Detalle del pedido');
+    expect(detail?.url).toBe('/customer/orders/8001');
+    expect(real.find(row => row.pattern === 'customer/orders')?.readiness).toBe('a[href="/customer/orders/8001"]');
   });
   it('copies and freezes receipt data at the boundary', () => {
     const wire = receiptWire(), receipt = RealRouteReceipt.fromWire(wire);
