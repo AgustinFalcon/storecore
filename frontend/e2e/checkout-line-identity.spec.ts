@@ -7,7 +7,7 @@ const envelope = (data: unknown) => ({ code: 200, data, message: null });
 const skus = ['DRILL-18V-KIT-EXTRA-LONG-RED', 'DRILL-18V-KIT-EXTRA-LONG-BLU'];
 const amounts = [123456789.67, 987654321.12];
 
-for (const [width, enlarged] of [[320, false], [390, false], [1440, false], [768, true]] as const) {
+for (const [width, enlarged] of [[320, false], [390, false], [1024, false], [1440, false], [768, true]] as const) {
   test(`checkout identifies equal-name variants at ${width}px${enlarged ? ' with 200% text' : ''}`, async ({ page }) => {
     await page.setViewportSize({ width, height: 1000 });
     const writes: string[] = [];
