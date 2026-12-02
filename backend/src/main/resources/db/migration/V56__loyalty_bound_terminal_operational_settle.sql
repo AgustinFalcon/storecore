@@ -800,12 +800,16 @@ BEGIN
       SELECT 1 FROM public.payments p WHERE p.order_id=settle_order AND p.id IS DISTINCT FROM payment.id
         AND p.status NOT IN ('REJECTED','CANCELLED'))
      AND NOT EXISTS(
-      SELECT 1 FROM public.payments p
-      JOIN public.mp_checkout_attempts t ON t.payment_id=p.id AND t.order_id=settle_order
-      JOIN public.mp_order_commercial_applications a ON a.attempt_id=t.id AND a.order_id=settle_order
-      WHERE p.order_id=settle_order AND p.id IS DISTINCT FROM payment.id
-        AND ((a.transition='PAYMENT_CANCELLED' AND p.status IS DISTINCT FROM 'CANCELLED')
-          OR (a.transition='PAYMENT_REJECTED' AND p.status IS DISTINCT FROM 'REJECTED'))) THEN
+      SELECT 1 FROM public.payments p WHERE p.order_id=settle_order AND p.id IS DISTINCT FROM payment.id
+        AND EXISTS(
+         SELECT 1 FROM LATERAL (
+          SELECT a.transition FROM public.mp_checkout_attempts t
+          JOIN public.mp_order_commercial_applications a ON a.attempt_id=t.id AND a.order_id=settle_order
+          WHERE t.payment_id=p.id AND t.order_id=settle_order
+          ORDER BY a.applied_at DESC, a.id DESC LIMIT 1
+         ) latest
+         WHERE (latest.transition='PAYMENT_CANCELLED' AND p.status IS DISTINCT FROM 'CANCELLED')
+            OR (latest.transition='PAYMENT_REJECTED' AND p.status IS DISTINCT FROM 'REJECTED'))) THEN
      authority:='ACCREDITED';
     ELSE case_reason:='AUTHORITY_PENDING'; authority:='PENDING'; END IF;
    END IF;
@@ -822,7 +826,10 @@ BEGIN
     SELECT * INTO STRICT attempt FROM public.mp_checkout_attempts WHERE id=application.attempt_id AND order_id=settle_order;
     SELECT * INTO STRICT payment FROM public.payments WHERE id=attempt.payment_id AND order_id=settle_order;
     SELECT * INTO STRICT inbox FROM public.mp_order_notification_inbox WHERE id=application.inbox_id;
-    IF application.transition NOT IN ('PAYMENT_CANCELLED','PAYMENT_REJECTED')
+    -- Fence requires the fenced attempt's payment to be the checkout binding payment; classify before release.
+    IF payment.id IS DISTINCT FROM checkout.payment_id THEN
+     case_reason:='AUTHORITY_CONFLICT'; authority:='PENDING';
+    ELSIF application.transition NOT IN ('PAYMENT_CANCELLED','PAYMENT_REJECTED')
      OR attempt.state<>'TERMINAL_UNPAID_VERIFIED' OR application.confirmed_amount<>0
      OR application.applied_at>settle_observed_at
      OR inbox.disposition IS DISTINCT FROM 'PROCESSABLE'
@@ -854,11 +861,14 @@ BEGIN
            OR p.amount IS DISTINCT FROM ord.total OR p.currency IS DISTINCT FROM 'ARS'
            OR NOT EXISTS(SELECT 1 FROM public.mp_checkout_attempts t WHERE t.payment_id=p.id AND t.order_id=settle_order)
            OR EXISTS(
-            SELECT 1 FROM public.mp_checkout_attempts t
-            JOIN public.mp_order_commercial_applications a ON a.attempt_id=t.id AND a.order_id=settle_order
-            WHERE t.payment_id=p.id AND t.order_id=settle_order
-              AND ((a.transition='PAYMENT_CANCELLED' AND p.status IS DISTINCT FROM 'CANCELLED')
-                OR (a.transition='PAYMENT_REJECTED' AND p.status IS DISTINCT FROM 'REJECTED'))))) THEN
+            SELECT 1 FROM LATERAL (
+             SELECT a.transition FROM public.mp_checkout_attempts t
+             JOIN public.mp_order_commercial_applications a ON a.attempt_id=t.id AND a.order_id=settle_order
+             WHERE t.payment_id=p.id AND t.order_id=settle_order
+             ORDER BY a.applied_at DESC, a.id DESC LIMIT 1
+            ) latest
+            WHERE (latest.transition='PAYMENT_CANCELLED' AND p.status IS DISTINCT FROM 'CANCELLED')
+               OR (latest.transition='PAYMENT_REJECTED' AND p.status IS DISTINCT FROM 'REJECTED')))) THEN
      case_reason:='AUTHORITY_PENDING'; authority:='PENDING';
     ELSE authority:='VERIFIED_UNPAID'; END IF;
    END IF;
