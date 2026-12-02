@@ -273,7 +273,10 @@ class MpOrderApplicationWorker(
                       EXISTS (
                         SELECT 1 FROM mp_order_commercial_applications c
                         WHERE c.attempt_id=a.id
-                          AND c.transition IN ('PAYMENT_CANCELLED','PAYMENT_REJECTED','PAYMENT_ACCREDITED')
+                          AND c.provider_order_id IS NOT DISTINCT FROM a.provider_order_id
+                          AND c.transition IN ('PAYMENT_CANCELLED','PAYMENT_REJECTED')
+                          AND c.confirmed_amount = 0
+                          AND c.confirmed_currency = 'ARS'
                       ) AS settled_evidence
                FROM mp_checkout_attempts a WHERE a.order_id=? ORDER BY a.id FOR UPDATE""",
             { rs, _ ->

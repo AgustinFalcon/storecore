@@ -464,6 +464,42 @@ class MpOrdersCheckoutIntegrationTest(
     }
 
     @Test
+    fun `sibling terminal with mismatched unpaid evidence blocks terminate unpaid`() {
+        val orderId = checkout("SKU-E34A2-SIBLING-${UUID.randomUUID()}")
+        val providerOrderId = "ORD-E34A2-SIBLING-${UUID.randomUUID()}"
+        bindRemote(orderId, providerOrderId, status = "canceled", detail = "by_collector", paid = BigDecimal.ZERO)
+        val targetAttempt = jdbc.queryForObject("SELECT id FROM mp_checkout_attempts WHERE order_id=?", Long::class.java, orderId)!!
+        val paymentId = jdbc.queryForObject("SELECT payment_id FROM mp_checkout_attempts WHERE id=?", Long::class.java, targetAttempt)!!
+        // SUPERSEDED sibling whose commercial row points at another provider order and a non-zero amount.
+        val siblingId = jdbc.queryForObject(
+            """INSERT INTO mp_checkout_attempts(
+                 order_id,payment_id,attempt_no,external_reference,idempotency_key,request_hash,
+                 amount,currency,snapshot,provider_order_id,state
+               ) VALUES (?,?,2,?,?,?,10.00,'ARS','{}',?,'SUPERSEDED') RETURNING id""",
+            Long::class.java,
+            orderId, paymentId, UUID.randomUUID().toString(), UUID.randomUUID(), "e".repeat(64), "ORD-OTHER-${UUID.randomUUID()}",
+        )!!
+        val seedQueryId = "seed-sibling-${UUID.randomUUID()}"
+        val inbox = jdbc.queryForObject(
+            """INSERT INTO mp_order_notification_inbox(raw_topic,query_data_id,provider_order_id_candidate,x_request_id,
+               signature_version,signature_result,envelope_redacted,disposition)
+               VALUES ('order',?,?,?,'v1','ACCEPTED','{}','QUARANTINED') RETURNING id""",
+            Long::class.java, seedQueryId, seedQueryId, "req-${UUID.randomUUID()}",
+        )!!
+        jdbc.update(
+            """INSERT INTO mp_order_commercial_applications(inbox_id,attempt_id,order_id,provider_order_id,transition,confirmed_amount,confirmed_currency)
+               VALUES (?,?,?,?,'PAYMENT_CANCELLED',10.00,'ARS')""",
+            inbox, siblingId, orderId, "ORD-MISMATCH-${UUID.randomUUID()}",
+        )
+        val before = commercialState(orderId)
+        notify(providerOrderId, "evt-e34a2-sibling", "req-e34a2-sibling")
+        assertEquals(0, worker.process())
+        assertEquals("QUARANTINED", processingStatus(providerOrderId))
+        assertEquals("SIBLING_SUPERSEDED_UNSETTLED", processingError(providerOrderId))
+        assertEquals(before, commercialState(orderId))
+    }
+
+    @Test
     fun `unknown persisted commercial history quarantines every terminal effect without domain mutation`() {
         val effects = listOf(
             Triple("processed", "accredited", null),

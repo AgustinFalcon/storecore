@@ -81,8 +81,9 @@ data class TerminalUnpaidAttemptView(
     val owner: RemoteWorkOwner?,
     val diagnostic: AttemptRemoteDiagnostic,
     /**
-     * For `SUPERSEDED` / `TERMINAL_UNPAID_VERIFIED`: true only when the caller loaded matching
-     * durable commercial identity/evidence for this attempt. Absent evidence stays unsettled.
+     * For `SUPERSEDED` / `TERMINAL_UNPAID_VERIFIED`: true only when the caller loaded a durable
+     * unpaid commercial application whose `provider_order_id` matches the attempt and whose
+     * confirmed amount is exactly zero. Absent or mismatched evidence stays unsettled.
      */
     val settledEvidenceCoherent: Boolean = false,
 )
