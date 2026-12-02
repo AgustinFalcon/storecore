@@ -38,7 +38,7 @@ export interface OptionAxisView {
           <p>{{ selectionCause?.label || selectionState.label }}</p>
           <button type="button" class="sc-btn sc-btn--ghost" (click)="retry.emit()">Reintentar opciones</button>
         </div>
-      } @else if (selectionState !== completeState) {
+      } @else if (selectionState !== completeState && selectionCause !== priceUnavailable) {
         <p class="sc-option-selector__status" role="status">{{ selectionCause?.label || selectionState.label }}</p>
       }
     </section>
@@ -52,6 +52,7 @@ export class ProductOptionSelectorComponent {
   @Output() readonly choose = new EventEmitter<{ axisCode: string; valueCode: string }>();
   @Output() readonly retry = new EventEmitter<void>();
   readonly completeState = OptionSelectionState.Complete;
+  readonly priceUnavailable = OptionResolutionCause.PriceUnavailable;
   readonly unknownState = OptionSelectionState.Unknown;
   readonly unknownCause = OptionResolutionCause.Unknown;
   isSelect(value: OptionPresentation): boolean { return value === OptionPresentation.Select; }

@@ -1,3 +1,4 @@
+import { CommercialAmountPipe } from '../../shared/commercial-amount';
 import { ChangeDetectionStrategy, Component, EventEmitter, Input, Output } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { CustomerOrder } from '../../domain/order/order.entity';
@@ -8,7 +9,7 @@ import { OrderListControlsComponent } from './order-list-controls.component';
 
 @Component({
   selector: 'sc-customer-orders-view',
-  imports: [RouterLink, FeatureStatusComponent, OrderListControlsComponent],
+  imports: [CommercialAmountPipe, RouterLink, FeatureStatusComponent, OrderListControlsComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './customer-orders.view.html',
 })
