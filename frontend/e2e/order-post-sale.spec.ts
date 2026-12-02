@@ -148,3 +148,65 @@ for (const width of [320,390,768,1440]) {
     }
   });
 }
+
+test('order lines distinguish identically named products by historical SKU and unit price', async ({page}) => {
+  await mockSession(page,'customer',[],[]);
+  const first = detail.lines[0];
+  await page.route('**/api/v1/customer/orders/101', route => route.fulfill({json:envelope({
+    ...detail, lines:[first, {...first, sku:'SKU-102', quantity:2, originalUnitPrice:41.15, effectiveUnitPrice:41.15}],
+  })}));
+  await page.goto('/customer/orders/101');
+  const table = page.getByRole('table',{name:'Artículos de la orden'});
+  for(const [sku,qty,amount] of [[first.sku,'1','ARS 90,00'],['SKU-102','2','ARS 41,15']]) {
+    const row = table.getByRole('row').filter({has:page.getByText('SKU ' + sku,{exact:true})});
+    await expect(row.getByText(first.name,{exact:true})).toBeVisible();
+    await expect(row.getByRole('cell').nth(1)).toHaveText(qty);
+    await expect(row.getByRole('cell').nth(2)).toHaveText(amount);
+  }
+});
+
+for (const width of [320,390,768,1440]) {
+  test('current cart amounts precede promotion details at ' + width, async ({page}, info) => {
+    await mockSession(page, 'customer', [], []);
+    await page.setViewportSize({width,height:900});
+    const regular = detail.lines[0];
+    const discounted = {...regular, sku:'SKU-102', quantity:2, originalUnitPrice:100, effectiveUnitPrice:75,
+      discountAmount:25, offerRef:'PROMO-102'};
+    await page.route('**/api/v1/customer/cart',route=>route.fulfill({json:envelope({
+      revision:'a'.repeat(64),currency:'ARS',deliveryOptions:[],lines:[regular,discounted],
+    })}));
+    await page.goto('/cart');
+    const region = page.getByRole('region',{name:'Productos del carrito'});
+    const table = region.getByRole('table');
+    await expect(table.getByRole('columnheader')).toHaveText([
+      'SKU / nombre','Precio unitario','Subtotal','Cantidad','Precio original unitario','Descuento unitario',
+    ]);
+    for (const [sku,unit,subtotal,original,discount] of [
+      [regular.sku,'ARS 90,00','ARS 90,00','ARS 90,00','ARS 0,00'],
+      [discounted.sku,'ARS 75,00','ARS 150,00','ARS 100,00','ARS 25,00'],
+    ]) {
+      const cells = table.getByRole('row').filter({has:page.getByText(sku,{exact:true})}).getByRole('cell');
+      await expect(cells.nth(1)).toHaveText(unit);
+      await expect(cells.nth(2)).toHaveText(subtotal);
+      await expect(cells.nth(4)).toHaveText(original);
+      await expect(cells.nth(5)).toHaveText(discount);
+      for (const primary of [cells.nth(1),cells.nth(2)]) {
+        expect(await primary.evaluate(cell=>{
+          const bounds = cell.closest('[role=region]')!.getBoundingClientRect();
+          const text = document.createRange();
+          text.selectNodeContents(cell);
+          return Array.from(text.getClientRects()).every(rect=>rect.left>=bounds.left && rect.right<=bounds.right);
+        })).toBe(true);
+      }
+    }
+    await region.focus();
+    await expect(region).toBeFocused();
+    await page.screenshot({path:info.outputPath('cart-priority-' + width + '.png'),fullPage:true});
+    if (await region.evaluate(node=>node.scrollWidth>node.clientWidth)) {
+      await region.press('ArrowRight');
+      await expect.poll(()=>region.evaluate(node=>node.scrollLeft)).toBeGreaterThan(0);
+    }
+    await expect(region).toBeFocused();
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  });
+}

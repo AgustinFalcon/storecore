@@ -43,7 +43,10 @@
           <tbody>
             @for (line of order.lines; track line.sku) {
               <tr>
-                <td>{{ line.name }}</td>
+                <td>
+                  <strong>{{ line.name }}</strong>
+                  <p class="sc-price__meta">SKU {{ line.sku }}</p>
+                </td>
                 <td>{{ line.quantity }}</td>
                 <td class="sc-price">{{ line.effectiveUnitPrice | commercialAmount:order.currency }}</td>
                 <td class="sc-price__meta">{{ line.originalUnitPrice | commercialAmount:order.currency }}</td>

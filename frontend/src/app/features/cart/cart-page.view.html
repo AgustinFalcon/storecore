@@ -26,11 +26,11 @@
           <thead>
             <tr>
               <th scope="col">SKU / nombre</th>
+              <th scope="col">Precio unitario</th>
+              <th scope="col">Subtotal</th>
               <th scope="col">Cantidad</th>
               <th scope="col">Precio original unitario</th>
               <th scope="col">Descuento unitario</th>
-              <th scope="col">Precio unitario</th>
-              <th scope="col">Subtotal</th>
             </tr>
           </thead>
           <tbody>
@@ -40,6 +40,8 @@
                   <strong>{{ line.name }}</strong>
                   <p class="sc-price__meta">{{ line.sku }}</p>
                 </td>
+                <td class="sc-price">{{ line.effectiveUnitPrice | commercialAmount:state.cart.currency }}</td>
+                <td class="sc-price">{{ lineSubtotal(line) | commercialAmount:state.cart.currency }}</td>
                 <td>
                   <div class="sc-stepper">
                     <button type="button" class="sc-btn sc-btn--ghost" (click)="quantityChange.emit({ sku: line.sku, quantity: line.quantity - 1 })" [attr.aria-label]="'Quitar una unidad de ' + line.name">−</button>
@@ -50,8 +52,6 @@
                 </td>
                 <td>{{ line.originalUnitPrice | commercialAmount:state.cart.currency }}</td>
                 <td>{{ line.discountAmount | commercialAmount:state.cart.currency }}</td>
-                <td class="sc-price">{{ line.effectiveUnitPrice | commercialAmount:state.cart.currency }}</td>
-                <td class="sc-price">{{ lineSubtotal(line) | commercialAmount:state.cart.currency }}</td>
               </tr>
             }
           </tbody>

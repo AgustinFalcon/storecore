@@ -63,7 +63,8 @@ test('buyer sees all nine real orders and every populated detail survives reload
     expect(detail.status()).toBe(200);
     const line = (await detail.json()).data.lines.find((row: { sku: string }) => row.sku === scenario.sku);
     expect(line).toBeDefined();
-    await expect(page.getByRole('cell', { name: line.name, exact: true })).toBeVisible();
+    const item = page.getByRole('row').filter({has:page.getByText('SKU ' + line.sku,{exact:true})});
+    await expect(item.getByText(line.name,{exact:true})).toBeVisible();
     await page.reload();
     await expect(page.getByRole('heading', { name: `Orden ${scenario.orderId}`, exact: true })).toBeVisible();
   }
@@ -213,8 +214,8 @@ test('real SKU quote follows the buyer from the minimum card to the created orde
   expect(line).toMatchObject({sku:second,quantity:2});
   const extended = Math.round(line.effectiveUnitPrice * 100) * line.quantity / 100;
   const row = page.getByRole('row').filter({hasText:second});
-  await expect(row.getByRole('cell').nth(4)).toHaveText(money(line.effectiveUnitPrice,cart.currency));
-  await expect(row.getByRole('cell').nth(5)).toHaveText(money(extended,cart.currency));
+  await expect(row.getByRole('cell').nth(1)).toHaveText(money(line.effectiveUnitPrice,cart.currency));
+  await expect(row.getByRole('cell').nth(2)).toHaveText(money(extended,cart.currency));
   await expect(page.locator('.sc-summary .sc-price--hero')).toHaveText(money(extended,cart.currency));
   await page.getByRole('link',{name:'Checkout',exact:true}).click();
   const delivery = DeliveryQuote.listFromWire(cart.deliveryOptions).find(option=>option.mode===DeliveryMode.LocalDelivery)!;
@@ -233,7 +234,9 @@ test('real SKU quote follows the buyer from the minimum card to the created orde
   expect([snapshot.subtotal,snapshot.shippingCost,snapshot.total].every(isArsAmount)).toBe(true);
   expect(Math.round(snapshot.total * 100)).toBe(Math.round(snapshot.subtotal * 100) + Math.round(snapshot.shippingCost * 100));
   expect(snapshot.lines[0]).toMatchObject({sku:second,quantity:2});
-  await expect(page.getByRole('table',{name:'Artículos de la orden'}).getByRole('cell').nth(2)).toHaveText(money(snapshot.lines[0].effectiveUnitPrice,snapshot.currency));
+  const historicalLine = page.getByRole('table',{name:'Artículos de la orden'}).getByRole('row').filter({has:page.getByText('SKU ' + second,{exact:true})});
+  await expect(historicalLine.getByRole('cell').nth(1)).toHaveText(String(snapshot.lines[0].quantity));
+  await expect(historicalLine.getByRole('cell').nth(2)).toHaveText(money(snapshot.lines[0].effectiveUnitPrice,snapshot.currency));
   const facts = page.getByRole('region',{name:'Datos históricos de la orden'});
   for (const [name,amount] of [['Subtotal de productos',snapshot.subtotal],['Costo de envío',snapshot.shippingCost],['Total',snapshot.total]] as const) {
     await expect(facts.locator('dt').filter({hasText:new RegExp('^'+name+'$')}).locator('xpath=following-sibling::dd[1]')).toHaveText(money(amount,snapshot.currency));
