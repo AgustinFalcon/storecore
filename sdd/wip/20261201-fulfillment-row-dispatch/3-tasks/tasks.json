@@ -1,0 +1,245 @@
+{
+  "feature": "fulfillment-row-dispatch",
+  "local_config": {},
+  "stats": {
+    "total": 7,
+    "done": 0,
+    "by_layer": {
+      "1": 4,
+      "2": 0,
+      "3": 3
+    }
+  },
+  "tasks": [
+    {
+      "id": "TASK-001",
+      "title": "Modelar la operación local",
+      "description": "Representar reglas de interacción por orden mediante un tipo cerrado puro.",
+      "status": "pending",
+      "layer": 1,
+      "complexity": "Low",
+      "depends_on": [],
+      "files": [
+        "frontend/src/app/features/admin/fulfillment-operation.ts",
+        "frontend/src/app/features/admin/fulfillment-operation.spec.ts"
+      ],
+      "acceptance_criteria": [
+        "Cada caso define etiqueta y permisos de envío y lectura.",
+        "Un estado desconocido del pedido llega desde el traductor y mantiene las acciones bloqueadas.",
+        "GATE: Tests del tipo y mappers verdes."
+      ],
+      "references": [
+        "US-5"
+      ],
+      "design_decisions": [
+        "DD-1"
+      ]
+    },
+    {
+      "id": "TASK-002",
+      "title": "Coordinar despacho y reconciliación",
+      "description": "Admitir una mutación por identidad y recuperar autoridad tras errores de transporte.",
+      "status": "pending",
+      "layer": 1,
+      "complexity": "High",
+      "depends_on": [
+        "TASK-001"
+      ],
+      "files": [
+        "frontend/src/app/features/admin/fulfillment.store.ts",
+        "frontend/src/app/features/admin/fulfillment.store.spec.ts"
+      ],
+      "acceptance_criteria": [
+        "A y B generan dos POST aunque A esté pendiente; activar dos veces A genera uno.",
+        "Un POST ambiguo sólo permite GET hasta recuperar la autoridad; retry no repite POST.",
+        "Una respuesta vieja no publica en otra página ni libera una mutación vigente.",
+        "GATE: Specs unitarios con respuestas controladas verdes."
+      ],
+      "references": [
+        "US-2",
+        "US-3",
+        "US-5"
+      ],
+      "design_decisions": [
+        "DD-2",
+        "DD-3"
+      ]
+    },
+    {
+      "id": "TASK-003",
+      "title": "Conectar controles y feedback por fila",
+      "description": "Exponer el estado local desde el container y habilitar operación accesible con teclado.",
+      "status": "pending",
+      "layer": 1,
+      "complexity": "Medium",
+      "depends_on": [
+        "TASK-002"
+      ],
+      "files": [
+        "frontend/src/app/features/admin/fulfillment.component.ts",
+        "frontend/src/app/features/admin/fulfillment.view.html",
+        "frontend/src/app/features/admin/fulfillment.view.ts"
+      ],
+      "acceptance_criteria": [
+        "Cada campo tiene nombre accesible único, y conserva el borrador tras fallo recuperable.",
+        "El botón de A sigue visible e inactivo mientras B permite despacho, y errores/progreso quedan asociados a su orden.",
+        "GATE: Tests de vista y npm run verify verdes desde frontend."
+      ],
+      "references": [
+        "US-1",
+        "US-2",
+        "US-3",
+        "US-4"
+      ],
+      "design_decisions": [
+        "DD-4"
+      ]
+    },
+    {
+      "id": "TASK-004",
+      "title": "Validar el flujo en Chromium",
+      "description": "Retener respuestas de dos órdenes y capturar comportamiento en móvil y escritorio.",
+      "status": "pending",
+      "layer": 1,
+      "complexity": "Medium",
+      "depends_on": [
+        "TASK-003"
+      ],
+      "files": [
+        "frontend/e2e/fulfillment-row-dispatch.spec.ts"
+      ],
+      "acceptance_criteria": [
+        "Los POST de A y B llevan los IDs y tracking correctos; el doble clic, las teclas repetidas y retry de lectura no duplican escrituras.",
+        "Axe, foco, ausencia de desborde y evidencia visual se verifican a 320, 390 y 1440 px.",
+        "La prueba de respuesta perdida cubre el avance confirmado y la misma transición aún permitida.",
+        "GATE: npm run test:a11y -- e2e/fulfillment-row-dispatch.spec.ts verde desde frontend."
+      ],
+      "references": [
+        "US-1",
+        "US-2",
+        "US-3",
+        "US-4",
+        "US-5"
+      ],
+      "design_decisions": [
+        "DD-3",
+        "DD-4"
+      ]
+    },
+    {
+      "id": "TASK-005",
+      "title": "Revisar código y trazabilidad",
+      "description": "Revisar el candidato contra contrato y criterios funcionales.",
+      "status": "pending",
+      "layer": 3,
+      "complexity": "Medium",
+      "depends_on": [
+        "TASK-004"
+      ],
+      "files": [
+        "frontend/src/app/features/admin/fulfillment.store.ts",
+        "frontend/src/app/features/admin/fulfillment.view.html",
+        "frontend/e2e/fulfillment-row-dispatch.spec.ts"
+      ],
+      "acceptance_criteria": [
+        "Se registra correspondencia US/DD y evidencia por requisito.",
+        "Se verifica regresión del detalle y paridad con allowedShipment/allowedRma.",
+        "GATE: Revisión de código documentada sobre SHA del candidato."
+      ],
+      "references": [
+        "US-1",
+        "US-2",
+        "US-3",
+        "US-4",
+        "US-5"
+      ],
+      "design_decisions": [
+        "DD-1",
+        "DD-2",
+        "DD-3",
+        "DD-4"
+      ]
+    },
+    {
+      "id": "TASK-006",
+      "title": "Revisar concurrencia y rendimiento",
+      "description": "Examinar la finalización fuera de orden y el coste de refrescos.",
+      "status": "pending",
+      "layer": 3,
+      "complexity": "Medium",
+      "depends_on": [
+        "TASK-004"
+      ],
+      "files": [
+        "frontend/src/app/features/admin/fulfillment.store.spec.ts",
+        "frontend/e2e/fulfillment-row-dispatch.spec.ts"
+      ],
+      "acceptance_criteria": [
+        "Cada operación admitida se procesa una vez y las entradas terminales se liberan.",
+        "El refresco no vacía las filas ni desencadena un bucle de consultas.",
+        "GATE: Pruebas deterministas A/B y cambio de consulta verdes con conteos registrados."
+      ],
+      "references": [
+        "US-2",
+        "US-5"
+      ],
+      "design_decisions": [
+        "DD-2",
+        "DD-3"
+      ]
+    },
+    {
+      "id": "TASK-007",
+      "title": "Revisar límites de autorización y autoridad",
+      "description": "Validar cierre seguro del flujo y aislamiento de sesión.",
+      "status": "pending",
+      "layer": 3,
+      "complexity": "Medium",
+      "depends_on": [
+        "TASK-004"
+      ],
+      "files": [
+        "frontend/src/app/features/admin/fulfillment.store.spec.ts",
+        "frontend/e2e-real/commerce-fulfillment.spec.ts"
+      ],
+      "acceptance_criteria": [
+        "Unknown, id inesperado y cambio de contexto impiden publicar o enviar desde datos obsoletos.",
+        "La evidencia distingue HTTP controlado de pruebas reales USER/CUSTOMER y de efectos de proveedor.",
+        "GATE: Suite real de comercio aplicable verde y revisión de seguridad documentada."
+      ],
+      "references": [
+        "US-3",
+        "US-5"
+      ],
+      "design_decisions": [
+        "DD-1",
+        "DD-3"
+      ]
+    }
+  ],
+  "dependency_graph": {
+    "by_layer": {
+      "1": {
+        "level_0": [
+          "TASK-001"
+        ],
+        "level_1": [
+          "TASK-002"
+        ],
+        "level_2": [
+          "TASK-003"
+        ],
+        "level_3": [
+          "TASK-004"
+        ]
+      },
+      "3": {
+        "level_0": [
+          "TASK-005",
+          "TASK-006",
+          "TASK-007"
+        ]
+      }
+    }
+  }
+}
