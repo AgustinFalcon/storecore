@@ -1,8 +1,12 @@
 use std::path::PathBuf;
 
+use std::os::fd::AsFd;
+use std::path::Path;
+
 use crate::reconcile::{AdapterError, RuntimeAdapter, RuntimeState};
 use crate::runtime::{ApprovedRuntime, RuntimeError};
-use crate::state::{JobId, JobRecord, JobState, OutputPhase, Principal, StateError};
+use crate::snapshot::{SnapshotError, copy_snapshot};
+use crate::state::{BootId, JobId, JobRecord, JobState, OutputPhase, Principal, StateError};
 use crate::store::{AdmissionBlock, AdmissionStatus, BrokerStore, StoreError};
 use crate::systemd::{SystemdControl, SystemdError, TransientUnits};
 use crate::unit::{UnitKind, UnitState};
@@ -12,6 +16,8 @@ pub enum DaemonError {
     Store(StoreError),
     Systemd(SystemdError),
     Runtime(RuntimeError),
+    Snapshot(SnapshotError),
+    NotAllocated,
     NotSealed,
     AttestationFailed,
     RollbackFailed,
@@ -89,10 +95,11 @@ impl<Control: SystemdControl> BrokerDaemon<Control> {
         job_id: JobId,
         expected_revision: u64,
         principal: Principal,
+        boot_id: BootId,
         now_ms: u64,
     ) -> Result<JobRecord, DaemonError> {
         let current = self.store.record(job_id).map_err(DaemonError::Store)?;
-        if current.principal() != principal {
+        if current.principal() != principal || current.boot_id() != boot_id {
             return Err(DaemonError::Store(StoreError::AuthorityDenied));
         }
         if current.state() != JobState::InputSealed {
@@ -108,7 +115,7 @@ impl<Control: SystemdControl> BrokerDaemon<Control> {
                 job_id,
                 expected_revision,
                 principal,
-                current.boot_id(),
+                boot_id,
                 JobState::Starting,
                 now_ms,
             )
@@ -123,7 +130,7 @@ impl<Control: SystemdControl> BrokerDaemon<Control> {
             job_id,
             starting.revision(),
             principal,
-            starting.boot_id(),
+            boot_id,
             JobState::Running,
             now_ms,
         ) {
@@ -132,6 +139,66 @@ impl<Control: SystemdControl> BrokerDaemon<Control> {
                 Err(self.abort_start(DaemonError::Store(error), &spec, &starting, now_ms))
             }
         }
+    }
+
+    /// Starts the derived mount (if needed), copies the sealed input into
+    /// `snapshot.bin` on that mount, and records `InputSealed`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a closed [`DaemonError`] without claiming `InputSealed` when
+    /// authority, the mount, or the snapshot copy cannot be proven. A snapshot
+    /// failure quarantines the job and latches admission after best-effort
+    /// mount stop.
+    #[allow(clippy::too_many_arguments)]
+    pub fn seal_input(
+        &mut self,
+        job_id: JobId,
+        expected_revision: u64,
+        principal: Principal,
+        boot_id: BootId,
+        now_ms: u64,
+        source: impl AsFd,
+        expected_size: u64,
+        expected_digest: [u8; 32],
+    ) -> Result<JobRecord, DaemonError> {
+        let current = self.store.record(job_id).map_err(DaemonError::Store)?;
+        if current.principal() != principal || current.boot_id() != boot_id {
+            return Err(DaemonError::Store(StoreError::AuthorityDenied));
+        }
+        if current.state() != JobState::Allocated {
+            return Err(DaemonError::NotAllocated);
+        }
+        if current.revision() != expected_revision {
+            return Err(DaemonError::Store(StoreError::State(
+                StateError::StaleRevision,
+            )));
+        }
+        let spec = self.derived_units(job_id).map_err(DaemonError::Systemd)?;
+        self.start_kind(UnitKind::Mount, &spec)?;
+        let destination = spec.mount().where_path().join("snapshot.bin");
+        if let Err(error) = copy_snapshot(
+            source.as_fd(),
+            Path::new(&destination),
+            expected_size,
+            expected_digest,
+        ) {
+            let _ = self.systemd.stop(UnitKind::Mount, &spec);
+            let _ = self
+                .store
+                .quarantine_and_latch(job_id, expected_revision, now_ms);
+            return Err(DaemonError::Snapshot(error));
+        }
+        self.store
+            .transition(
+                job_id,
+                expected_revision,
+                principal,
+                boot_id,
+                JobState::InputSealed,
+                now_ms,
+            )
+            .map_err(DaemonError::Store)
     }
 }
 
@@ -148,11 +215,12 @@ impl<Control: SystemdControl> BrokerDaemon<Control> {
         job_id: JobId,
         expected_revision: u64,
         principal: Principal,
+        boot_id: BootId,
         now_ms: u64,
         adapter: &mut impl RuntimeAdapter,
     ) -> Result<JobRecord, DaemonError> {
         let current = self.store.record(job_id).map_err(DaemonError::Store)?;
-        if current.principal() != principal {
+        if current.principal() != principal || current.boot_id() != boot_id {
             return Err(DaemonError::Store(StoreError::AuthorityDenied));
         }
         if !current.state().expects_runtime() {
@@ -174,7 +242,7 @@ impl<Control: SystemdControl> BrokerDaemon<Control> {
                     job_id,
                     expected_revision,
                     principal,
-                    current.boot_id(),
+                    boot_id,
                     JobState::Terminating,
                     now_ms,
                 )
@@ -187,7 +255,7 @@ impl<Control: SystemdControl> BrokerDaemon<Control> {
                     job_id,
                     terminating.revision(),
                     principal,
-                    terminating.boot_id(),
+                    boot_id,
                     JobState::Terminal,
                     now_ms,
                 )
@@ -255,6 +323,14 @@ impl<Control: SystemdControl> BrokerDaemon<Control> {
     }
 
     fn start_kind(&mut self, kind: UnitKind, spec: &TransientUnits) -> Result<(), DaemonError> {
+        // Only the mount may short-circuit: seal_input already activated it.
+        // The worker always goes through start_transient + attest.
+        if kind == UnitKind::Mount
+            && let Ok(state) = self.systemd.attest(kind, spec)
+            && state.is_active()
+        {
+            return Ok(());
+        }
         match self.systemd.start_transient(kind, spec) {
             Ok(UnitState::Active) => {}
             Ok(UnitState::Unknown) => return Err(DaemonError::Systemd(SystemdError::UnknownState)),
@@ -360,7 +436,13 @@ mod tests {
             .expect("seal");
         let running = fixture
             .daemon
-            .start(sealed.job_id(), sealed.revision(), principal(), 3)
+            .start(
+                sealed.job_id(),
+                sealed.revision(),
+                principal(),
+                sealed.boot_id(),
+                3,
+            )
             .expect("start");
         assert_eq!(running.state(), JobState::Running);
     }
@@ -374,7 +456,9 @@ mod tests {
             .allocate([10; 16], principal(), [4; 16], reservation(), 1)
             .expect("allocate");
         assert_eq!(
-            fixture.daemon.start(allocated.job_id(), 1, principal(), 2),
+            fixture
+                .daemon
+                .start(allocated.job_id(), 1, principal(), allocated.boot_id(), 2),
             Err(DaemonError::NotSealed)
         );
         assert_eq!(
@@ -409,9 +493,13 @@ mod tests {
             )
             .expect("seal");
         assert_eq!(
-            fixture
-                .daemon
-                .start(sealed.job_id(), sealed.revision(), principal(), 3),
+            fixture.daemon.start(
+                sealed.job_id(),
+                sealed.revision(),
+                principal(),
+                sealed.boot_id(),
+                3
+            ),
             Err(DaemonError::Systemd(SystemdError::Unavailable))
         );
         assert_eq!(
@@ -450,9 +538,13 @@ mod tests {
             )
             .expect("seal");
         assert_eq!(
-            fixture
-                .daemon
-                .start(sealed.job_id(), sealed.revision(), principal(), 3),
+            fixture.daemon.start(
+                sealed.job_id(),
+                sealed.revision(),
+                principal(),
+                sealed.boot_id(),
+                3
+            ),
             Err(DaemonError::Systemd(SystemdError::AttestationFailed))
         );
         let names = fixture
@@ -503,9 +595,13 @@ mod tests {
             )
             .expect("seal");
         assert_eq!(
-            fixture
-                .daemon
-                .start(sealed.job_id(), sealed.revision(), principal(), 3),
+            fixture.daemon.start(
+                sealed.job_id(),
+                sealed.revision(),
+                principal(),
+                sealed.boot_id(),
+                3
+            ),
             Err(DaemonError::RollbackFailed)
         );
         let names = fixture
@@ -560,9 +656,13 @@ mod tests {
                 )
                 .expect("seal");
             assert_eq!(
-                fixture
-                    .daemon
-                    .start(sealed.job_id(), sealed.revision(), principal(), 3),
+                fixture.daemon.start(
+                    sealed.job_id(),
+                    sealed.revision(),
+                    principal(),
+                    sealed.boot_id(),
+                    3
+                ),
                 Err(DaemonError::RollbackFailed)
             );
             assert_eq!(
@@ -610,9 +710,13 @@ mod tests {
             .store_mut()
             .fail_persist_after_rename_skipping(1);
         assert_eq!(
-            fixture
-                .daemon
-                .start(sealed.job_id(), sealed.revision(), principal(), 3),
+            fixture.daemon.start(
+                sealed.job_id(),
+                sealed.revision(),
+                principal(),
+                sealed.boot_id(),
+                3
+            ),
             Err(DaemonError::RollbackFailed)
         );
         assert_eq!(
@@ -659,9 +763,13 @@ mod tests {
             .store_mut()
             .fail_persist_after_rename_skipping(1);
         assert_eq!(
-            fixture
-                .daemon
-                .start(sealed.job_id(), sealed.revision(), principal(), 3),
+            fixture.daemon.start(
+                sealed.job_id(),
+                sealed.revision(),
+                principal(),
+                sealed.boot_id(),
+                3
+            ),
             Err(DaemonError::Store(StoreError::Journal(
                 JournalError::DirectorySyncFailed
             )))
@@ -723,9 +831,13 @@ mod tests {
         file.write_all(b"java-replaced").expect("write");
         file.sync_all().expect("sync");
         assert_eq!(
-            fixture
-                .daemon
-                .start(sealed.job_id(), sealed.revision(), principal(), 3),
+            fixture.daemon.start(
+                sealed.job_id(),
+                sealed.revision(),
+                principal(),
+                sealed.boot_id(),
+                3
+            ),
             Err(DaemonError::Runtime(RuntimeError::DigestMismatch))
         );
         assert_eq!(
@@ -759,6 +871,7 @@ mod tests {
                 running.job_id(),
                 running.revision(),
                 principal(),
+                running.boot_id(),
                 10,
                 &mut adapter,
             )
@@ -793,6 +906,7 @@ mod tests {
                     running.job_id(),
                     running.revision(),
                     principal(),
+                    running.boot_id(),
                     10,
                     &mut adapter,
                 ),
@@ -816,6 +930,7 @@ mod tests {
                     running.job_id(),
                     terminating.revision(),
                     principal(),
+                    terminating.boot_id(),
                     11,
                     &mut retry,
                 )
@@ -835,6 +950,7 @@ mod tests {
                 running.job_id(),
                 running.revision(),
                 principal(),
+                running.boot_id(),
                 10,
                 &mut adapter,
             ),
@@ -865,6 +981,7 @@ mod tests {
                 sealed.job_id(),
                 sealed.revision(),
                 principal(),
+                sealed.boot_id(),
                 10,
                 &mut adapter,
             ),
@@ -876,6 +993,7 @@ mod tests {
                 running.job_id(),
                 running.revision(),
                 Principal::create(1001, 1001),
+                running.boot_id(),
                 11,
                 &mut adapter,
             ),
@@ -905,6 +1023,7 @@ mod tests {
                 first.job_id(),
                 first.revision(),
                 principal(),
+                first.boot_id(),
                 10,
                 &mut residual,
             ),
@@ -916,6 +1035,7 @@ mod tests {
                 second.job_id(),
                 second.revision(),
                 principal(),
+                second.boot_id(),
                 11,
                 &mut adapter,
             ),
@@ -939,6 +1059,7 @@ mod tests {
                 first.job_id(),
                 first.revision(),
                 principal(),
+                first.boot_id(),
                 10,
                 &mut unverified,
             ),
@@ -958,6 +1079,7 @@ mod tests {
                 second.job_id(),
                 second.revision(),
                 principal(),
+                second.boot_id(),
                 11,
                 &mut residual,
             ),
@@ -969,6 +1091,7 @@ mod tests {
                 first.job_id(),
                 terminating.revision(),
                 principal(),
+                terminating.boot_id(),
                 12,
                 &mut retry,
             ),
@@ -1162,7 +1285,13 @@ mod tests {
         let sealed = seal(fixture, job);
         fixture
             .daemon
-            .start(sealed.job_id(), sealed.revision(), principal(), 3)
+            .start(
+                sealed.job_id(),
+                sealed.revision(),
+                principal(),
+                sealed.boot_id(),
+                3,
+            )
             .expect("start")
     }
 
@@ -1175,6 +1304,7 @@ mod tests {
                 running.job_id(),
                 running.revision(),
                 principal(),
+                running.boot_id(),
                 10,
                 &mut adapter,
             )

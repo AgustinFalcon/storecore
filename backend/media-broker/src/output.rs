@@ -11,6 +11,7 @@
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
+use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
 use rustix::fs::{FileType, Mode, OFlags, Stat, fstat, fsync, open, openat};
@@ -110,6 +111,77 @@ pub trait CopyStore {
     ///
     /// Returns [`CopyError`] when the copy cannot be inspected.
     fn inspect(&mut self, job_id: JobId, copy: BorrowedFd<'_>) -> Result<StoredCopy, CopyError>;
+}
+
+/// Root-owned production [`CopyStore`]. The directory is created once next to
+/// the journal (`…/copies`) and opened with `O_DIRECTORY|O_NOFOLLOW`.
+pub struct RootCopyStore {
+    directory: OwnedFd,
+}
+
+impl RootCopyStore {
+    /// Creates `path` when missing (mode `0700`) and opens it for exclusive
+    /// create-only copies. The directory must be owned by `expected_owner` and
+    /// must not grant group or other bits.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CopyError`] when the path cannot be created, opened, or does
+    /// not satisfy the ownership and mode contract.
+    pub fn open(path: &std::path::Path, expected_owner: u32) -> Result<Self, CopyError> {
+        if !path.exists() {
+            std::fs::create_dir(path).map_err(|_| CopyError)?;
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))
+                .map_err(|_| CopyError)?;
+        }
+        let directory = open(path, directory_flags(), Mode::empty()).map_err(|_| CopyError)?;
+        let metadata = fstat(&directory).map_err(|_| CopyError)?;
+        if FileType::from_raw_mode(metadata.st_mode) != FileType::Directory {
+            return Err(CopyError);
+        }
+        if metadata.st_uid != expected_owner {
+            return Err(CopyError);
+        }
+        if metadata.st_mode & 0o077 != 0 {
+            return Err(CopyError);
+        }
+        Ok(Self { directory })
+    }
+}
+
+impl CopyStore for RootCopyStore {
+    fn directory(&self) -> BorrowedFd<'_> {
+        self.directory.as_fd()
+    }
+
+    fn inspect(&mut self, _job_id: JobId, copy: BorrowedFd<'_>) -> Result<StoredCopy, CopyError> {
+        let metadata = fstat(copy).map_err(|_| CopyError)?;
+        if FileType::from_raw_mode(metadata.st_mode) != FileType::RegularFile {
+            return Err(CopyError);
+        }
+        let owned = copy.try_clone_to_owned().map_err(|_| CopyError)?;
+        let mut file = File::from(owned);
+        file.seek(SeekFrom::Start(0)).map_err(|_| CopyError)?;
+        let mut hasher = Sha256::new();
+        let mut buffer = [0_u8; CHUNK];
+        let mut size = 0_u64;
+        loop {
+            let read = file.read(&mut buffer).map_err(|_| CopyError)?;
+            if read == 0 {
+                break;
+            }
+            hasher.update(&buffer[..read]);
+            size = size
+                .checked_add(u64::try_from(read).map_err(|_| CopyError)?)
+                .ok_or(CopyError)?;
+        }
+        Ok(StoredCopy {
+            owner: metadata.st_uid,
+            mode: metadata.st_mode & 0o7777,
+            size,
+            digest: hasher.finalize().into(),
+        })
+    }
 }
 
 /// Evidence describing the broker copy, never the worker path.
