@@ -18,6 +18,10 @@ Sin push, PR, merge ni despliegue. NO-GO movimientos/historial/ledger y ADMIN; P
 
 Resultado final unitario: 267/267 archivos, 1947/1947 tests passed (114.74 s). No quedan fallos locales conocidos.
 
+## Gate hosted de rutas reales · 2 de diciembre de 2026
+
+El job `productive-routes-real-e2e` del Verify `46981860490` falló antes de arrancar el runner real: `psd-calendar-routes.test.mjs` exigía literalmente 37 rutas, pero la nueva leaf wallet eleva el manifiesto a 38. `e2e-psd-real/route-matrix.spec.ts` repetía ese número y habría fallado después. Ambos controles ahora comparan los patrones ordenados de los bindings con `productiveRouteDefinitions`; así comprueban cobertura exacta sin codificar un censo obsoleto. `npm run check:psd-real` pasó localmente: checks de seguridad, 13 pruebas Node, compilación TypeScript, lint y descubrimiento de 150 escenarios reales. La ejecución real alojada aún debe repetirse en el nuevo SHA; este resultado local no la reemplaza.
+
 ## Correcciones de review posteriores a daadd280
 
 - UX P2: disponibles es saldo informado; la nota aclara cotización y condiciones de checkout, sin prometer puntos utilizables.
