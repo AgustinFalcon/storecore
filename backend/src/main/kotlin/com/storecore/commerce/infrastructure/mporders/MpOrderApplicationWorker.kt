@@ -3,6 +3,7 @@ package com.storecore.commerce.infrastructure.mporders
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.storecore.commerce.application.port.output.InventoryConsumePort
 import com.storecore.commerce.application.port.output.OfficialOrderQueryPort
+import com.storecore.commerce.domain.AttemptRemoteDiagnostic
 import com.storecore.commerce.domain.CommercialEffect
 import com.storecore.commerce.domain.CommercialTransition
 import com.storecore.commerce.domain.MpOrderCommercialConflictPolicy
@@ -12,10 +13,16 @@ import com.storecore.commerce.domain.OrderStatus
 import com.storecore.commerce.domain.PaymentStatus
 import com.storecore.commerce.domain.PaymentCurrency
 import com.storecore.commerce.domain.CheckoutAttemptState
+import com.storecore.commerce.domain.RemoteWorkKind
+import com.storecore.commerce.domain.RemoteWorkOwner
 import com.storecore.commerce.domain.ReservationStatus
 import com.storecore.commerce.domain.MpOrderCommercialPolicy
 import com.storecore.commerce.domain.OfficialOrderResource
 import com.storecore.commerce.domain.OfficialOrderStatusInput
+import com.storecore.commerce.domain.TerminalUnpaidAdmission
+import com.storecore.commerce.domain.TerminalUnpaidAdmissionPolicy
+import com.storecore.commerce.domain.TerminalUnpaidAttemptView
+import com.storecore.commerce.domain.TerminalUnpaidFinance
 import com.storecore.configuration.application.CapabilityDecisionPort
 import com.storecore.configuration.domain.CapabilityActor
 import org.springframework.dao.DataIntegrityViolationException
@@ -25,6 +32,7 @@ import org.springframework.stereotype.Service
 import org.springframework.transaction.support.TransactionTemplate
 import java.math.BigDecimal
 import java.util.UUID
+
 
 @Service
 @ConditionalOnMpOrdersAdapter
@@ -259,14 +267,84 @@ class MpOrderApplicationWorker(
     }
 
     private fun terminateUnpaid(inboxId: Long, attempt: AttemptRow, official: OfficialOrderResource, effect: CommercialEffect): Boolean {
-        if (MpOrderCommercialConflictPolicy.forTerminateUnpaid(commercialHistory(attempt.orderId)) != OrderCommercialConflict.None) {
-            quarantine(inboxId, ORDER_COMMERCIAL_CONFLICT)
+        // Lock every attempt for the order before admission (E34-A2).
+        val attempts = jdbc.query(
+            """SELECT id,state,error_sanitized,remote_work_kind,remote_work_id
+               FROM mp_checkout_attempts WHERE order_id=? ORDER BY id FOR UPDATE""",
+            { rs, _ ->
+                val kind = RemoteWorkKind.fromWire(rs.getString("remote_work_kind"))
+                val ownerId = rs.getObject("remote_work_id", UUID::class.java)
+                TerminalUnpaidAttemptView(
+                    id = rs.getLong("id"),
+                    state = CheckoutAttemptState.fromWire(rs.getString("state")),
+                    owner = if (kind != null && ownerId != null) RemoteWorkOwner(kind, ownerId) else null,
+                    diagnostic = AttemptRemoteDiagnostic.fromWire(rs.getString("error_sanitized")),
+                )
+            },
+            attempt.orderId,
+        )
+        val target = attempts.firstOrNull { it.id == attempt.id }
+        if (target == null) {
+            quarantine(inboxId, "ATTEMPT_NOT_BOUND")
             return false
         }
+        val paymentStatusWire = jdbc.queryForObject(
+            "SELECT status FROM payments WHERE id=? AND order_id=? FOR UPDATE",
+            String::class.java,
+            attempt.paymentId,
+            attempt.orderId,
+        )
+        val finance = TerminalUnpaidFinance(
+            paymentStatus = PaymentStatus.fromWire(paymentStatusWire),
+            contradictoryAccreditedTransaction = jdbc.queryForObject(
+                """SELECT EXISTS (
+                     SELECT 1 FROM mp_order_payment_transactions t
+                     WHERE t.attempt_id IN (SELECT id FROM mp_checkout_attempts WHERE order_id=?)
+                       AND lower(t.status) IN ('accredited','approved','processed')
+                   )""",
+                Boolean::class.java,
+                attempt.orderId,
+            ) == true,
+        )
+        when (
+            val admission = TerminalUnpaidAdmissionPolicy.decide(
+                target = target,
+                siblings = attempts.filter { it.id != target.id },
+                paid = official.paidAmountEvidence,
+                finance = finance,
+                history = commercialHistory(attempt.orderId),
+            )
+        ) {
+            is TerminalUnpaidAdmission.Retryable -> {
+                retry(inboxId, admission.code)
+                return false
+            }
+            is TerminalUnpaidAdmission.Conflict -> {
+                quarantine(inboxId, admission.code)
+                return false
+            }
+            TerminalUnpaidAdmission.Admit -> Unit
+        }
         val paymentStatus = if (effect == CommercialEffect.REJECT) PaymentStatus.REJECTED else PaymentStatus.CANCELLED
-        jdbc.update("UPDATE payments SET status=?,updated_at=now() WHERE id=? AND order_id=? AND status='PENDING'", paymentStatus.name, attempt.paymentId, attempt.orderId)
-        jdbc.update("UPDATE orders SET status='CANCELLED',updated_at=now() WHERE id=? AND status='PENDING_PAYMENT'", attempt.orderId)
-        jdbc.update("UPDATE mp_checkout_attempts SET state='TERMINAL_UNPAID_VERIFIED',updated_at=now() WHERE id=?", attempt.id)
+        val admitted = jdbc.update(
+            """UPDATE mp_checkout_attempts
+               SET state='TERMINAL_UNPAID_VERIFIED',updated_at=now()
+               WHERE id=? AND state IN ('READY_FOR_REDIRECT','AWAITING_RESULT','TERMINAL_UNPAID_VERIFIED')
+                 AND remote_work_kind IS NULL""",
+            attempt.id,
+        )
+        if (admitted == 0) {
+            retry(inboxId, "TERMINAL_ADMISSION_LOST")
+            return false
+        }
+        jdbc.update(
+            "UPDATE payments SET status=?,updated_at=now() WHERE id=? AND order_id=? AND status='PENDING'",
+            paymentStatus.name, attempt.paymentId, attempt.orderId,
+        )
+        jdbc.update(
+            "UPDATE orders SET status='CANCELLED',updated_at=now() WHERE id=? AND status='PENDING_PAYMENT'",
+            attempt.orderId,
+        )
         persistTransactions(attempt.id, official)
         val applicationId = jdbc.query(
             """INSERT INTO mp_order_commercial_applications(

@@ -51,6 +51,7 @@ data class OfficialOrderResource(
     val applicationId: String,
     val totalAmount: BigDecimal,
     val paidAmount: BigDecimal,
+    val paidAmountEvidence: OfficialPaidAmount,
     val currency: PaymentCurrency,
     val status: String,
     val statusDetail: String,

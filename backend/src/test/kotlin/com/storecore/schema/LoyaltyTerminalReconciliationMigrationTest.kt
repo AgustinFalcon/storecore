@@ -111,7 +111,7 @@ class LoyaltyTerminalReconciliationMigrationTest {
             assertEquals("55", migration("55").migrate().targetSchemaVersion.toString())
             dormant(db)
             migration("55").validate()
-            assertEquals("56", migration().migrate().targetSchemaVersion.toString())
+            assertEquals("57", migration().migrate().targetSchemaVersion.toString())
             assertTrue(db.queryForObject("SELECT prosrc FROM pg_proc WHERE oid='public.loyalty_terminal_settle(uuid,bigint)'::regprocedure", String::class.java)!!
                 .contains("LOYALTY_TERMINAL_SETTLEMENT_NOT_ACTIVATED"))
             assertFalse(db.queryForObject("SELECT has_function_privilege('storecore_runtime','public.loyalty_terminal_settle_v1(jsonb)','EXECUTE')", Boolean::class.java)!!)
