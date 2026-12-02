@@ -188,8 +188,11 @@ class LoyaltyCheckoutEvidenceMigrationTest {
 
     private fun reconcileProviderAndReporting(jdbc: JdbcTemplate, order: Long, item: Long, payment: Long) {
         val source = jdbc.dataSource!!
-        // This stage is pinned at V44, which predates the V49 fence the attempt service reads; an empty stand-in keeps the V44 assertions exact.
+        // This stage is pinned at V44, which predates the V49 fence and V57 remote-work owner columns the
+        // attempt service reads; empty stand-ins keep the V44 historical-identity assertions exact.
         jdbc.execute("CREATE TABLE IF NOT EXISTS loyalty_unpaid_retry_fences(order_id BIGINT PRIMARY KEY)")
+        jdbc.execute("ALTER TABLE mp_checkout_attempts ADD COLUMN IF NOT EXISTS remote_work_kind VARCHAR(16) NULL")
+        jdbc.execute("ALTER TABLE mp_checkout_attempts ADD COLUMN IF NOT EXISTS remote_work_id UUID NULL")
         val provider = "evidence-provider-${UUID.randomUUID()}"
         val requests = mutableListOf<com.storecore.commerce.application.port.output.OfficialOrderCreateRequest>()
         val commands = object : com.storecore.commerce.application.port.output.OfficialOrderCommandPort {

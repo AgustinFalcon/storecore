@@ -11,6 +11,7 @@ import com.storecore.commerce.application.port.output.WebhookSignatureDecision
 import com.storecore.commerce.domain.CreationObservation
 import com.storecore.commerce.domain.OfficialOrderResource
 import com.storecore.commerce.domain.OfficialOrderTransaction
+import com.storecore.commerce.domain.OfficialPaidAmount
 import com.storecore.commerce.domain.PaymentCurrency
 import com.storecore.commerce.domain.RemoteOrderCandidate
 import com.storecore.commerce.infrastructure.mporders.CheckoutAttemptCheckpoint
@@ -425,6 +426,80 @@ class MpOrdersCheckoutIntegrationTest(
     }
 
     @Test
+    fun `terminate unpaid while recover search in flight leaves finance untouched and stays retryable`() {
+        val orderId = checkout("SKU-E34A2-INFLIGHT-${UUID.randomUUID()}")
+        val providerOrderId = "ORD-E34A2-INFLIGHT-${UUID.randomUUID()}"
+        bindRemote(orderId, providerOrderId, status = "canceled", detail = "by_collector", paid = BigDecimal.ZERO)
+        val attemptId = jdbc.queryForObject("SELECT id FROM mp_checkout_attempts WHERE order_id=?", Long::class.java, orderId)!!
+        Fakes.searchHandler.set { throw IllegalStateException("leave stuck marker for terminal race") }
+        try {
+            runCatching { attempts.recover(attemptId) }
+        } finally {
+            Fakes.searchHandler.set(null)
+        }
+        assertEquals("RECOVERY_REQUIRED", jdbc.queryForObject("SELECT state FROM mp_checkout_attempts WHERE id=?", String::class.java, attemptId))
+        assertEquals(RecoverSearchMarker.IN_FLIGHT.wire, jdbc.queryForObject("SELECT error_sanitized FROM mp_checkout_attempts WHERE id=?", String::class.java, attemptId))
+        assertEquals(null, jdbc.queryForObject("SELECT remote_work_kind FROM mp_checkout_attempts WHERE id=?", String::class.java, attemptId))
+        val before = commercialState(orderId)
+        notify(providerOrderId, "evt-e34a2-inflight", "req-e34a2-inflight")
+        assertEquals(0, worker.process())
+        assertEquals("RETRYABLE", processingStatus(providerOrderId))
+        assertEquals("RECOVER_SEARCH_IN_FLIGHT", processingError(providerOrderId))
+        assertEquals(before, commercialState(orderId))
+        assertEquals("PENDING", jdbc.queryForObject("SELECT status FROM payments WHERE order_id=?", String::class.java, orderId))
+        assertEquals("PENDING_PAYMENT", jdbc.queryForObject("SELECT status FROM orders WHERE id=?", String::class.java, orderId))
+    }
+
+    @Test
+    fun `terminate unpaid with positive paid amount quarantines without mutation`() {
+        val orderId = checkout("SKU-E34A2-PAID-${UUID.randomUUID()}")
+        val providerOrderId = "ORD-E34A2-PAID-${UUID.randomUUID()}"
+        bindRemote(orderId, providerOrderId, status = "canceled", detail = "by_collector", paid = BigDecimal("10.00"))
+        val before = commercialState(orderId)
+        notify(providerOrderId, "evt-e34a2-paid", "req-e34a2-paid")
+        assertEquals(0, worker.process())
+        assertEquals("QUARANTINED", processingStatus(providerOrderId))
+        assertEquals("PAID_AMOUNT_NOT_ZERO", processingError(providerOrderId))
+        assertEquals(before, commercialState(orderId))
+    }
+
+    @Test
+    fun `sibling terminal with mismatched unpaid evidence blocks terminate unpaid`() {
+        val orderId = checkout("SKU-E34A2-SIBLING-${UUID.randomUUID()}")
+        val providerOrderId = "ORD-E34A2-SIBLING-${UUID.randomUUID()}"
+        bindRemote(orderId, providerOrderId, status = "canceled", detail = "by_collector", paid = BigDecimal.ZERO)
+        val targetAttempt = jdbc.queryForObject("SELECT id FROM mp_checkout_attempts WHERE order_id=?", Long::class.java, orderId)!!
+        val paymentId = jdbc.queryForObject("SELECT payment_id FROM mp_checkout_attempts WHERE id=?", Long::class.java, targetAttempt)!!
+        // SUPERSEDED sibling whose commercial row points at another provider order and a non-zero amount.
+        val siblingId = jdbc.queryForObject(
+            """INSERT INTO mp_checkout_attempts(
+                 order_id,payment_id,attempt_no,external_reference,idempotency_key,request_hash,
+                 amount,currency,snapshot,provider_order_id,state
+               ) VALUES (?,?,2,?,?,?,10.00,'ARS','{}',?,'SUPERSEDED') RETURNING id""",
+            Long::class.java,
+            orderId, paymentId, UUID.randomUUID().toString(), UUID.randomUUID(), "e".repeat(64), "ORD-OTHER-${UUID.randomUUID()}",
+        )!!
+        val seedQueryId = "seed-sibling-${UUID.randomUUID()}"
+        val inbox = jdbc.queryForObject(
+            """INSERT INTO mp_order_notification_inbox(raw_topic,query_data_id,provider_order_id_candidate,x_request_id,
+               signature_version,signature_result,envelope_redacted,disposition)
+               VALUES ('order',?,?,?,'v1','ACCEPTED','{}','QUARANTINED') RETURNING id""",
+            Long::class.java, seedQueryId, seedQueryId, "req-${UUID.randomUUID()}",
+        )!!
+        jdbc.update(
+            """INSERT INTO mp_order_commercial_applications(inbox_id,attempt_id,order_id,provider_order_id,transition,confirmed_amount,confirmed_currency)
+               VALUES (?,?,?,?,'PAYMENT_CANCELLED',10.00,'ARS')""",
+            inbox, siblingId, orderId, "ORD-MISMATCH-${UUID.randomUUID()}",
+        )
+        val before = commercialState(orderId)
+        notify(providerOrderId, "evt-e34a2-sibling", "req-e34a2-sibling")
+        assertEquals(0, worker.process())
+        assertEquals("QUARANTINED", processingStatus(providerOrderId))
+        assertEquals("SIBLING_SUPERSEDED_UNSETTLED", processingError(providerOrderId))
+        assertEquals(before, commercialState(orderId))
+    }
+
+    @Test
     fun `unknown persisted commercial history quarantines every terminal effect without domain mutation`() {
         val effects = listOf(
             Triple("processed", "accredited", null),
@@ -670,22 +745,12 @@ class MpOrdersCheckoutIntegrationTest(
         val attemptId = jdbc.queryForObject("SELECT id FROM mp_checkout_attempts WHERE order_id=?", Long::class.java, orderId)!!
         val providerOrderId = "ORD-RACE-${UUID.randomUUID()}"
         val checkoutUrl = "https://www.mercadopago.com.ar/checkout/$providerOrderId"
-        val arrivals = CountDownLatch(2)
-        val sequence = AtomicInteger()
+        val arrivals = CountDownLatch(1)
+        val createsBefore = Fakes.createRequests.size
         Fakes.throwOnCreate.set(false)
         Fakes.createHandler.set { _ ->
-            val position = sequence.incrementAndGet()
             arrivals.countDown()
-            check(arrivals.await(10, TimeUnit.SECONDS)) { "both concurrent creates must arrive" }
-            if (position == 1) {
-                CreationObservation.VerifiedSuccess(providerOrderId, checkoutUrl)
-            } else {
-                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-                while (System.nanoTime() < deadline && jdbc.queryForObject("SELECT state FROM mp_checkout_attempts WHERE id=?", String::class.java, attemptId) != "READY_FOR_REDIRECT") {
-                    Thread.sleep(10)
-                }
-                CreationObservation.Timeout
-            }
+            CreationObservation.VerifiedSuccess(providerOrderId, checkoutUrl)
         }
         val executor = Executors.newFixedThreadPool(2)
         try {
@@ -693,7 +758,14 @@ class MpOrdersCheckoutIntegrationTest(
                 executor.submit<Map<String, Any?>> { attempts.postAndBind(attemptId) },
                 executor.submit<Map<String, Any?>> { attempts.postAndBind(attemptId) },
             ).map { it.get(15, TimeUnit.SECONDS) }
-            assertTrue(outcomes.any { it["state"] == "READY_FOR_REDIRECT" }, outcomes.toString())
+            // E34-A2 exclusive CREATE owner: only one remote create is admitted; the peer is refused.
+            assertTrue(outcomes.any { it["state"] == "READY_FOR_REDIRECT" && it["checkoutUrl"] != null }, outcomes.toString())
+            assertTrue(
+                outcomes.any { it["state"] == "POSTING" || (it["state"] == "READY_FOR_REDIRECT" && it["checkoutUrl"] == null) },
+                outcomes.toString(),
+            )
+            assertEquals(createsBefore + 1, Fakes.createRequests.size, "exclusive CREATE owner admits only one remote create")
+            assertTrue(arrivals.await(10, TimeUnit.SECONDS))
         } finally {
             executor.shutdownNow()
             Fakes.createHandler.set(null)
@@ -1148,36 +1220,33 @@ class MpOrdersCheckoutIntegrationTest(
         val orderId = Regex(""""orderId"\s*:\s*"(\d+)"""").find(checkout.body!!)!!.groupValues[1].toLong()
         val attemptId = jdbc.queryForObject("SELECT id FROM mp_checkout_attempts WHERE order_id=?", Long::class.java, orderId)!!
         val providerA = "ORD-INFLIGHT-A-${UUID.randomUUID()}"
-        val providerB = "ORD-INFLIGHT-B-${UUID.randomUUID()}"
         val urlA = "https://www.mercadopago.com.ar/checkout/$providerA"
         val firstEntered = CountDownLatch(1)
         val releaseFirst = CountDownLatch(1)
-        val sequence = AtomicInteger()
+        val createsBefore = Fakes.createRequests.size
         Fakes.throwOnCreate.set(false)
         Fakes.createHandler.set {
-            when (sequence.incrementAndGet()) {
-                1 -> {
-                    firstEntered.countDown()
-                    check(releaseFirst.await(10, TimeUnit.SECONDS)) { "late start must be released" }
-                    CreationObservation.VerifiedSuccess(providerA, urlA)
-                }
-                2 -> CreationObservation.VerifiedSuccess(providerB, "https://www.mercadopago.com.ar/checkout/$providerB")
-                else -> CreationObservation.VerifiedSuccess(providerB, "https://www.mercadopago.com.ar/checkout/$providerB")
-            }
+            firstEntered.countDown()
+            check(releaseFirst.await(10, TimeUnit.SECONDS)) { "late peer must be observed while CREATE owner is live" }
+            CreationObservation.VerifiedSuccess(providerA, urlA)
         }
         val executor = Executors.newSingleThreadExecutor()
         try {
             val inFlightStart = executor.submit<String?> { attempts.startForLocalOrder(orderId) }
             assertTrue(firstEntered.await(10, TimeUnit.SECONDS), "start must reach remote create")
-            assertEquals("READY_FOR_REDIRECT", attempts.postAndBind(attemptId)["state"])
+            // Exclusive CREATE owner refuses a concurrent postAndBind; it cannot bind a second provider order.
+            assertEquals("POSTING", attempts.postAndBind(attemptId)["state"])
+            assertEquals(null, jdbc.queryForObject("SELECT provider_order_id FROM mp_checkout_attempts WHERE id=?", String::class.java, attemptId))
             releaseFirst.countDown()
-            assertEquals(null, inFlightStart.get(15, TimeUnit.SECONDS), "quarantine must suppress the late URL")
+            assertEquals(urlA, inFlightStart.get(15, TimeUnit.SECONDS), "owner holder binds the sole CREATE result")
         } finally {
             releaseFirst.countDown()
             executor.shutdownNow()
             Fakes.createHandler.set(null)
         }
-        assertEquals("QUARANTINED", jdbc.queryForObject("SELECT state FROM mp_checkout_attempts WHERE id=?", String::class.java, attemptId))
+        assertEquals("READY_FOR_REDIRECT", jdbc.queryForObject("SELECT state FROM mp_checkout_attempts WHERE id=?", String::class.java, attemptId))
+        assertEquals(providerA, jdbc.queryForObject("SELECT provider_order_id FROM mp_checkout_attempts WHERE id=?", String::class.java, attemptId))
+        assertEquals(createsBefore + 1, Fakes.createRequests.size, "peer refused at admission must not call create")
     }
 
     @Test
@@ -2076,6 +2145,7 @@ class MpOrdersCheckoutIntegrationTest(
             applicationId = "app-1",
             totalAmount = amount,
             paidAmount = paidAmount,
+            paidAmountEvidence = OfficialPaidAmount.Explicit(paidAmount),
             currency = currency,
             status = status,
             statusDetail = detail,

@@ -20,6 +20,7 @@ import com.storecore.commerce.domain.ProposeAttemptInput
 import com.storecore.commerce.domain.RecoverSearchMarker
 import com.storecore.commerce.domain.RecoveryDisposition
 import com.storecore.commerce.domain.RecoveryReason
+import com.storecore.commerce.domain.RemoteWorkKind
 import com.storecore.commerce.domain.SearchDecision
 import com.storecore.commerce.domain.SearchEvaluationInput
 import com.storecore.commerce.domain.SearchLimits
@@ -147,26 +148,39 @@ class MpCheckoutAttemptService(
     fun postAndBind(attemptId: Long): Map<String, Any?> {
         val attempt = load(attemptId)
         if (!commands.configured() && properties.adapterMode != MpOrdersAdapterMode.FAKE) throw CommerceValidation("MP_ORDERS_UNCONFIGURED")
+        val ownerId = UUID.randomUUID()
         val admission = transactions.execute {
             val orderId = lockAttemptOrder(attemptId)
             if (unpaidRetryFenced(orderId)) return@execute Admission.Refused(currentState(attemptId))
-            val admitted = jdbc.update("UPDATE mp_checkout_attempts SET state='POSTING',updated_at=now() WHERE id=? AND state IN ('CREATED','POSTING')", attemptId)
+            val admitted = jdbc.update(
+                """UPDATE mp_checkout_attempts
+                   SET state='POSTING',remote_work_kind=?,remote_work_id=?,updated_at=now()
+                   WHERE id=? AND state IN ('CREATED','POSTING') AND remote_work_kind IS NULL""",
+                RemoteWorkKind.CREATE.name, ownerId, attemptId,
+            )
             if (admitted == 1) Admission.Admitted else Admission.Refused(currentState(attemptId))
         } ?: throw CommerceValidation("ATTEMPT_ADMISSION_FAILED")
         if (admission is Admission.Refused) return mapOf("state" to admission.state.name, "checkoutUrl" to null)
-        val observation = commands.create(
-            OfficialOrderCreateRequest(attempt.idempotencyKey, attempt.externalReference, attempt.amount, attempt.currency, attempt.requestHash),
-        )
+        val observation = try {
+            commands.create(
+                OfficialOrderCreateRequest(attempt.idempotencyKey, attempt.externalReference, attempt.amount, attempt.currency, attempt.requestHash),
+            )
+        } catch (error: RuntimeException) {
+            // Adapter-level create failure: clear this CREATE owner, keep POSTING so a later retry can admit.
+            // A true process death before this catch leaves the owner set and fails closed for terminal unpaid.
+            clearOwnerKeepPosting(attemptId, ownerId, RemoteWorkKind.CREATE)
+            throw error
+        }
         return when (val decision = MpCheckoutAttemptPolicy.classifyCreation(observation)) {
             is CreationDecision.ReadyForRedirect -> {
                 if (!properties.allowlistedCheckoutUrl(decision.checkoutUrl)) {
-                    markQuarantined(attemptId, "CHECKOUT_URL_NOT_ALLOWLISTED")
+                    markQuarantined(attemptId, "CHECKOUT_URL_NOT_ALLOWLISTED", ownerId, RemoteWorkKind.CREATE)
                     return mapOf("state" to "QUARANTINED")
                 }
-                bind(attemptId, decision.providerOrderId, decision.checkoutUrl)
+                bind(attemptId, decision.providerOrderId, decision.checkoutUrl, ownerId, RemoteWorkKind.CREATE)
             }
             is CreationDecision.Recovery -> {
-                recordCreateRecovery(attemptId, decision.reason)
+                recordCreateRecovery(attemptId, decision.reason, ownerId, RemoteWorkKind.CREATE)
                 mapOf("state" to decision.reason.disposition.persistedState, "reason" to decision.reason.name)
             }
         }
@@ -174,21 +188,32 @@ class MpCheckoutAttemptService(
 
     fun recover(attemptId: Long): Map<String, Any?> {
         val attempt = load(attemptId)
+        val ownerId = UUID.randomUUID()
         val admission = transactions.execute {
             val orderId = lockAttemptOrder(attemptId)
             if (unpaidRetryFenced(orderId)) return@execute Admission.Refused(currentState(attemptId))
             val admitted = jdbc.update(
-                "UPDATE mp_checkout_attempts SET state='RECOVERY_REQUIRED',error_sanitized=?,updated_at=now() WHERE id=? AND state IN ('CREATED','POSTING','RECOVERY_REQUIRED','READY_FOR_REDIRECT','AWAITING_RESULT')",
-                RecoverSearchMarker.IN_FLIGHT.wire, attemptId,
+                """UPDATE mp_checkout_attempts
+                   SET state='RECOVERY_REQUIRED',error_sanitized=?,remote_work_kind=?,remote_work_id=?,updated_at=now()
+                   WHERE id=? AND state IN ('CREATED','POSTING','RECOVERY_REQUIRED','READY_FOR_REDIRECT','AWAITING_RESULT')
+                     AND remote_work_kind IS NULL""",
+                RecoverSearchMarker.IN_FLIGHT.wire, RemoteWorkKind.SEARCH.name, ownerId, attemptId,
             )
             if (admitted == 1) Admission.Admitted else Admission.Refused(currentState(attemptId))
         } ?: throw CommerceValidation("ATTEMPT_ADMISSION_FAILED")
         if (admission is Admission.Refused) return mapOf("state" to admission.state.name, "checkoutUrl" to null)
         val queriedAt = jdbc.queryForObject("SELECT clock_timestamp()", OffsetDateTime::class.java)!!.toInstant()
         val window = SearchWindow(attempt.createdAt.minus(Duration.ofMinutes(5)), queriedAt.plus(Duration.ofMinutes(5)), queriedAt)
-        val result = commands.search(
-            OfficialOrderSearchQuery(attempt.externalReference, window.from, window.to, 1, 20),
-        )
+        val result = try {
+            commands.search(
+                OfficialOrderSearchQuery(attempt.externalReference, window.from, window.to, 1, 20),
+            )
+        } catch (error: RuntimeException) {
+            // Controlled search failure: clear this SEARCH owner, keep RECOVERY_REQUIRED + in-flight marker
+            // so a later recover can re-admit. Hard-crash without this catch leaves the owner set.
+            clearOwnerKeepInFlightMarker(attemptId, ownerId, RemoteWorkKind.SEARCH)
+            throw error
+        }
         val decision = MpCheckoutAttemptPolicy.evaluateSearch(
             SearchEvaluationInput(
                 attemptCreatedAt = attempt.createdAt,
@@ -204,83 +229,152 @@ class MpCheckoutAttemptService(
             ),
         )
         return when (decision) {
-            is SearchDecision.Bind -> bind(attemptId, decision.providerOrderId, null)
+            is SearchDecision.Bind -> bind(attemptId, decision.providerOrderId, null, ownerId, RemoteWorkKind.SEARCH)
             is SearchDecision.Recovery -> {
-                recordAuthoritativeRecovery(attemptId, decision.reason)
+                recordAuthoritativeRecovery(attemptId, decision.reason, ownerId, RemoteWorkKind.SEARCH)
                 mapOf("state" to decision.reason.disposition.persistedState, "reason" to decision.reason.name)
             }
         }
     }
 
-    private fun bind(attemptId: Long, providerOrderId: String, checkoutUrl: String?): Map<String, Any?> {
+    private fun bind(
+        attemptId: Long,
+        providerOrderId: String,
+        checkoutUrl: String?,
+        ownerId: UUID,
+        ownerKind: RemoteWorkKind,
+    ): Map<String, Any?> {
         return transactions.execute {
             val fenced = unpaidRetryFenced(lockAttemptOrder(attemptId))
-            val current = jdbc.query("SELECT provider_order_id,state,checkout_url FROM mp_checkout_attempts WHERE id=? FOR UPDATE", { rs, _ -> Triple(rs.getString("provider_order_id"), CheckoutAttemptState.fromWire(rs.getString("state")), rs.getString("checkout_url")) }, attemptId).singleOrNull() ?: throw CommerceValidation("ATTEMPT_NOT_FOUND")
-            if (!MpCheckoutAttemptPolicy.allowsRemoteBinding(current.second, fenced)) return@execute mapOf("state" to current.second.name, "providerOrderId" to current.first, "checkoutUrl" to null)
-            when (val decision = MpCheckoutAttemptPolicy.bind(current.first, providerOrderId)) {
+            val current = jdbc.query(
+                "SELECT provider_order_id,state,checkout_url,remote_work_id FROM mp_checkout_attempts WHERE id=? FOR UPDATE",
+                { rs, _ ->
+                    BindRow(
+                        rs.getString("provider_order_id"),
+                        CheckoutAttemptState.fromWire(rs.getString("state")),
+                        rs.getString("checkout_url"),
+                        rs.getObject("remote_work_id", UUID::class.java),
+                    )
+                },
+                attemptId,
+            ).singleOrNull() ?: throw CommerceValidation("ATTEMPT_NOT_FOUND")
+            if (current.ownerId != ownerId) {
+                return@execute mapOf("state" to current.state.name, "providerOrderId" to current.providerOrderId, "checkoutUrl" to null)
+            }
+            if (!MpCheckoutAttemptPolicy.allowsRemoteBinding(current.state, fenced)) {
+                return@execute mapOf("state" to current.state.name, "providerOrderId" to current.providerOrderId, "checkoutUrl" to null)
+            }
+            when (val decision = MpCheckoutAttemptPolicy.bind(current.providerOrderId, providerOrderId)) {
                 is BindDecision.Bind, is BindDecision.Replay -> {
                     val url = checkoutUrl ?: jdbc.queryForObject("SELECT checkout_url FROM mp_checkout_attempts WHERE id=?", String::class.java, attemptId)
-                    jdbc.update(
-                        "UPDATE mp_checkout_attempts SET provider_order_id=?,checkout_url=COALESCE(?,checkout_url),state='READY_FOR_REDIRECT',error_sanitized=NULL,updated_at=now() WHERE id=?",
-                        providerOrderId, url, attemptId,
+                    val cleared = jdbc.update(
+                        """UPDATE mp_checkout_attempts
+                           SET provider_order_id=?,checkout_url=COALESCE(?,checkout_url),state='READY_FOR_REDIRECT',
+                               error_sanitized=NULL,remote_work_kind=NULL,remote_work_id=NULL,updated_at=now()
+                           WHERE id=? AND remote_work_kind=? AND remote_work_id=?""",
+                        providerOrderId, url, attemptId, ownerKind.name, ownerId,
                     )
+                    if (cleared == 0) {
+                        return@execute mapOf("state" to current.state.name, "providerOrderId" to current.providerOrderId, "checkoutUrl" to null)
+                    }
                     mapOf("state" to "READY_FOR_REDIRECT", "providerOrderId" to providerOrderId, "checkoutUrl" to url)
                 }
                 is BindDecision.Conflict -> {
-                    markQuarantined(attemptId, "PROVIDER_ORDER_CONFLICT")
+                    markQuarantined(attemptId, "PROVIDER_ORDER_CONFLICT", ownerId, ownerKind)
                     mapOf("state" to "QUARANTINED")
                 }
                 is BindDecision.Recovery -> {
-                    recordAuthoritativeRecovery(attemptId, decision.reason)
+                    recordAuthoritativeRecovery(attemptId, decision.reason, ownerId, ownerKind)
                     mapOf("state" to decision.reason.disposition.persistedState)
                 }
             }
         } ?: mapOf("state" to "RECOVERY_REQUIRED")
     }
 
-    private fun recordCreateRecovery(attemptId: Long, reason: RecoveryReason) {
+    private fun recordCreateRecovery(attemptId: Long, reason: RecoveryReason, ownerId: UUID, ownerKind: RemoteWorkKind) {
         when (reason.disposition) {
-            RecoveryDisposition.RETRYABLE -> markInconclusiveRecovery(attemptId, reason.name)
-            RecoveryDisposition.QUARANTINE -> markQuarantined(attemptId, reason.name)
+            RecoveryDisposition.RETRYABLE -> markInconclusiveRecovery(attemptId, reason.name, ownerId, ownerKind)
+            RecoveryDisposition.QUARANTINE -> markQuarantined(attemptId, reason.name, ownerId, ownerKind)
         }
     }
 
-    private fun recordAuthoritativeRecovery(attemptId: Long, reason: RecoveryReason) {
+    private fun recordAuthoritativeRecovery(attemptId: Long, reason: RecoveryReason, ownerId: UUID, ownerKind: RemoteWorkKind) {
         when (reason.disposition) {
-            RecoveryDisposition.RETRYABLE -> markRecovery(attemptId, reason.name)
-            RecoveryDisposition.QUARANTINE -> markQuarantined(attemptId, reason.name)
+            RecoveryDisposition.RETRYABLE -> markRecovery(attemptId, reason.name, ownerId, ownerKind)
+            RecoveryDisposition.QUARANTINE -> markQuarantined(attemptId, reason.name, ownerId, ownerKind)
         }
     }
 
-    private fun markRecovery(attemptId: Long, reason: String) {
+    private fun markRecovery(attemptId: Long, reason: String, ownerId: UUID, ownerKind: RemoteWorkKind) {
         transactions.executeWithoutResult {
             lockAttemptOrder(attemptId)
             jdbc.update(
-                "UPDATE mp_checkout_attempts SET state='RECOVERY_REQUIRED',error_sanitized=?,updated_at=now() WHERE id=? AND state IN ('CREATED','POSTING','RECOVERY_REQUIRED','READY_FOR_REDIRECT','AWAITING_RESULT')",
-                reason.take(200), attemptId,
+                """UPDATE mp_checkout_attempts
+                   SET state='RECOVERY_REQUIRED',error_sanitized=?,remote_work_kind=NULL,remote_work_id=NULL,updated_at=now()
+                   WHERE id=? AND remote_work_kind=? AND remote_work_id=?
+                     AND state IN ('CREATED','POSTING','RECOVERY_REQUIRED','READY_FOR_REDIRECT','AWAITING_RESULT')""",
+                reason.take(200), attemptId, ownerKind.name, ownerId,
             )
         }
     }
 
-    private fun markInconclusiveRecovery(attemptId: Long, reason: String) {
+    private fun markInconclusiveRecovery(attemptId: Long, reason: String, ownerId: UUID, ownerKind: RemoteWorkKind) {
         transactions.executeWithoutResult {
             lockAttemptOrder(attemptId)
             jdbc.update(
-                "UPDATE mp_checkout_attempts SET state='RECOVERY_REQUIRED',error_sanitized=?,updated_at=now() WHERE id=? AND state IN ('CREATED','POSTING','RECOVERY_REQUIRED')",
-                reason.take(200), attemptId,
+                """UPDATE mp_checkout_attempts
+                   SET state='RECOVERY_REQUIRED',error_sanitized=?,remote_work_kind=NULL,remote_work_id=NULL,updated_at=now()
+                   WHERE id=? AND remote_work_kind=? AND remote_work_id=?
+                     AND state IN ('CREATED','POSTING','RECOVERY_REQUIRED')""",
+                reason.take(200), attemptId, ownerKind.name, ownerId,
             )
         }
     }
 
-    private fun markQuarantined(attemptId: Long, reason: String) {
+    private fun markQuarantined(attemptId: Long, reason: String, ownerId: UUID, ownerKind: RemoteWorkKind) {
         transactions.executeWithoutResult {
             lockAttemptOrder(attemptId)
             jdbc.update(
-                "UPDATE mp_checkout_attempts SET state='QUARANTINED',error_sanitized=?,updated_at=now() WHERE id=? AND state IN ('CREATED','POSTING','RECOVERY_REQUIRED','READY_FOR_REDIRECT','AWAITING_RESULT')",
-                reason.take(200), attemptId,
+                """UPDATE mp_checkout_attempts
+                   SET state='QUARANTINED',error_sanitized=?,remote_work_kind=NULL,remote_work_id=NULL,updated_at=now()
+                   WHERE id=? AND remote_work_kind=? AND remote_work_id=?
+                     AND state IN ('CREATED','POSTING','RECOVERY_REQUIRED','READY_FOR_REDIRECT','AWAITING_RESULT')""",
+                reason.take(200), attemptId, ownerKind.name, ownerId,
             )
         }
     }
+
+    private fun clearOwnerKeepInFlightMarker(attemptId: Long, ownerId: UUID, ownerKind: RemoteWorkKind) {
+        transactions.executeWithoutResult {
+            lockAttemptOrder(attemptId)
+            jdbc.update(
+                """UPDATE mp_checkout_attempts
+                   SET remote_work_kind=NULL,remote_work_id=NULL,updated_at=now()
+                   WHERE id=? AND remote_work_kind=? AND remote_work_id=?
+                     AND state='RECOVERY_REQUIRED' AND error_sanitized=?""",
+                attemptId, ownerKind.name, ownerId, RecoverSearchMarker.IN_FLIGHT.wire,
+            )
+        }
+    }
+
+    private fun clearOwnerKeepPosting(attemptId: Long, ownerId: UUID, ownerKind: RemoteWorkKind) {
+        transactions.executeWithoutResult {
+            lockAttemptOrder(attemptId)
+            jdbc.update(
+                """UPDATE mp_checkout_attempts
+                   SET remote_work_kind=NULL,remote_work_id=NULL,updated_at=now()
+                   WHERE id=? AND remote_work_kind=? AND remote_work_id=? AND state='POSTING'""",
+                attemptId, ownerKind.name, ownerId,
+            )
+        }
+    }
+
+    private data class BindRow(
+        val providerOrderId: String?,
+        val state: CheckoutAttemptState,
+        val checkoutUrl: String?,
+        val ownerId: UUID?,
+    )
 
     private sealed interface Admission {
         object Admitted : Admission

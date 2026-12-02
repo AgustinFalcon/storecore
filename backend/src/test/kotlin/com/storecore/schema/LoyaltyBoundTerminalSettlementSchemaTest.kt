@@ -58,7 +58,7 @@ class LoyaltyBoundTerminalSettlementSchemaTest {
             migration("55").validate()
             assertEquals(0, migration("55").migrate().migrationsExecuted)
             // V56 refuses orphan V54-style terminal bundles at actual COMMIT while preserving history.
-            assertEquals("56", migration().migrate().targetSchemaVersion?.toString())
+            assertEquals("57", migration().migrate().targetSchemaVersion?.toString())
             assertEquals("23514", commitSqlState(db) { tx ->
                 val orphan = bound(db)
                 redeem(tx, orphan, 2, "PAYMENT_PENDING")
