@@ -51,3 +51,7 @@ Resultado final posterior a fixture/aserciones: Playwright wallet 6/6 passed, --
 
 - Issue #571 acota el corte CUSTOMER de solo lectura; `CHANGELOG.md` registra el alcance. Master base final de esta preparación: `f9b165da36ad32a413f895992caad1144cd9df1c`; el rebase local no tuvo conflictos.
 - Dos revisores independientes solicitados con GPT-6.1 Sol/medium volvieron a inspeccionar el HEAD con el fixture corregido y dieron aprobación preliminar sin P0–P3. Seguridad ejecutó 6/6 browser sin retries; UX revisó el delta test/SDD y las correcciones previas. El runtime no expone una identidad verificable de modelo/esfuerzo. Esto no reemplaza los dos recibos obligatorios del PR ni el Verify alojado.
+
+## Publicador PSD del Verify 46994147844
+
+La matriz Playwright real terminó con exit 0, pero el job `productive-routes-real-e2e` falló al publicar el censo: `Unknown published surface` para `PCC-016-WALLET`. El publicador seguía aceptando únicamente SC-SURF-01..34 y las dos superficies RD. Se agrega la nueva superficie a `PublishedSurface`, tipo cerrado del borde de publicación con `fromWire` y `Unknown`; valores ajenos siguen rechazados antes de escribir `route-census.json`. Una fixture positiva exige que la ruta wallet se publique con identidad exacta y la negativa conserva el rechazo de una superficie futura. `npm run check:psd-real` pasó localmente (seguridad/redacción, 14 pruebas Node, TS, lint y 150 escenarios descubiertos). Falta revisión dual y Verify alojado del nuevo SHA; esta evidencia no cierra PCC-016 ni acredita aún 7/7.

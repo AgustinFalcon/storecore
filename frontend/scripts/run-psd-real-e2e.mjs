@@ -113,10 +113,15 @@ class PublishedAxeImpact extends PublicationValue {
   static fromWire(raw) { return super.fromWire(raw, this.values); }
 }
 const publishedActionIds = new Set(Object.values(evidenceWire.actionIds));
-const publishedSurfaces = new Set([
-  ...Array.from({ length: 34 }, (_, index) => `SC-SURF-${String(index + 1).padStart(2, '0')}`),
-  'RD-VERIFY-EMAIL', 'RD-USER-ACCOUNT',
-]);
+class PublishedSurface extends PublicationValue {
+  static Psd = Array.from({ length: 34 }, (_, index) =>
+    new PublishedSurface(PUBLICATION_TOKEN, `SC-SURF-${String(index + 1).padStart(2, '0')}`, true));
+  static EmailVerification = new PublishedSurface(PUBLICATION_TOKEN, 'RD-VERIFY-EMAIL', true);
+  static UserAccount = new PublishedSurface(PUBLICATION_TOKEN, 'RD-USER-ACCOUNT', true);
+  static CustomerWallet = new PublishedSurface(PUBLICATION_TOKEN, 'PCC-016-WALLET', true);
+  static values = [...this.Psd, this.EmailVerification, this.UserAccount, this.CustomerWallet];
+  static fromWire(raw) { return super.fromWire(raw, this.values); }
+}
 const publishedFailureFiles = new Set([
   'route-matrix.spec.ts', 'route-matrix-support.ts', 'surfaces.spec.ts',
   'z-action-matrix.spec.ts', 'action-matrix-support.ts', 'support.ts',
@@ -216,13 +221,14 @@ function publishEvidence(reportPath, target = results) {
           assert.equal(raw.axeBlocking, 0);
           assert.equal(PublishedGateResult.fromWire(raw.result), PublishedGateResult.Accepted);
           assert.equal(PublishedActor.fromWire(raw.actor).accepted, true);
-          assert.equal(publishedSurfaces.has(raw.surface), true, 'Unknown published surface');
+          const surface = PublishedSurface.fromWire(raw.surface);
+          assert.equal(surface.accepted, true, 'Unknown published surface');
           const routeKey = `${pathOnly(raw.pattern)}|${raw.width}`;
           assert.equal(routeKeys.has(routeKey), false, 'Duplicate route/viewport evidence');
           routeKeys.add(routeKey);
           // Publish only route identity and counters; do not copy arbitrary nested request data.
           routes.push({ pattern: pathOnly(raw.pattern), width: raw.width, finalPath: pathOnly(raw.finalUrl),
-            actor: raw.actor, surface: raw.surface, evidence: 'REAL_BACKEND',
+            actor: raw.actor, surface: surface.wire, evidence: 'REAL_BACKEND',
             accepted: outcome.accepted, axeBlocking: raw.axeBlocking,
             responses: (raw.responses ?? []).map(response => {
               assert.match(response.method, /^(GET|HEAD|OPTIONS|POST)$/);
@@ -294,8 +300,17 @@ function checkSecurityContracts() {
     writeFileSync(invalid, JSON.stringify(invalidAttachment(overrides)));
     assert.throws(() => publishEvidence(invalid, join(scratch, 'invalid-output')));
   }
-  assert.equal(publishedSurfaces.has('SC-SURF-34'), true);
-  assert.equal(publishedSurfaces.has('SC-SURF-35'), false);
+  const wallet = join(scratch, 'wallet-surface-fixture.json');
+  writeFileSync(wallet, JSON.stringify(invalidAttachment({
+    pattern: 'customer/loyalty', finalUrl: '/customer/loyalty', surface: 'PCC-016-WALLET',
+  })));
+  const walletTarget = join(scratch, 'wallet-surface-report');
+  assert.deepEqual(publishEvidence(wallet, walletTarget), {
+    cases: 1, failures: 0, routeAcceptances: 1, actionAcceptances: 0,
+  });
+  assert.equal(JSON.parse(readFileSync(join(walletTarget, 'route-census.json'), 'utf8'))[0].surface, 'PCC-016-WALLET');
+  assert.equal(PublishedSurface.fromWire('SC-SURF-34').accepted, true);
+  assert.equal(PublishedSurface.fromWire('SC-SURF-35'), PublishedSurface.Unknown);
   assert.equal(BrowserOutcome.fromWire('future-outcome'), BrowserOutcome.Unknown);
   console.log('PSD environment, closed outcomes and evidence redaction checks passed');
 }
