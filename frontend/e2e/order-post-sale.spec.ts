@@ -86,3 +86,24 @@ test('operator order pages use USER reads and preserve safe detail projection', 
   expect(reads.every((url) => url.pathname.includes('/user/orders'))).toBe(true);
   expect(methods.every((method) => method === 'GET')).toBe(true);
 });
+
+for (const [label, fields, total] of [
+  ['moneda ausente', {currency: undefined}, 'Moneda no disponible'],
+  ['moneda futura', {currency: 'FUTURE'}, 'Moneda no disponible'],
+  ['total ausente', {total: undefined}, 'Importe no disponible'],
+  ['total malformado', {total:'0'}, 'Importe no disponible'],
+  ['cero histórico', {total:0}, 'ARS 0,00'],
+] as const) {
+  test('contrato HTTP del pedido: ' + label, async ({page}) => {
+    await mockSession(page, 'customer', [], []);
+    await page.route('**/api/v1/customer/orders/101', route => route.fulfill({json:envelope({...detail,...fields})}));
+    await page.goto('/customer/orders/101');
+    const facts = page.getByRole('region', {name:'Datos históricos de la orden'});
+    await expect(facts.locator('dt').filter({hasText:/^Total$/}).locator('xpath=following-sibling::dd[1]')).toHaveText(total);
+    await expect(page.locator('aside.sc-summary .sc-price')).toHaveText('Total del pedido ' + total);
+    if (total === 'Moneda no disponible') {
+      await expect(page.getByRole('table', {name:'Artículos de la orden'})).not.toContainText(/ARS|FUTURE|90,00/);
+    }
+    await expect(page.getByText('Calle 123', {exact:true})).toBeVisible();
+  });
+}
