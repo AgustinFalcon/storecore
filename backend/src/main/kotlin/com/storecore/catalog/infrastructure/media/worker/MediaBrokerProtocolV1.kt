@@ -7,9 +7,17 @@ enum class MediaBrokerOperation(private val wire: Byte) {
     SEAL_INPUT(1),
     ACK_OUTPUT(2),
     CLAIM_OUTPUT(3),
+    ALLOCATE(4),
+    START(5),
+    TERMINATE(6),
+    INSPECT(7),
+    QUARANTINE(8),
     UNKNOWN(0);
 
     fun toWire(): Byte? = takeUnless { it == UNKNOWN }?.wire
+
+    fun identityOnly(): Boolean =
+        this == START || this == TERMINATE || this == INSPECT || this == QUARANTINE
 
     companion object {
         fun fromWire(raw: Byte): MediaBrokerOperation = entries.firstOrNull { it != UNKNOWN && it.wire == raw } ?: UNKNOWN
@@ -22,6 +30,7 @@ enum class MediaBrokerResult(private val wire: Byte) {
     STALE_REVISION(4),
     ACK_ACCEPTED(5),
     ARTIFACT_READY(6),
+    INSPECTED(7),
     UNKNOWN(0);
 
     fun toWire(): Byte? = takeUnless { it == UNKNOWN }?.wire
@@ -55,8 +64,15 @@ class MediaBrokerRequest private constructor(
             size: Long,
         ): MediaBrokerRequest? = if (
             operation == MediaBrokerOperation.UNKNOWN || jobId.size != 16 || revision <= 0 ||
-            digest.size != 32 || size !in 1..MAX_INPUT_BYTES
+            digest.size != 32 || !payloadAllowed(operation, digest, size)
         ) null else MediaBrokerRequest(operation, jobId, revision, digest, size)
+
+        private fun payloadAllowed(operation: MediaBrokerOperation, digest: ByteArray, size: Long): Boolean =
+            if (operation.identityOnly()) {
+                size == 0L && digest.all { it == 0.toByte() }
+            } else {
+                size in 1..MAX_INPUT_BYTES
+            }
     }
 }
 

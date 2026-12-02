@@ -69,6 +69,40 @@ class MediaBrokerProtocolV1Test {
     }
 
     @Test
+    fun `lifecycle frames match Rust golden vectors`() {
+        val jobId = hex("00112233445566778899aabbccddeeff")
+        val digest = ByteArray(32) { it.toByte() }
+        val zeroDigest = ByteArray(32)
+        val allocate = requireNotNull(MediaBrokerRequest.create(MediaBrokerOperation.ALLOCATE, jobId, 7, digest, 5))
+        val start = requireNotNull(MediaBrokerRequest.create(MediaBrokerOperation.START, jobId, 7, zeroDigest, 0))
+        val terminate = requireNotNull(MediaBrokerRequest.create(MediaBrokerOperation.TERMINATE, jobId, 7, zeroDigest, 0))
+        val inspect = requireNotNull(MediaBrokerRequest.create(MediaBrokerOperation.INSPECT, jobId, 7, zeroDigest, 0))
+        val quarantine = requireNotNull(MediaBrokerRequest.create(MediaBrokerOperation.QUARANTINE, jobId, 7, zeroDigest, 0))
+        assertArrayEquals(hex(vectors.getProperty("request_allocate")), MediaBrokerProtocolV1.encodeRequest(allocate))
+        assertArrayEquals(hex(vectors.getProperty("request_start")), MediaBrokerProtocolV1.encodeRequest(start))
+        assertArrayEquals(hex(vectors.getProperty("request_terminate")), MediaBrokerProtocolV1.encodeRequest(terminate))
+        assertArrayEquals(hex(vectors.getProperty("request_inspect")), MediaBrokerProtocolV1.encodeRequest(inspect))
+        assertArrayEquals(hex(vectors.getProperty("request_quarantine")), MediaBrokerProtocolV1.encodeRequest(quarantine))
+        assertEquals(MediaBrokerOperation.ALLOCATE, requireNotNull(MediaBrokerProtocolV1.decodeRequest(hex(vectors.getProperty("request_allocate")))).operation)
+        assertEquals(MediaBrokerOperation.START, requireNotNull(MediaBrokerProtocolV1.decodeRequest(hex(vectors.getProperty("request_start")))).operation)
+        assertEquals(MediaBrokerOperation.TERMINATE, requireNotNull(MediaBrokerProtocolV1.decodeRequest(hex(vectors.getProperty("request_terminate")))).operation)
+        assertEquals(MediaBrokerOperation.INSPECT, requireNotNull(MediaBrokerProtocolV1.decodeRequest(hex(vectors.getProperty("request_inspect")))).operation)
+        assertEquals(MediaBrokerOperation.QUARANTINE, requireNotNull(MediaBrokerProtocolV1.decodeRequest(hex(vectors.getProperty("request_quarantine")))).operation)
+        assertEquals(
+            MediaBrokerResult.INSPECTED,
+            requireNotNull(MediaBrokerProtocolV1.decodeResponse(hex(vectors.getProperty("response_inspected")))).result,
+        )
+        val inspected = requireNotNull(
+            MediaBrokerResponse.create(MediaBrokerResult.INSPECTED, jobId, 7),
+        )
+        assertArrayEquals(hex(vectors.getProperty("response_inspected")), MediaBrokerProtocolV1.encodeResponse(inspected))
+        assertNull(MediaBrokerRequest.create(MediaBrokerOperation.START, jobId, 7, digest, 0))
+        assertNull(MediaBrokerRequest.create(MediaBrokerOperation.START, jobId, 7, zeroDigest, 5))
+        assertNull(MediaBrokerRequest.create(MediaBrokerOperation.ALLOCATE, jobId, 7, digest, 0))
+        assertNull(MediaBrokerRequest.create(MediaBrokerOperation.SEAL_INPUT, jobId, 7, digest, 0))
+    }
+
+    @Test
     fun `wire translators expose Unknown and decoders reject it at the boundary`() {
         assertSame(MediaBrokerOperation.UNKNOWN, MediaBrokerOperation.fromWire(99))
         assertSame(MediaBrokerResult.UNKNOWN, MediaBrokerResult.fromWire(99))

@@ -60,6 +60,7 @@ class BrokeredMediaByteNormalizer(
                     MediaBrokerResult.STALE_REVISION,
                     MediaBrokerResult.ACK_ACCEPTED,
                     MediaBrokerResult.ARTIFACT_READY,
+                    MediaBrokerResult.INSPECTED,
                     MediaBrokerResult.UNKNOWN,
                     -> MediaNormalizationResult.Unknown
                 }
@@ -113,6 +114,7 @@ class BrokeredMediaByteNormalizer(
                 MediaBrokerResult.SNAPSHOT_ACCEPTED,
                 MediaBrokerResult.STALE_REVISION,
                 MediaBrokerResult.ACK_ACCEPTED,
+                MediaBrokerResult.INSPECTED,
                 MediaBrokerResult.UNKNOWN,
                 -> MediaNormalizationResult.Unknown
             }
