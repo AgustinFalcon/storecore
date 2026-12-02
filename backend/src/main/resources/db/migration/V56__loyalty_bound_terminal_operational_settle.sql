@@ -810,12 +810,18 @@ BEGIN
     ELSE case_reason:='AUTHORITY_PENDING'; authority:='PENDING'; END IF;
    END IF;
   ELSIF credit_count=0 THEN
-   SELECT * INTO application FROM public.mp_order_commercial_applications WHERE id=settle_application AND order_id=settle_order;
-   IF NOT FOUND THEN case_reason:='AUTHORITY_PENDING'; authority:='PENDING';
+   -- Domain source is the latest unpaid application (applied_at, then id), not an arbitrary request pointer.
+   SELECT id INTO credit_application_id FROM public.mp_order_commercial_applications
+    WHERE order_id=settle_order AND transition IN ('PAYMENT_CANCELLED','PAYMENT_REJECTED')
+    ORDER BY applied_at DESC, id DESC LIMIT 1;
+   IF credit_application_id IS NULL THEN case_reason:='AUTHORITY_PENDING'; authority:='PENDING';
+   ELSIF settle_application IS DISTINCT FROM credit_application_id THEN
+    case_reason:='AUTHORITY_CONFLICT'; authority:='PENDING';
    ELSE
-    SELECT * INTO attempt FROM public.mp_checkout_attempts WHERE id=application.attempt_id AND order_id=settle_order;
-    SELECT * INTO payment FROM public.payments WHERE id=attempt.payment_id AND order_id=settle_order;
-    SELECT * INTO inbox FROM public.mp_order_notification_inbox WHERE id=application.inbox_id;
+    SELECT * INTO STRICT application FROM public.mp_order_commercial_applications WHERE id=credit_application_id;
+    SELECT * INTO STRICT attempt FROM public.mp_checkout_attempts WHERE id=application.attempt_id AND order_id=settle_order;
+    SELECT * INTO STRICT payment FROM public.payments WHERE id=attempt.payment_id AND order_id=settle_order;
+    SELECT * INTO STRICT inbox FROM public.mp_order_notification_inbox WHERE id=application.inbox_id;
     IF application.transition NOT IN ('PAYMENT_CANCELLED','PAYMENT_REJECTED')
      OR attempt.state<>'TERMINAL_UNPAID_VERIFIED' OR application.confirmed_amount<>0
      OR application.applied_at>settle_observed_at
@@ -845,6 +851,7 @@ BEGIN
               AND i.query_data_id IS NOT DISTINCT FROM a.provider_order_id)))
      OR EXISTS(SELECT 1 FROM public.payments p WHERE p.order_id=settle_order AND (
            p.status NOT IN ('REJECTED','CANCELLED')
+           OR p.amount IS DISTINCT FROM ord.total OR p.currency IS DISTINCT FROM 'ARS'
            OR NOT EXISTS(SELECT 1 FROM public.mp_checkout_attempts t WHERE t.payment_id=p.id AND t.order_id=settle_order)
            OR EXISTS(
             SELECT 1 FROM public.mp_checkout_attempts t
