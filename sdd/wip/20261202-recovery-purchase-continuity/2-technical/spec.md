@@ -23,4 +23,3 @@
 ## Deferred decision
 
 The current recovery contract has no server correlation between a request and its emailed reset link. A local flow-only marker would attach an unrelated reset to an old purchase intent. Reset-email continuation therefore has NO-GO and is excluded from this implementation and PR.
-

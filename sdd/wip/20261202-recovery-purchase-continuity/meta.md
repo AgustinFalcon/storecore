@@ -5,4 +5,3 @@
 - Value: a buyer who chose a product, variant and quantity can return from the recovery request screen to login in the original tab without losing that selection or creating an unconfirmed cart write.
 - Boundaries: StoreCore CUSTOMER browser only. USER access, credentials, recovery tokens and BlackStore are outside this continuation.
 - Sensitivity: no merchant data, secret, address or captured token in this spec.
-

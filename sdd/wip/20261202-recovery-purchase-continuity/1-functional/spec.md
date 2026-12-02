@@ -16,4 +16,3 @@
 ## Non-goals
 
 No server-side purchase-intent persistence, TTL extension, cross-tab/device sync, email token in query/storage, automatic cart mutation or shared USER/CUSTOMER identity. Reset-email continuation remains a separately gated future slice.
-
