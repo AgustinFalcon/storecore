@@ -2,6 +2,7 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, Page, test } from '@playwright/test';
 import { RecoveryOutcome as Outcome, RecoveryRealm } from '../src/app/domain/access/recovery';
 import { AccessHome } from '../src/app/domain/access/access-home';
+import { AccessContext } from '../src/app/domain/access/access-context';
 import { LoginResolution } from '../src/app/domain/access/login-resolution';
 import { ReturnDestination } from '../src/app/domain/access/return-destination';
 import { UserRole } from '../src/app/domain/user/user-role';
@@ -27,6 +28,115 @@ async function fillPassword(page: Page): Promise<void> {
   await page.locator('#new-password').fill('new-password-example');
   await page.getByLabel('Confirmar contraseña', { exact: true }).fill('new-password-example');
 }
+
+test('recovery returns the selected second variant with fresh facts before explicit cart SET from seven to three', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 900 });
+  const envelope = (data: unknown) => ({ code: 200, data, message: null });
+  let customer = false;
+  let cartQuantity = 7;
+  let freshProductReads = 0;
+  let freshCartReads = 0;
+  let releaseFresh!: () => void;
+  const freshResponses = new Promise<void>(resolve => { releaseFresh = resolve; });
+  const cartWrites: unknown[] = [];
+  const unexpectedWrites: string[] = [];
+  const variant = (sku: string, amount: number, saleable: number) => ({
+    id: sku, sku, name: `Variante ${sku}`, status: 'ACTIVE', availability: 'AVAILABLE', optionValues: {}, attributes: {},
+    pricePolicy: { mode: 'OVERRIDE', base: amount },
+    price: { state: 'KNOWN', price: { base: amount, original: amount, effective: amount, offer: null } },
+    inventory: { variantId: sku, sku, state: 'KNOWN', available: saleable, reserved: 0, safety: 0, onHand: saleable, saleable },
+  });
+  const cart = () => ({
+    revision: (cartQuantity === 7 ? 'a' : 'b').repeat(64), currency: 'ARS', deliveryOptions: [],
+    lines: [{ sku: 'RECOVERY-B', name: 'Variante RECOVERY-B', quantity: cartQuantity,
+      effectiveUnitPrice: 275, originalUnitPrice: 275, discountAmount: 0, offerRef: null, campaignRef: null }],
+  });
+  await page.route('**/api/v1/**', async route => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path.endsWith('/customer/me')) return customer
+      ? route.fulfill({ json: envelope({ id: '1', email: 'buyer@example.test', firstName: 'Buyer', lastName: 'Test', phone: '' }) })
+      : route.fulfill({ status: 401, json: {} });
+    if (path.endsWith('/internal/me')) return route.fulfill({ status: 401, json: {} });
+    if (path === '/api/v1/auth/login' && request.method() === 'POST') {
+      customer = true;
+      return route.fulfill({ headers: { 'X-CSRF-Token': 'fixture-csrf' }, json: envelope({ kind: LoginResolution.Authenticated.wire,
+        context: AccessContext.Customer.wire, home: AccessHome.forContext(AccessContext.Customer).wire,
+        destination: { kind: ReturnDestination.Catalog.wire } }) });
+    }
+    if (path.endsWith('/customer/auth/csrf')) return route.fulfill({ json: envelope({}), headers: { 'X-CSRF-Token': 'fixture-csrf' } });
+    if (path.includes('/catalog/products/') && request.method() === 'GET') {
+      if (customer) { ++freshProductReads; await freshResponses; }
+      return route.fulfill({ json: envelope({ id: 'recovery-product', sku: 'RECOVERY-A', name: 'Producto para recuperar',
+        description: 'Dos variantes de prueba', status: 'ACTIVE', images: [], media: [],
+        optionSchema: { revision: 1, state: 'ABSENT', cause: null, axes: [] }, productBasePrice: 100,
+        price: { base: 100, original: 100, effective: 100, offer: null },
+        variants: [variant('RECOVERY-A', 100, 10), variant('RECOVERY-B', customer ? 275 : 200, customer ? 8 : 10)],
+      }) });
+    }
+    if (path.endsWith('/customer/cart') && request.method() === 'GET') {
+      if (!customer) return route.fulfill({ status: 401, json: {} });
+      ++freshCartReads; await freshResponses;
+      return route.fulfill({ json: envelope(cart()) });
+    }
+    if (path.endsWith('/customer/cart/items') && request.method() === 'PUT') {
+      const command = request.postDataJSON(); cartWrites.push(command);
+      expect(command).toEqual({ sku: 'RECOVERY-B', quantity: 3 });
+      cartQuantity = 3;
+      return route.fulfill({ json: envelope(cart()) });
+    }
+    if (path.endsWith('/customer/favorites') || path.endsWith('/catalog/categories') || path.endsWith('/catalog/brands')) {
+      return route.fulfill({ json: envelope([]) });
+    }
+    if (path.endsWith('/health')) return route.fulfill({ json: envelope({ status: 'UP' }) });
+    if (!['GET', 'HEAD'].includes(request.method())) unexpectedWrites.push(`${request.method()} ${path}`);
+    return route.fulfill({ status: 401, json: {} });
+  });
+
+  await page.goto('/catalog/RECOVERY-A');
+  const selector = page.getByRole('combobox', { name: 'Variante' });
+  await expect(selector).toHaveValue('RECOVERY-A');
+  await selector.selectOption('RECOVERY-B');
+  await expect(page.locator('.sc-price--hero')).toContainText('200');
+  await expect(page.getByText(/10 unidades vendibles/)).toBeVisible();
+  await page.locator('input[name="quantity"]').fill('3');
+  await page.getByRole('button', { name: 'Entrar para agregar', exact: true }).click();
+  await expect(page).toHaveURL(/\/login\?.*resume=/);
+  const original = await page.evaluate(key => JSON.parse(sessionStorage.getItem(key)!).intent,
+    SessionPurchaseIntentStorageAdapter.key);
+  expect(original).toMatchObject({ productSku: 'RECOVERY-A', variantSku: 'RECOVERY-B', quantity: 3 });
+  await page.getByRole('link', { name: 'Olvidé mi contraseña' }).click();
+  await expect(page).toHaveURL(new RegExp(`/recover\\?.*resume=${original.flowId}`));
+  await page.getByRole('link', { name: 'Volver a ingresar' }).click();
+  await expect(page).toHaveURL(new RegExp(`/login\\?.*resume=${original.flowId}`));
+  expect(cartWrites).toEqual([]);
+  await page.getByLabel('Email', { exact: true }).fill('buyer@example.test');
+  await page.getByLabel('Contraseña', { exact: true }).fill('password-long-enough');
+  await page.getByRole('button', { name: 'Ingresar', exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`/catalog/RECOVERY-A\\?resume=${original.flowId}`));
+  await expect.poll(() => freshProductReads).toBeGreaterThan(0);
+  await expect.poll(() => freshCartReads).toBeGreaterThan(0);
+  const confirm = page.getByRole('button', { name: 'Confirmar cantidad final', exact: true });
+  await expect(confirm).toHaveCount(0);
+  expect(cartWrites).toEqual([]);
+  releaseFresh();
+  await expect(selector).toHaveValue('RECOVERY-B');
+  await expect(page.locator('input[name="quantity"]')).toHaveValue('3');
+  await expect(page.locator('.sc-price--hero')).toContainText('275');
+  await expect(page.getByText(/8 unidades vendibles/)).toBeVisible();
+  await expect(page.getByText('Actualmente tenés 7. Al confirmar, el carrito quedará en 3.')).toBeVisible();
+  await expect(confirm).toBeEnabled();
+  const restored = await page.evaluate(key => JSON.parse(sessionStorage.getItem(key)!).intent,
+    SessionPurchaseIntentStorageAdapter.key);
+  expect(restored.issuedAt).toBe(original.issuedAt);
+  expect(restored.expiresAt).toBe(original.expiresAt);
+  expect(cartWrites).toEqual([]);
+  await confirm.click();
+  await expect.poll(() => cartWrites.length).toBe(1);
+  expect(cartWrites).toEqual([{ sku: 'RECOVERY-B', quantity: 3 }]);
+  await expect(page.getByText('Selección agregada al carrito', { exact: true })).toBeVisible();
+  expect(unexpectedWrites).toEqual([]);
+});
 
 test('request return revalidates the current tab intent and suppresses USER continuation', async ({ page }) => {
   await publicBoundary(page);
