@@ -207,6 +207,7 @@ pub trait SystemdControl {
 #[derive(Default)]
 pub struct FakeSystemd {
     units: BTreeMap<Vec<u8>, UnitState>,
+    calls: usize,
     fail_kind: Option<UnitKind>,
     fail_stop: bool,
     stop_as: Option<UnitState>,
@@ -240,6 +241,11 @@ impl FakeSystemd {
     pub fn recorded(&self, name: &UnitName) -> Option<UnitState> {
         self.units.get(name.as_bytes()).copied()
     }
+
+    #[must_use]
+    pub const fn call_count(&self) -> usize {
+        self.calls
+    }
 }
 
 impl SystemdControl for FakeSystemd {
@@ -248,6 +254,7 @@ impl SystemdControl for FakeSystemd {
         kind: UnitKind,
         spec: &TransientUnits,
     ) -> Result<UnitState, SystemdError> {
+        self.calls += 1;
         if matches!(kind, UnitKind::Unknown) {
             return Err(SystemdError::UnexpectedKind);
         }
@@ -270,6 +277,7 @@ impl SystemdControl for FakeSystemd {
     }
 
     fn stop(&mut self, kind: UnitKind, spec: &TransientUnits) -> Result<UnitState, SystemdError> {
+        self.calls += 1;
         if self.fail_stop {
             return Err(SystemdError::AttestationFailed);
         }
@@ -284,6 +292,7 @@ impl SystemdControl for FakeSystemd {
     }
 
     fn attest(&mut self, kind: UnitKind, spec: &TransientUnits) -> Result<UnitState, SystemdError> {
+        self.calls += 1;
         let name = name_for(kind, spec)?;
         match self.units.get(name.as_bytes()).copied() {
             Some(UnitState::Unknown) | None => Err(SystemdError::UnknownState),

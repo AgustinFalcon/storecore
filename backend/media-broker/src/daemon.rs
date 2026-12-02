@@ -174,6 +174,9 @@ impl<Control: SystemdControl> BrokerDaemon<Control> {
                 StateError::StaleRevision,
             )));
         }
+        if self.store.admission_status() != AdmissionStatus::Open {
+            return Err(DaemonError::Store(StoreError::AdmissionClosed));
+        }
         let spec = self.derived_units(job_id).map_err(DaemonError::Systemd)?;
         self.start_kind(UnitKind::Mount, &spec)?;
         let destination = spec.mount().where_path().join("snapshot.bin");
