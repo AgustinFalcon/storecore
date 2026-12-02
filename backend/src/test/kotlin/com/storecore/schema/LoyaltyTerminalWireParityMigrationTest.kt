@@ -45,7 +45,7 @@ class LoyaltyTerminalWireParityMigrationTest {
             }
             fun rows() = db.queryForList("SELECT tablename FROM pg_catalog.pg_tables WHERE schemaname='public' AND tablename<>'flyway_schema_history' ORDER BY tablename", String::class.java)
                 .associateWith { table ->
-                    require(table.matches(Regex("[a-z_]+")))
+                    require(table.matches(Regex("[a-z0-9_]+")))
                     db.queryForList("SELECT pg_catalog.to_jsonb(t)::text FROM public.\"$table\" t ORDER BY pg_catalog.to_jsonb(t)::text", String::class.java)
                 }
             val before = rows()
@@ -53,7 +53,8 @@ class LoyaltyTerminalWireParityMigrationTest {
             val legacy = db.queryForObject("SELECT pg_catalog.pg_get_functiondef('public.loyalty_terminal_settle(uuid,bigint)'::regprocedure)", String::class.java)
             migration("52").migrate()
             val v1 = db.queryForMap("SELECT pg_catalog.pg_get_functiondef(oid) definition,proacl::text acl FROM pg_catalog.pg_proc WHERE oid='public.loyalty_terminal_settle_v1(jsonb)'::regprocedure")
-            migration().migrate()
+            // E31F wire helpers land at V55; keep inert v1 body assertions on that baseline.
+            migration("55").migrate()
             assertEquals(before, rows(), "forward wire migration cannot adopt or rewrite historical data")
             assertEquals(history, db.queryForList("SELECT version,script,checksum FROM public.flyway_schema_history WHERE version::int<=? ORDER BY installed_rank", if (upgrade) 51 else 52))
             assertEquals(legacy, db.queryForObject("SELECT pg_catalog.pg_get_functiondef('public.loyalty_terminal_settle(uuid,bigint)'::regprocedure)", String::class.java))
@@ -103,8 +104,12 @@ class LoyaltyTerminalWireParityMigrationTest {
                 s.execute("RESET ROLE")
             } }
             assertEquals(before, rows(), "privilege and dormant stub probes cannot write data")
-            migration().validate()
-            assertEquals(0, migration().migrate().migrationsExecuted)
+            migration("55").validate()
+            assertEquals(0, migration("55").migrate().migrationsExecuted)
+            // Forward operational settle body is out of E31F scope; latest still preserves V49 stub.
+            migration().migrate()
+            assertEquals(legacy, db.queryForObject("SELECT pg_catalog.pg_get_functiondef('public.loyalty_terminal_settle(uuid,bigint)'::regprocedure)", String::class.java))
+            assertFalse(db.queryForObject("SELECT has_function_privilege('storecore_runtime','public.loyalty_terminal_settle_v1(jsonb)','EXECUTE')", Boolean::class.java)!!)
         }
     }
 

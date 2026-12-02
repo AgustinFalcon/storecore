@@ -2,6 +2,7 @@ package com.storecore.schema
 
 import org.flywaydb.core.Flyway
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -107,8 +108,13 @@ class LoyaltyTerminalReconciliationMigrationTest {
             val unpaidExpiry = bound(db)
             terminalWitness(db, unpaidExpiry, unpaidApplication(db, unpaidExpiry), TerminalAuthority.VERIFIED_UNPAID, EXPIRES)
             assertTrue(expire(db, unpaidExpiry, EXPIRES, unpaidExpiry.reservation, unpaidExpiry.lot) > 0)
-            assertEquals("55", migration().migrate().targetSchemaVersion.toString())
+            assertEquals("55", migration("55").migrate().targetSchemaVersion.toString())
             dormant(db)
+            migration("55").validate()
+            assertEquals("56", migration().migrate().targetSchemaVersion.toString())
+            assertTrue(db.queryForObject("SELECT prosrc FROM pg_proc WHERE oid='public.loyalty_terminal_settle(uuid,bigint)'::regprocedure", String::class.java)!!
+                .contains("LOYALTY_TERMINAL_SETTLEMENT_NOT_ACTIVATED"))
+            assertFalse(db.queryForObject("SELECT has_function_privilege('storecore_runtime','public.loyalty_terminal_settle_v1(jsonb)','EXECUTE')", Boolean::class.java)!!)
             migration().validate()
         }
     }
