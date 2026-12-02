@@ -1,3 +1,5 @@
+import { CartCurrency } from '../src/app/domain/cart/cart-currency';
+import { VariantPriceCommand, isArsAmount } from '../src/app/domain/catalog/variant-price';
 import { randomUUID } from 'node:crypto';
 import { DeliveryMode, DeliveryQuote } from '../src/app/domain/cart/delivery';
 import { readFileSync } from 'node:fs';
@@ -165,7 +167,7 @@ test('real SKU quote follows the buyer from the minimum card to the created orde
       images:product.images, productBasePrice:product.productBasePrice, status:product.status,
       variants:[{id:variant.id, sku, name:variant.name, status:variant.status, attributes:variant.attributes},
         {sku:second, name:'Con accesorios', status:variant.status, availableQuantity:5,
-          priceCommand:{mode:'OVERRIDE',base:product.productBasePrice + 100.25}}],
+          priceCommand:VariantPriceCommand.Override.toWire(product.productBasePrice + 100.25)}],
     }})).status()).toBe(200);
   } finally { await admin.dispose(); }
 
@@ -201,8 +203,10 @@ test('real SKU quote follows the buyer from the minimum card to the created orde
   await page.getByRole('button',{name:'Agregar al carrito',exact:true}).click();
   const added = await change;
   expect(added.request().postDataJSON()).toEqual({sku:second,quantity:2});
-  const cart = (await added.json()).data;
+  const cartRead = read('/api/v1/customer/cart');
   await page.getByRole('link',{name:'Ver carrito',exact:true}).click();
+  const cart = (await (await cartRead).json()).data;
+  expect(CartCurrency.fromWire(cart.currency)).toBe(CartCurrency.Ars);
   const [line] = cart.lines;
   expect(cart.lines).toHaveLength(1);
   expect(line).toMatchObject({sku:second,quantity:2});
@@ -224,6 +228,9 @@ test('real SKU quote follows the buyer from the minimum card to the created orde
   await page.goto('/customer/orders/' + orderId);
   const snapshot = (await (await historical).json()).data;
   expect(String(snapshot.id)).toBe(orderId);
+  expect(CartCurrency.fromWire(snapshot.currency)).toBe(CartCurrency.Ars);
+  expect([snapshot.subtotal,snapshot.shippingCost,snapshot.total].every(isArsAmount)).toBe(true);
+  expect(Math.round(snapshot.total * 100)).toBe(Math.round(snapshot.subtotal * 100) + Math.round(snapshot.shippingCost * 100));
   expect(snapshot.lines[0]).toMatchObject({sku:second,quantity:2});
   await expect(page.getByRole('table',{name:'Artículos de la orden'}).getByRole('cell').nth(2)).toHaveText(money(snapshot.lines[0].effectiveUnitPrice,snapshot.currency));
   const facts = page.getByRole('region',{name:'Datos históricos de la orden'});

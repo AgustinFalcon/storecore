@@ -107,3 +107,42 @@ for (const [label, fields, total] of [
     await expect(page.getByText('Calle 123', {exact:true})).toBeVisible();
   });
 }
+
+for (const width of [320,390,768,1440]) {
+  test('cart and historical maximum amounts reflow at ' + width, async ({page},info) => {
+    await page.setViewportSize({width,height:900});
+    await mockSession(page,'customer',[],[]);
+    const amount = 999999999999.99;
+    const formatted = 'ARS 999.999.999.999,99';
+    const line = {...detail.lines[0],originalUnitPrice:amount,effectiveUnitPrice:amount};
+    await page.route('**/api/v1/customer/cart',route => route.fulfill({json:envelope({
+      revision:'a'.repeat(64),currency:'ARS',lines:[line],deliveryOptions:[],
+    })}));
+    await page.route('**/api/v1/customer/orders/101',route => route.fulfill({json:envelope({
+      ...detail,total:amount,subtotal:amount,shippingCost:0,lines:[line],
+    })}));
+    for (const url of ['/cart','/customer/orders/101']) {
+      await page.goto(url);
+      const summary = page.locator('aside.sc-summary .sc-price--hero');
+      await expect(summary).toContainText(formatted);
+      await expect(page.getByRole('columnheader',{name:'Precio unitario',exact:true})).toBeVisible();
+      await expect(page.getByRole('table').getByRole('cell',{name:formatted,exact:true}).first()).toBeVisible();
+      await page.getByRole('table').locator('..').focus();
+      await expect(page.getByRole('table').locator('..')).toBeFocused();
+      await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+      expect(await summary.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+      expect(await summary.evaluate(node => {
+        const text = Array.from(node.childNodes).find(child=>child.textContent?.includes('999.999.999.999,99'));
+        if (!text) return false;
+        const start = text.textContent!.indexOf('999.999.999.999,99');
+        const range = document.createRange();
+        range.setStart(text,start);
+        range.setEnd(text,start + '999.999.999.999,99'.length);
+        return range.getClientRects().length === 1;
+      })).toBe(true);
+      await page.screenshot({path:info.outputPath((url==='/cart'?'cart':'order') + '-' + width + '.png'),fullPage:true});
+      const axe = await new AxeBuilder({page}).analyze();
+      expect(axe.violations.filter(item=>item.impact==='serious'||item.impact==='critical')).toEqual([]);
+    }
+  });
+}

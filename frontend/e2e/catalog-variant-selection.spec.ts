@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { writeFile } from 'node:fs/promises';
 import AxeBuilder from '@axe-core/playwright';
 import { AccessContext } from '../src/app/domain/access/access-context';
 import { AccessHome } from '../src/app/domain/access/access-home';
@@ -85,7 +86,9 @@ for(const width of [320,390,768,1440]) {
     await expect(selector).toBeFocused();
     await expect(live).toContainText(/ARS\s+150,00/);
     await expect(live.locator('s')).toHaveText(/ARS\s+200,00/);
-    await test.info().attach('precio-' + width, { body: await page.screenshot(), contentType:'image/png' });
+    const screenshotPath = test.info().outputPath('pdp-' + width + '.png');
+    await page.screenshot({path:screenshotPath});
+    await test.info().attach('precio-' + width, {path:screenshotPath,contentType:'image/png'});
     await selector.press('ArrowDown');
     await expect(selector).toHaveValue('C');
     await expect(selector).toBeFocused();
@@ -95,7 +98,9 @@ for(const width of [320,390,768,1440]) {
     expect(messages).toHaveLength(2);
     expect(messages[0]).toContain('ARS 150,00');
     expect(messages[1]).toBe('Precio no disponible');
-    await test.info().attach('registro-dom', {body:JSON.stringify({messages, focus:await selector.getAttribute('name'), elapsedMs:await live.getAttribute('data-elapsed-ms'), tree:await live.ariaSnapshot()}),contentType:'application/json'});
+    const tracePath = test.info().outputPath('live-' + width + '.json');
+    await writeFile(tracePath, JSON.stringify({messages, focus:await selector.getAttribute('name'), elapsedMs:await live.getAttribute('data-elapsed-ms'), tree:await live.ariaSnapshot()},null,2));
+    await test.info().attach('registro-dom', {path:tracePath,contentType:'application/json'});
     const axe = await new AxeBuilder({page}).analyze();
     expect(axe.violations.filter(item=>item.impact==='serious'||item.impact==='critical')).toEqual([]);
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);

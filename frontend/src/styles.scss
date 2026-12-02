@@ -703,8 +703,13 @@ pre {
   color: var(--sc-color-faint-ink);
 }
 
+.sc-buybox, .sc-summary {
+  container-type: inline-size;
+}
+
 .sc-price--hero {
-  font-size: 2rem;
+  overflow-wrap: anywhere;
+  font-size: clamp(1.125rem, 9cqi, 2rem);
 }
 
 .sc-pdp__variants {
@@ -1022,6 +1027,10 @@ sc-generic-variant-selector {
 }
 
 .sc-checkout .sc-summary {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.sc-bag, .sc-order-detail, .sc-bag__layout {
   grid-template-columns: minmax(0, 1fr);
 }
 

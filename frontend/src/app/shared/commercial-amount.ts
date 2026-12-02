@@ -9,7 +9,7 @@ const pesos = new Intl.NumberFormat('es-AR', {
 
 export function formatCommercialAmount(value: unknown, currency: CartCurrency): string {
   if (currency === CartCurrency.Unknown) return currency.label;
-  return isArsAmount(value) ? pesos.format(value) : 'Importe no disponible';
+  return isArsAmount(value) ? pesos.format(value).replace(/\u00a0/g, ' ') : 'Importe no disponible';
 }
 
 @Pipe({ name: 'commercialAmount' })
