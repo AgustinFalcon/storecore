@@ -42,5 +42,18 @@ class LoyaltyTerminalSettleLateReasonForgeryTest {
               WHERE id=?""", "d".repeat(64), caseId)
         })
         assertEquals("AUTHORITY_PENDING", db.queryForObject("SELECT reason FROM loyalty_terminal_settlement_cases_e30 WHERE id=?", String::class.java, caseId))
+
+        // APPLIED snapshot path: late reason under snapshot.caseBefore must fail at COMMIT.
+        assertEquals("23514", LoyaltyTerminalSettleSupport.commitSqlState(db) { tx ->
+            val forged = UUID.randomUUID()
+            tx.update("INSERT INTO loyalty_command_bindings(command_id,realm,actor_id,operation,aggregate_type,aggregate_ref,request_hash) VALUES (?,'SYSTEM',1,'TERMINAL_SETTLE','ORDER',?,?)", forged, bound.order.toString(), "e".repeat(64))
+            tx.update("""INSERT INTO loyalty_terminal_settlement_receipts_e30(
+              command_id,order_id,reservation_id,request_kind,request_hash,observation_hash,outcome,request_json,result_json,recorded_at)
+              VALUES (?,?,?,'BOUND_SETTLEMENT',?,?, 'APPLIED','{}'::jsonb,
+              jsonb_build_object('snapshot',jsonb_build_object('caseBefore',jsonb_build_object('reason','LATE_CREDIT_AFTER_RELEASE')),
+                'caseBefore','null'::jsonb,'caseAfter','null'::jsonb),
+              clock_timestamp())""", forged, bound.order, bound.reservation, "e".repeat(64), "e".repeat(64))
+            tx.update("INSERT INTO loyalty_terminal_settlement_audit_e30(command_id,order_id,reservation_id,recorded_at) SELECT command_id,order_id,reservation_id,recorded_at FROM loyalty_terminal_settlement_receipts_e30 WHERE command_id=?", forged)
+        })
     }
 }

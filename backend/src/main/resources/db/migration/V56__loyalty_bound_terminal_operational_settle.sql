@@ -284,6 +284,7 @@ CREATE FUNCTION public.loyalty_terminal_reject_late_reason_e30() RETURNS TRIGGER
 BEGIN
  IF TG_TABLE_NAME='loyalty_terminal_settlement_receipts_e30' THEN
   IF NEW.case_reason IN ('LATE_CREDIT_AFTER_RELEASE','LATE_UNPAID_AFTER_COMMIT')
+   OR COALESCE(NEW.result_json #>> '{snapshot,caseBefore,reason}','') IN ('LATE_CREDIT_AFTER_RELEASE','LATE_UNPAID_AFTER_COMMIT')
    OR COALESCE(NEW.result_json #>> '{snapshot,caseAfter,reason}','') IN ('LATE_CREDIT_AFTER_RELEASE','LATE_UNPAID_AFTER_COMMIT')
    OR COALESCE(NEW.result_json #>> '{caseBefore,reason}','') IN ('LATE_CREDIT_AFTER_RELEASE','LATE_UNPAID_AFTER_COMMIT')
    OR COALESCE(NEW.result_json #>> '{caseAfter,reason}','') IN ('LATE_CREDIT_AFTER_RELEASE','LATE_UNPAID_AFTER_COMMIT') THEN
