@@ -5,7 +5,7 @@ import { UserRole } from '../src/app/domain/user/user-role';
 const envelope = (data: unknown) => ({ code: 200, data, message: null });
 const amount = 12_345_678.99;
 
-for (const width of [390, 1440]) {
+for (const width of [390, 1024, 1440]) {
   test(`operator dashboard keeps large ARS cents inside its cards at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     const writes: string[] = [];
