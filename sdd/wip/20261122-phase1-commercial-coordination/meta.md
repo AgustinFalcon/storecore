@@ -10,3 +10,5 @@ Independent review evidence: two GPT-6.1 Sol reviewers approved the corrected fu
 
 2026-12-02: PCC-015E32/E33 dormant V56 writer landed on master via PR #546 (`31abf95d`); hosted closeout `evidence/pcc-015e32-e33-hosted-closeout-20261202.md`. Item 9 remains documented residual. Stuck-marker implementation is out of that closeout.
 
+2026-12-02: PCC-015E33L documentary semantic spec (`3-tasks/e33l-late-conflict-contract.md`) is the next authorized loyalty cut after PCC-015E34A2 / V57. It does not add V58 SQL, activate E2, or close item 9. Architecture follow-up: episode header vs per-inbox binding; live owner before history Conflict; new E33-L case relations only (V56 unique key not reused); provenance hash preimage frozen; UNKNOWN never persisted.
+
