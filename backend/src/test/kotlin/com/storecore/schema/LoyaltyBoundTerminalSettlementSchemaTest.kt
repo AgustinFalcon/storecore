@@ -43,7 +43,8 @@ class LoyaltyBoundTerminalSettlementSchemaTest {
             assertEquals("50", migration("50").migrate().targetSchemaVersion.toString())
             baselineDefects(db)
             val history = db.queryForList("SELECT version,script,checksum FROM flyway_schema_history ORDER BY installed_rank")
-            assertEquals("55", migration().migrate().targetSchemaVersion?.toString())
+            // V51–V55 residual proofs intentionally invent terminal bundles without E30 receipts.
+            assertEquals("55", migration("55").migrate().targetSchemaVersion?.toString())
             assertEquals(history, db.queryForList("SELECT version,script,checksum FROM flyway_schema_history WHERE version::int<=50 ORDER BY installed_rank"))
             residualOneFence(db)
             fenceWaitsForOrderLock(db)
@@ -54,8 +55,15 @@ class LoyaltyBoundTerminalSettlementSchemaTest {
             redemptionEvidence(db)
             reconciliationAndReceipts(db)
             privileges(db)
+            migration("55").validate()
+            assertEquals(0, migration("55").migrate().migrationsExecuted)
+            // V56 refuses orphan V54-style terminal bundles at actual COMMIT while preserving history.
+            assertEquals("56", migration().migrate().targetSchemaVersion?.toString())
+            assertEquals("23514", commitSqlState(db) { tx ->
+                val orphan = bound(db)
+                redeem(tx, orphan, 2, "PAYMENT_PENDING")
+            })
             migration().validate()
-            assertEquals(0, migration().migrate().migrationsExecuted)
         }
     }
 
