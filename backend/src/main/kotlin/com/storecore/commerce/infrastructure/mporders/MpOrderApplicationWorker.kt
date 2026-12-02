@@ -269,8 +269,13 @@ class MpOrderApplicationWorker(
     private fun terminateUnpaid(inboxId: Long, attempt: AttemptRow, official: OfficialOrderResource, effect: CommercialEffect): Boolean {
         // Lock every attempt for the order before admission (E34-A2).
         val attempts = jdbc.query(
-            """SELECT id,state,error_sanitized,remote_work_kind,remote_work_id
-               FROM mp_checkout_attempts WHERE order_id=? ORDER BY id FOR UPDATE""",
+            """SELECT a.id,a.state,a.error_sanitized,a.remote_work_kind,a.remote_work_id,
+                      EXISTS (
+                        SELECT 1 FROM mp_order_commercial_applications c
+                        WHERE c.attempt_id=a.id
+                          AND c.transition IN ('PAYMENT_CANCELLED','PAYMENT_REJECTED','PAYMENT_ACCREDITED')
+                      ) AS settled_evidence
+               FROM mp_checkout_attempts a WHERE a.order_id=? ORDER BY a.id FOR UPDATE""",
             { rs, _ ->
                 val kind = RemoteWorkKind.fromWire(rs.getString("remote_work_kind"))
                 val ownerId = rs.getObject("remote_work_id", UUID::class.java)
@@ -279,6 +284,7 @@ class MpOrderApplicationWorker(
                     state = CheckoutAttemptState.fromWire(rs.getString("state")),
                     owner = if (kind != null && ownerId != null) RemoteWorkOwner(kind, ownerId) else null,
                     diagnostic = AttemptRemoteDiagnostic.fromWire(rs.getString("error_sanitized")),
+                    settledEvidenceCoherent = rs.getBoolean("settled_evidence"),
                 )
             },
             attempt.orderId,
@@ -306,6 +312,8 @@ class MpOrderApplicationWorker(
                 attempt.orderId,
             ) == true,
         )
+        val paymentStatus = if (effect == CommercialEffect.REJECT) PaymentStatus.REJECTED else PaymentStatus.CANCELLED
+        val transition = "PAYMENT_$paymentStatus"
         when (
             val admission = TerminalUnpaidAdmissionPolicy.decide(
                 target = target,
@@ -323,13 +331,17 @@ class MpOrderApplicationWorker(
                 quarantine(inboxId, admission.code)
                 return false
             }
+            TerminalUnpaidAdmission.Replay -> {
+                // Durable application already recorded; mark processed with zero effect rewrites.
+                markProcessed(inboxId)
+                return true
+            }
             TerminalUnpaidAdmission.Admit -> Unit
         }
-        val paymentStatus = if (effect == CommercialEffect.REJECT) PaymentStatus.REJECTED else PaymentStatus.CANCELLED
         val admitted = jdbc.update(
             """UPDATE mp_checkout_attempts
                SET state='TERMINAL_UNPAID_VERIFIED',updated_at=now()
-               WHERE id=? AND state IN ('READY_FOR_REDIRECT','AWAITING_RESULT','TERMINAL_UNPAID_VERIFIED')
+               WHERE id=? AND state IN ('READY_FOR_REDIRECT','AWAITING_RESULT')
                  AND remote_work_kind IS NULL""",
             attempt.id,
         )
@@ -352,9 +364,9 @@ class MpOrderApplicationWorker(
                ) VALUES (?,?,?,?,?,?,?)
                ON CONFLICT (provider_order_id,transition) DO NOTHING RETURNING id""",
             { rs, _ -> rs.getLong(1) },
-            inboxId, attempt.id, attempt.orderId, official.providerOrderId, "PAYMENT_$paymentStatus", official.paidAmount, official.currency.name,
+            inboxId, attempt.id, attempt.orderId, official.providerOrderId, transition, official.paidAmount, official.currency.name,
         ).firstOrNull()
-        if (applicationId != null) emitVerified(applicationId, official, "PAYMENT_$paymentStatus")
+        if (applicationId != null) emitVerified(applicationId, official, transition)
         markProcessed(inboxId)
         return true
     }

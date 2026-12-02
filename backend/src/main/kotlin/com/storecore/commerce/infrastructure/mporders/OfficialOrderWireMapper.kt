@@ -61,8 +61,10 @@ internal object OfficialOrderWireMapper {
     }
 
     private fun numericField(node: JsonNode, field: String): Pair<Boolean, BigDecimal?> {
-        if (!node.has(field) || node.get(field).isNull) return false to null
+        if (!node.has(field)) return false to null
         val value = node.get(field)
+        // Present JSON null is not absence and never decodes as zero.
+        if (value.isNull) return true to null
         if (!value.isNumber) return true to null
         return true to value.decimalValue()
     }

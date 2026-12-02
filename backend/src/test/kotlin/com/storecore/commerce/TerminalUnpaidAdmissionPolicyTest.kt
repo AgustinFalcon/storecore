@@ -85,8 +85,28 @@ class TerminalUnpaidAdmissionPolicyTest {
     fun `paid amount decode distinguishes missing alias conflict and explicit zero`() {
         assertEquals(OfficialPaidAmount.Missing, OfficialPaidAmount.decode(null, null, false, false))
         assertEquals(OfficialPaidAmount.Invalid, OfficialPaidAmount.decode(null, null, true, false))
+        assertEquals(OfficialPaidAmount.Invalid, OfficialPaidAmount.decode(null, BigDecimal.ZERO, true, true), "null alias with zero peer is Invalid")
+        assertEquals(OfficialPaidAmount.Invalid, OfficialPaidAmount.decode(BigDecimal.ZERO, null, true, true))
         assertEquals(OfficialPaidAmount.Invalid, OfficialPaidAmount.decode(BigDecimal.ONE, BigDecimal.ZERO, true, true))
         assertEquals(OfficialPaidAmount.Explicit(BigDecimal.ZERO), OfficialPaidAmount.decode(BigDecimal.ZERO, BigDecimal.ZERO, true, true))
+    }
+
+    @Test
+    fun `superseded target conflicts and unsettled sibling terminals conflict`() {
+        val superseded = ready.copy(state = CheckoutAttemptState.SUPERSEDED)
+        assertTrue(TerminalUnpaidAdmissionPolicy.decide(superseded, emptyList(), zero, finance, history) is TerminalUnpaidAdmission.Conflict)
+        val sibling = TerminalUnpaidAttemptView(2L, CheckoutAttemptState.SUPERSEDED, null, AttemptRemoteDiagnostic.None, settledEvidenceCoherent = false)
+        assertTrue(TerminalUnpaidAdmissionPolicy.decide(ready, listOf(sibling), zero, finance, history) is TerminalUnpaidAdmission.Conflict)
+        val coherentSibling = sibling.copy(settledEvidenceCoherent = true)
+        assertEquals(TerminalUnpaidAdmission.Admit, TerminalUnpaidAdmissionPolicy.decide(ready, listOf(coherentSibling), zero, finance, history))
+    }
+
+    @Test
+    fun `terminal unpaid target with coherent evidence is replay`() {
+        val terminal = ready.copy(state = CheckoutAttemptState.TERMINAL_UNPAID_VERIFIED, settledEvidenceCoherent = true)
+        assertEquals(TerminalUnpaidAdmission.Replay, TerminalUnpaidAdmissionPolicy.decide(terminal, emptyList(), zero, finance, history))
+        val withoutEvidence = terminal.copy(settledEvidenceCoherent = false)
+        assertTrue(TerminalUnpaidAdmissionPolicy.decide(withoutEvidence, emptyList(), zero, finance, history) is TerminalUnpaidAdmission.Conflict)
     }
 
     @Test

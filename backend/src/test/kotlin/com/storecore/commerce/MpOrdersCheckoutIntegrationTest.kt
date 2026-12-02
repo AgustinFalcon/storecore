@@ -723,8 +723,11 @@ class MpOrdersCheckoutIntegrationTest(
                 executor.submit<Map<String, Any?>> { attempts.postAndBind(attemptId) },
             ).map { it.get(15, TimeUnit.SECONDS) }
             // E34-A2 exclusive CREATE owner: only one remote create is admitted; the peer is refused.
-            assertTrue(outcomes.any { it["state"] == "READY_FOR_REDIRECT" }, outcomes.toString())
-            assertTrue(outcomes.any { it["state"] == "POSTING" }, outcomes.toString())
+            assertTrue(outcomes.any { it["state"] == "READY_FOR_REDIRECT" && it["checkoutUrl"] != null }, outcomes.toString())
+            assertTrue(
+                outcomes.any { it["state"] == "POSTING" || (it["state"] == "READY_FOR_REDIRECT" && it["checkoutUrl"] == null) },
+                outcomes.toString(),
+            )
             assertEquals(createsBefore + 1, Fakes.createRequests.size, "exclusive CREATE owner admits only one remote create")
             assertTrue(arrivals.await(10, TimeUnit.SECONDS))
         } finally {

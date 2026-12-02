@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.springframework.jdbc.core.JdbcTemplate
+import java.util.UUID
 
 class MpCheckoutRemoteWorkOwnerMigrationTest {
     @Test
@@ -30,6 +31,41 @@ class MpCheckoutRemoteWorkOwnerMigrationTest {
                     Boolean::class.java,
                 )!!,
             )
+        }
+
+    @Test
+    fun `live CREATE owner on sibling keeps V56 verified unpaid release from releasing`() =
+        LoyaltyTerminalSettleSupport.withDatabase { pg, db ->
+            LoyaltyTerminalSettleSupport.migration(pg).migrate()
+            val bound = LoyaltyTerminalSettleSupport.bound(db)
+            val app = LoyaltyTerminalSettleSupport.unpaidApplication(db, bound)
+            // Crash-retained / live CREATE owner on a sibling open attempt (POSTING is already in V56 in_flight).
+            db.update(
+                """INSERT INTO mp_checkout_attempts(
+                     order_id,payment_id,attempt_no,external_reference,idempotency_key,request_hash,
+                     amount,currency,snapshot,state,remote_work_kind,remote_work_id
+                   ) VALUES (?,?,2,?,?,?,89410.03,'ARS','{}','POSTING','CREATE',?)""",
+                bound.order, bound.payment, UUID.randomUUID().toString(), UUID.randomUUID(), "d".repeat(64), UUID.randomUUID(),
+            )
+            val freeBefore = db.queryForObject("SELECT free FROM loyalty_lot_partitions WHERE lot_id=?", Long::class.java, bound.lot)!!
+            val heldBefore = db.queryForObject("SELECT held FROM loyalty_lot_partitions WHERE lot_id=?", Long::class.java, bound.lot)!!
+            val obs = LoyaltyTerminalSettleSupport.observationHash(db, bound.order, bound.reservation)
+            val result = LoyaltyTerminalSettleSupport.settle(
+                db,
+                LoyaltyTerminalSettleSupport.settlementRequest(bound, UUID.randomUUID(), "APPLICATION", app, obs),
+            )
+            assertFalse(LoyaltyTerminalSettleSupport.wireContains(result, "result", "RELEASED"), result.take(500))
+            val stateAfter = db.queryForObject(
+                "SELECT state FROM loyalty_reservation_states WHERE reservation_id=?",
+                String::class.java,
+                bound.reservation,
+            )
+            assertTrue(stateAfter != "RELEASED", "live owner must not release: $stateAfter / ${result.take(300)}")
+            assertEquals(freeBefore, db.queryForObject("SELECT free FROM loyalty_lot_partitions WHERE lot_id=?", Long::class.java, bound.lot))
+            assertEquals(heldBefore, db.queryForObject("SELECT held FROM loyalty_lot_partitions WHERE lot_id=?", Long::class.java, bound.lot))
+            assertEquals(0, db.queryForObject("SELECT count(*) FROM loyalty_unpaid_retry_fences WHERE order_id=?", Int::class.java, bound.order))
+            assertEquals(0, db.queryForObject("SELECT count(*) FROM loyalty_ledger WHERE movement='REDEEM'", Int::class.java))
+            assertEquals(0, db.queryForObject("SELECT count(*) FROM loyalty_reservation_history WHERE reservation_id=? AND to_state='RELEASED'", Int::class.java, bound.reservation))
         }
 
     private fun columnExists(db: JdbcTemplate, column: String): Boolean =

@@ -72,7 +72,6 @@ sealed interface OfficialPaidAmount {
             val value = if (primaryPresent) primary else alternate
             return if (value == null) Invalid else runCatching { Explicit(value) }.getOrElse { Invalid }
         }
-
     }
 }
 
@@ -81,6 +80,11 @@ data class TerminalUnpaidAttemptView(
     val state: CheckoutAttemptState,
     val owner: RemoteWorkOwner?,
     val diagnostic: AttemptRemoteDiagnostic,
+    /**
+     * For `SUPERSEDED` / `TERMINAL_UNPAID_VERIFIED`: true only when the caller loaded matching
+     * durable commercial identity/evidence for this attempt. Absent evidence stays unsettled.
+     */
+    val settledEvidenceCoherent: Boolean = false,
 )
 
 data class TerminalUnpaidFinance(
@@ -90,6 +94,8 @@ data class TerminalUnpaidFinance(
 
 sealed interface TerminalUnpaidAdmission {
     data object Admit : TerminalUnpaidAdmission
+    /** Target already terminal; resolve from durable commercial application with zero effect rewrites. */
+    data object Replay : TerminalUnpaidAdmission
     data class Retryable(val code: String) : TerminalUnpaidAdmission
     data class Conflict(val code: String) : TerminalUnpaidAdmission
 }
@@ -127,7 +133,7 @@ object TerminalUnpaidAdmissionPolicy {
         }
 
         when (val targetDecision = classifyAttempt(target, isTarget = true)) {
-            is TerminalUnpaidAdmission.Admit -> Unit
+            is TerminalUnpaidAdmission.Admit, TerminalUnpaidAdmission.Replay -> Unit
             else -> return targetDecision
         }
         for (sibling in siblings) {
@@ -136,7 +142,7 @@ object TerminalUnpaidAdmissionPolicy {
                 else -> return siblingDecision
             }
         }
-        return TerminalUnpaidAdmission.Admit
+        return classifyAttempt(target, isTarget = true)
     }
 
     private fun classifyAttempt(attempt: TerminalUnpaidAttemptView, isTarget: Boolean): TerminalUnpaidAdmission {
@@ -168,8 +174,19 @@ object TerminalUnpaidAdmissionPolicy {
                 TerminalUnpaidAdmission.Conflict("ATTEMPT_ACCREDITED")
             CheckoutAttemptState.QUARANTINED, CheckoutAttemptState.UNKNOWN ->
                 TerminalUnpaidAdmission.Conflict("ATTEMPT_UNSETTLED")
-            CheckoutAttemptState.TERMINAL_UNPAID_VERIFIED, CheckoutAttemptState.SUPERSEDED ->
-                TerminalUnpaidAdmission.Admit
+            CheckoutAttemptState.SUPERSEDED ->
+                when {
+                    isTarget -> TerminalUnpaidAdmission.Conflict("ATTEMPT_SUPERSEDED")
+                    attempt.settledEvidenceCoherent -> TerminalUnpaidAdmission.Admit
+                    else -> TerminalUnpaidAdmission.Conflict("SIBLING_SUPERSEDED_UNSETTLED")
+                }
+            CheckoutAttemptState.TERMINAL_UNPAID_VERIFIED ->
+                when {
+                    isTarget && attempt.settledEvidenceCoherent -> TerminalUnpaidAdmission.Replay
+                    isTarget -> TerminalUnpaidAdmission.Conflict("TERMINAL_WITHOUT_APPLICATION")
+                    attempt.settledEvidenceCoherent -> TerminalUnpaidAdmission.Admit
+                    else -> TerminalUnpaidAdmission.Conflict("SIBLING_TERMINAL_UNSETTLED")
+                }
         }
     }
 }
