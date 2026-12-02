@@ -241,6 +241,28 @@ CREATE CONSTRAINT TRIGGER trg_loyalty_terminal_receipt_audit_e30 AFTER INSERT ON
 CREATE CONSTRAINT TRIGGER trg_loyalty_terminal_audit_receipt_e30 AFTER INSERT ON public.loyalty_terminal_settlement_audit_e30
  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.loyalty_terminal_check_receipt_audit_e30();
 
+-- Force trigger/DB-derived creation xid; never trust caller-supplied xid8.
+CREATE FUNCTION public.loyalty_terminal_force_creation_xid_e30() RETURNS TRIGGER
+ LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $$
+BEGIN
+ NEW.creation_xid:=pg_catalog.pg_current_xact_id();
+ RETURN NEW;
+END $$;
+ALTER FUNCTION public.loyalty_terminal_force_creation_xid_e30() OWNER TO storecore_migrator;
+REVOKE ALL ON FUNCTION public.loyalty_terminal_force_creation_xid_e30() FROM PUBLIC,storecore_runtime;
+DO $$
+DECLARE evidence TEXT;
+BEGIN
+ FOREACH evidence IN ARRAY ARRAY[
+  'loyalty_terminal_settlement_receipts_e30',
+  'loyalty_terminal_settlement_audit_e30',
+  'loyalty_terminal_settlement_cases_e30',
+  'loyalty_terminal_settlement_case_events_e30',
+  'loyalty_terminal_effect_claims_e30'] LOOP
+  EXECUTE format('CREATE TRIGGER trg_loyalty_terminal_force_xid_e30 BEFORE INSERT ON public.%I FOR EACH ROW EXECUTE FUNCTION public.loyalty_terminal_force_creation_xid_e30()',evidence);
+ END LOOP;
+END $$;
+
 -- Late-reason forge guard (receipt/case/event)
 CREATE FUNCTION public.loyalty_terminal_reject_late_reason_e30() RETURNS TRIGGER
  LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $$
@@ -291,14 +313,18 @@ BEGIN
    SELECT count(*) INTO expected_allocs FROM public.loyalty_reservation_allocations WHERE reservation_id=NEW.reservation_id;
    IF redeem_ledgers<>1 OR redeem_allocs<>expected_allocs THEN
     RAISE EXCEPTION 'COMMITTED history requires exact REDEEM claims' USING ERRCODE='23514'; END IF;
+   IF EXISTS(
+    SELECT 1 FROM public.loyalty_reservation_allocations a
+    WHERE a.reservation_id=NEW.reservation_id AND NOT EXISTS(
+     SELECT 1 FROM public.loyalty_terminal_effect_claims_e30 c
+     WHERE c.source_kind='REDEEM_ALLOCATION' AND c.reservation_id=a.reservation_id
+       AND c.lot_id=a.lot_id AND c.points=a.points AND c.creation_xid=pg_catalog.pg_current_xact_id())
+   ) THEN RAISE EXCEPTION 'COMMITTED history requires original-allocation REDEEM bijection' USING ERRCODE='23514'; END IF;
   ELSE
    IF EXISTS(SELECT 1 FROM public.loyalty_terminal_effect_claims_e30
              WHERE source_kind IN ('REDEEM_LEDGER','REDEEM_ALLOCATION') AND reservation_id=NEW.reservation_id
                AND creation_xid=pg_catalog.pg_current_xact_id()) THEN
     RAISE EXCEPTION 'non-COMMITTED history forbids REDEEM claims' USING ERRCODE='23514'; END IF;
-   IF NEW.to_state IN ('COMMITTED','RELEASED') AND NEW.to_state<>'RECONCILIATION_REQUIRED' AND receipt.witness_id IS NULL
-      AND NEW.to_state='RELEASED' AND receipt.witness_id IS NULL THEN
-    RAISE EXCEPTION 'RELEASED history requires witness' USING ERRCODE='23514'; END IF;
    IF NEW.to_state='RELEASED' AND receipt.witness_id IS NULL THEN
     RAISE EXCEPTION 'RELEASED history requires witness' USING ERRCODE='23514'; END IF;
   END IF;
@@ -335,7 +361,7 @@ BEGIN
  IF NEW.outcome<>'APPLIED' OR NEW.transition_revision IS NULL THEN RETURN NULL; END IF;
  SELECT count(*) INTO history_claims FROM public.loyalty_terminal_effect_claims_e30
   WHERE source_kind='RESERVATION_HISTORY' AND reservation_id=NEW.reservation_id
-    AND history_revision=NEW.transition_revision AND creation_xid=NEW.creation_xid
+    AND history_revision=NEW.transition_revision AND creation_xid=pg_catalog.pg_current_xact_id()
     AND history_to_state=NEW.after_state;
  IF history_claims<>1 THEN RAISE EXCEPTION 'E30 transition receipt requires history claim' USING ERRCODE='23514'; END IF;
  IF NOT EXISTS(
@@ -344,19 +370,30 @@ BEGIN
     AND h.to_state=NEW.after_state AND h.from_state=NEW.before_state
     AND h.recorded_at=date_trunc('second',NEW.recorded_at)
  ) THEN RAISE EXCEPTION 'E30 transition receipt requires truncated history row' USING ERRCODE='23514'; END IF;
+ IF NEW.creation_xid IS DISTINCT FROM pg_catalog.pg_current_xact_id() THEN
+  RAISE EXCEPTION 'E30 receipt creation_xid must be current transaction' USING ERRCODE='23514'; END IF;
  IF NEW.after_state='COMMITTED' THEN
   IF NEW.witness_id IS NULL THEN RAISE EXCEPTION 'COMMITTED receipt requires witness' USING ERRCODE='23514'; END IF;
   SELECT count(*) INTO redeem_ledgers FROM public.loyalty_terminal_effect_claims_e30
-   WHERE source_kind='REDEEM_LEDGER' AND reservation_id=NEW.reservation_id AND creation_xid=NEW.creation_xid;
+   WHERE source_kind='REDEEM_LEDGER' AND reservation_id=NEW.reservation_id
+     AND creation_xid=pg_catalog.pg_current_xact_id();
   SELECT count(*) INTO redeem_allocs FROM public.loyalty_terminal_effect_claims_e30
-   WHERE source_kind='REDEEM_ALLOCATION' AND reservation_id=NEW.reservation_id AND creation_xid=NEW.creation_xid;
+   WHERE source_kind='REDEEM_ALLOCATION' AND reservation_id=NEW.reservation_id
+     AND creation_xid=pg_catalog.pg_current_xact_id();
   SELECT count(*) INTO expected_allocs FROM public.loyalty_reservation_allocations WHERE reservation_id=NEW.reservation_id;
   IF redeem_ledgers<>1 OR redeem_allocs<>expected_allocs THEN
    RAISE EXCEPTION 'COMMITTED receipt requires exact REDEEM claims' USING ERRCODE='23514'; END IF;
+  IF EXISTS(
+   SELECT 1 FROM public.loyalty_reservation_allocations a
+   WHERE a.reservation_id=NEW.reservation_id AND NOT EXISTS(
+    SELECT 1 FROM public.loyalty_terminal_effect_claims_e30 c
+    WHERE c.source_kind='REDEEM_ALLOCATION' AND c.reservation_id=a.reservation_id
+      AND c.lot_id=a.lot_id AND c.points=a.points AND c.creation_xid=pg_catalog.pg_current_xact_id())
+  ) THEN RAISE EXCEPTION 'COMMITTED receipt requires original-allocation REDEEM bijection' USING ERRCODE='23514'; END IF;
  ELSIF NEW.after_state IN ('RELEASED','RECONCILIATION_REQUIRED') THEN
   IF EXISTS(SELECT 1 FROM public.loyalty_terminal_effect_claims_e30
             WHERE source_kind IN ('REDEEM_LEDGER','REDEEM_ALLOCATION') AND reservation_id=NEW.reservation_id
-              AND creation_xid=NEW.creation_xid) THEN
+              AND creation_xid=pg_catalog.pg_current_xact_id()) THEN
    RAISE EXCEPTION 'non-COMMITTED receipt forbids REDEEM claims' USING ERRCODE='23514'; END IF;
   IF NEW.after_state='RELEASED' AND NEW.witness_id IS NULL THEN
    RAISE EXCEPTION 'RELEASED receipt requires witness' USING ERRCODE='23514'; END IF;
@@ -683,9 +720,15 @@ BEGIN
    IF EXISTS(SELECT 1 FROM public.mp_order_reversal_cases r JOIN public.mp_checkout_attempts t ON t.id=r.attempt_id WHERE t.order_id=settle_order)
     OR EXISTS(SELECT 1 FROM public.payments p WHERE p.order_id=settle_order AND p.status IN ('REFUNDED','CHARGED_BACK')) THEN
     case_reason:='AUTHORITY_CONFLICT'; authority:='PENDING';
-   ELSIF application.transition='PAYMENT_ACCREDITED' AND attempt.state='ACCREDITED' AND payment.status IN ('APPROVED','PENDING')
+   ELSIF application.transition='PAYMENT_ACCREDITED' AND attempt.state='ACCREDITED' AND payment.status='APPROVED'
      AND application.applied_at<=settle_observed_at AND application.confirmed_currency='ARS'
-     AND public.loyalty_terminal_ars_minor_v1(application.confirmed_amount,'ARS')=public.loyalty_terminal_ars_minor_v1(ord.total,'ARS') THEN
+     AND public.loyalty_terminal_ars_minor_v1(application.confirmed_amount,'ARS')=public.loyalty_terminal_ars_minor_v1(ord.total,'ARS')
+     AND inbox.disposition='PROCESSABLE'
+     AND attempt.provider_order_id IS NOT DISTINCT FROM application.provider_order_id
+     AND inbox.provider_order_id_candidate IS NOT DISTINCT FROM application.provider_order_id
+     AND inbox.query_data_id IS NOT DISTINCT FROM application.provider_order_id
+     AND NOT EXISTS(SELECT 1 FROM public.mp_checkout_attempts t WHERE t.order_id=settle_order
+                    AND t.id<>attempt.id AND t.state NOT IN ('TERMINAL_UNPAID_VERIFIED','SUPERSEDED','ACCREDITED')) THEN
     authority:='ACCREDITED';
    ELSIF application.transition IN ('PAYMENT_CANCELLED','PAYMENT_REJECTED') AND attempt.state='TERMINAL_UNPAID_VERIFIED'
      AND application.confirmed_amount=0 AND application.applied_at<=settle_observed_at THEN
