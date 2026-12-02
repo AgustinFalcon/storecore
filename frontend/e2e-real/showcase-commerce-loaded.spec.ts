@@ -6,6 +6,8 @@ import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import { database } from './support/fixtures';
 import { CommerceDispositionState, CommercePaymentState, CommerceShipmentState } from './support/commerce-states';
+import { mapCustomerOrder } from '../src/app/data/mappers/http-mappers';
+import { CustomerOrderIdentity } from '../src/app/features/orders/customer-order-identity';
 
 interface ScenarioReceipt {
   readonly key: string; readonly orderId: string; readonly sku: string; readonly quantity: number;
@@ -55,18 +57,20 @@ test('buyer sees all nine real orders and every populated detail survives reload
   expect(body.total).toBe(9);
   expect(new Set(body.items.map((row: { id: string }) => String(row.id)))).toEqual(new Set(data.scenarios.map(row => row.orderId)));
   await page.goto('/customer/orders');
-  await expect(page.getByRole('heading', { name: 'Mis órdenes', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Mis pedidos', exact: true })).toBeVisible();
   for (const scenario of data.scenarios) {
-    await page.goto(`/customer/orders/${scenario.orderId}`);
-    await expect(page.getByRole('heading', { name: `Orden ${scenario.orderId}`, exact: true })).toBeVisible();
     const detail = await page.request.get(`/api/v1/customer/orders/${scenario.orderId}`);
     expect(detail.status()).toBe(200);
-    const line = (await detail.json()).data.lines.find((row: { sku: string }) => row.sku === scenario.sku);
+    const snapshot = (await detail.json()).data;
+    const title = CustomerOrderIdentity.detailTitle(mapCustomerOrder(snapshot));
+    const line = snapshot.lines.find((row: { sku: string }) => row.sku === scenario.sku);
     expect(line).toBeDefined();
+    await page.goto(`/customer/orders/${scenario.orderId}`);
+    await expect(page.getByRole('heading', { name: title, exact: true })).toBeVisible();
     const item = page.getByRole('row').filter({has:page.getByText('SKU ' + line.sku,{exact:true})});
     await expect(item.getByText(line.name,{exact:true})).toBeVisible();
     await page.reload();
-    await expect(page.getByRole('heading', { name: `Orden ${scenario.orderId}`, exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: title, exact: true })).toBeVisible();
   }
 });
 
