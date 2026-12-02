@@ -31,3 +31,9 @@ La última corrida completa `npm run test:ua-real` terminó 32/33. Falló el pri
 - US-5 / DD-1, DD-3: guard de elegibilidad al admitir, generación de consulta y revisión de mutación, aislamiento USER y descarte de respuesta vieja.
 
 El GET de orden no se interpreta como renovación CSRF. La renovación usa un observable único de `UserCsrfRecovery`, compartido con el interceptor, con plazo propio de 15 s. Una falla deja B en cola y expone reanudación manual sin repetir A.
+
+## Ajuste tras revisión Bugbot del candidato 9a911ad8
+
+Bugbot pidió dos correcciones P3. El borrador de tracking pasó a ser estado del store: sobrevive a una página distinta o un GET fallido que aún permita la misma transición, se elimina cuando la lectura autoritativa confirma el avance y se purga con la generación USER. El control «Volver a consultar» ahora referencia por `aria-describedby` el estado y el motivo de `ConsultaFallida`, también cuando la acción original fue `Packed` o RMA y no existe campo de tracking. Al reanudar la lectura, el motivo se retira.
+
+Código corregido: `3499f7aafd331f007660a64f70b60335e7ba62c3`. Pruebas nuevas: tres casos del store para paginación/confirmación, misma transición todavía permitida y USER fence; un caso Chromium verifica `toHaveAccessibleDescription` para Packed y RMA y su limpieza tras GET válido. `npx vitest run --globals src/app/features/admin/fulfillment.store.spec.ts src/app/features/admin/fulfillment-operation.spec.ts` terminó 13/13; `npm run test:a11y -- e2e/fulfillment-row-dispatch.spec.ts` terminó 4/4; `npm run verify` terminó 261/261 suites, 1869/1869 pruebas, lint, arquitectura y build (con la advertencia de presupuesto inicial ya existente). El gate real completo permanece pendiente por Docker Desktop pausado manualmente; no se arrancó el servicio global para esta corrección.
