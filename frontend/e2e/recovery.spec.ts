@@ -175,12 +175,21 @@ test('request return revalidates the current tab intent and suppresses USER cont
   await page.getByRole('link', { name: 'Volver a ingresar' }).click();
   await expect(page).toHaveURL(/\/login\?returnTo=CATALOG$/);
 
+  storage.save(PurchaseIntent.capture(replacement, 'SKU-B', 'SKU-B', 1, Date.now()));
+  await page.evaluate(({ key, value }) => sessionStorage.setItem(key, value),
+    { key: SessionPurchaseIntentStorageAdapter.key, value: records.get(SessionPurchaseIntentStorageAdapter.key)! });
+  await page.clock.install();
   await page.goto(`/recover?returnTo=CATALOG&resume=${replacement}`);
-  await page.evaluate(key => {
-    const record = JSON.parse(sessionStorage.getItem(key)!) as { intent: { expiresAt: number } };
-    record.intent.expiresAt = Date.now() - 1;
-    sessionStorage.setItem(key, JSON.stringify(record));
+  const expiry = await page.evaluate(key => {
+    const record = JSON.parse(sessionStorage.getItem(key)!) as { intent: { expiresAt: number; issuedAt: number } };
+    return { expiresAt: record.intent.expiresAt, issuedAt: record.intent.issuedAt, now: Date.now() };
   }, SessionPurchaseIntentStorageAdapter.key);
+  expect(expiry.expiresAt - expiry.issuedAt).toBe(15 * 60_000);
+  expect(expiry.now).toBeLessThan(expiry.expiresAt);
+  await page.getByRole('link', { name: 'Volver a ingresar' }).click();
+  await expect(page).toHaveURL(new RegExp(`/login\\?returnTo=CATALOG&resume=${replacement}$`));
+  await page.goto(`/recover?returnTo=CATALOG&resume=${replacement}`);
+  await page.clock.fastForward(expiry.expiresAt - expiry.now + 1);
   await page.getByRole('link', { name: 'Volver a ingresar' }).click();
   await expect(page).toHaveURL(/\/login\?returnTo=CATALOG$/);
 
