@@ -11,7 +11,7 @@ import { AdminOrder, RmaTransition, ShipmentTransition } from '../../domain/orde
 import { AdvanceFulfillmentUseCase } from '../../domain/order/use-cases/advance-fulfillment.usecase';
 import { GetAdminOrderUseCase } from '../../domain/order/use-cases/get-admin-order.usecase';
 import { ListAdminOrdersUseCase } from '../../domain/order/use-cases/list-admin-orders.usecase';
-import { FulfillmentCommand, FulfillmentOperation, FulfillmentOperationSlots } from './fulfillment-operation';
+import { FulfillmentCommand, FulfillmentOperation, FulfillmentOperationSlots, FulfillmentTransportState } from './fulfillment-operation';
 
 export interface FulfillmentState {
   readonly query: OrderQuery;
@@ -19,14 +19,14 @@ export interface FulfillmentState {
   readonly truncated: boolean;
   readonly loading: boolean;
   readonly errorMessage: string;
-  readonly transportError: string;
+  readonly transportState: FulfillmentTransportState;
   readonly orders: readonly AdminOrder[];
   readonly operations: Readonly<Record<string, FulfillmentOperation>>;
   readonly operationErrors: Readonly<Record<string, string>>;
   readonly drafts: Readonly<Record<string, string>>;
 }
 
-interface Pending { readonly command: FulfillmentCommand; readonly token: number; readonly generation: number; }
+interface Pending { readonly command: FulfillmentCommand; readonly order: AdminOrder; readonly token: number; readonly generation: number; }
 
 @Injectable()
 export class FulfillmentStore extends ComponentStore<FulfillmentState> {
@@ -50,13 +50,13 @@ export class FulfillmentStore extends ComponentStore<FulfillmentState> {
     private readonly fence: AccessMutationFence,
     private readonly user: UserSession,
   ) {
-    super({ loading: false, errorMessage: '', transportError: '', orders: [], query: firstOrderPage, total: 0, truncated: false, operations: {}, operationErrors: {}, drafts: {} });
+    super({ loading: false, errorMessage: '', transportState: FulfillmentTransportState.Ready, orders: [], query: firstOrderPage, total: 0, truncated: false, operations: {}, operationErrors: {}, drafts: {} });
     this.subscriptions.add(this.fence.cancellation(AccessContext.User).subscribe(() => this.purge()));
   }
 
   readonly loading$ = this.select((s) => s.loading);
   readonly errorMessage$ = this.select((s) => s.errorMessage);
-  readonly transportError$ = this.select((s) => s.transportError);
+  readonly transportState$ = this.select((s) => s.transportState);
   readonly orders$ = this.select((s) => s.orders);
   readonly query$ = this.select((s) => s.query);
   readonly total$ = this.select((s) => s.total);
@@ -82,7 +82,10 @@ export class FulfillmentStore extends ComponentStore<FulfillmentState> {
       next: (page) => {
         if (this.destroyed || generation !== this.queryGeneration) return;
         if (revision !== this.mutationRevision) { this.load(); return; }
-        this.patchState({ orders: page.items, total: page.total, truncated: page.truncated, loading: false });
+        // A list GET can observe a committed mutation before its POST/detail read settles.
+        // Preserve the admitted action/input for still-pending IDs on this page only.
+        const orders = page.items.map((order) => this.pending.get(order.id)?.order ?? order);
+        this.patchState({ orders, total: page.total, truncated: page.truncated, loading: false });
       },
       error: (error: unknown) => {
         if (this.destroyed || generation !== this.queryGeneration) return;
@@ -111,14 +114,14 @@ export class FulfillmentStore extends ComponentStore<FulfillmentState> {
   }
 
   resume(): void {
-    if (this.paused) { this.paused = false; this.refreshCsrf(); }
+    if (this.paused && this.get().transportState.canResume) { this.paused = false; this.refreshCsrf(); }
   }
 
   private admit(command: FulfillmentCommand): void {
     if (this.destroyed || this.pending.has(command.orderId)) return;
     const order = this.get().orders.find((item) => item.id === command.orderId);
     if (!order || !command.allowed(order)) return;
-    const item = { command, token: ++this.nextToken, generation: this.fence.snapshot(AccessContext.User) };
+    const item = { command, order, token: ++this.nextToken, generation: this.fence.snapshot(AccessContext.User) };
     if (!this.slots.acquire(command.orderId, item.token)) return;
     this.pending.set(command.orderId, item);
     this.queue.push(item);
@@ -194,9 +197,10 @@ export class FulfillmentStore extends ComponentStore<FulfillmentState> {
   private refreshCsrf(): void {
     if (this.paused || this.destroyed) return;
     this.paused = true;
+    this.patchState({ transportState: FulfillmentTransportState.Renewing });
     const subscription = this.recovery.recover().pipe(take(1), takeUntil(this.fence.cancellation(AccessContext.User))).subscribe({
-      next: () => { this.paused = false; this.patchState({ transportError: '' }); this.drain(); },
-      error: () => this.patchState({ transportError: 'No se pudo renovar la sesión. Reanudá la sesión para continuar.' }),
+      next: () => { this.paused = false; this.patchState({ transportState: FulfillmentTransportState.Ready }); this.drain(); },
+      error: () => this.patchState({ transportState: FulfillmentTransportState.Failed }),
     });
     this.subscriptions.add(subscription);
   }
@@ -211,7 +215,7 @@ export class FulfillmentStore extends ComponentStore<FulfillmentState> {
   private purge(): void {
     this.pending.clear(); this.slots.clear(); this.queue.length = 0; this.sending = false; this.paused = false;
     this.listSubscription?.unsubscribe();
-    this.patchState({ orders: [], operations: {}, operationErrors: {}, drafts: {}, transportError: '', loading: false });
+    this.patchState({ orders: [], operations: {}, operationErrors: {}, drafts: {}, transportState: FulfillmentTransportState.Ready, loading: false });
   }
   override ngOnDestroy(): void { this.destroyed = true; this.subscriptions.unsubscribe(); this.listSubscription?.unsubscribe(); super.ngOnDestroy(); }
 }

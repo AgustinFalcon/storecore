@@ -1,4 +1,4 @@
-import { FulfillmentOperation, FulfillmentOperationSlots } from './fulfillment-operation';
+import { FulfillmentOperation, FulfillmentOperationSlots, FulfillmentTransportState } from './fulfillment-operation';
 
 describe('FulfillmentOperation', () => {
   it('owns local labels and interaction rules', () => {
@@ -12,6 +12,11 @@ describe('FulfillmentOperation', () => {
     expect(FulfillmentOperation.NotApplied.label).toBe('Sin aplicar; podés volver a intentar');
     expect(FulfillmentOperation.NotApplied.maySend).toBe(true);
     expect(FulfillmentOperation.Applied.maySend).toBe(true);
+    expect(FulfillmentOperation.NoAction.label).toBe('Sin acciones disponibles');
+    expect(FulfillmentOperation.NoAction.maySend).toBe(false);
+    expect(FulfillmentTransportState.Ready.canResume).toBe(false);
+    expect(FulfillmentTransportState.Renewing.canResume).toBe(false);
+    expect(FulfillmentTransportState.Failed.canResume).toBe(true);
   });
   it('acquires the same order slot for shipment and RMA in either order', () => {
     for (const first of ['shipment', 'rma']) {

@@ -9,6 +9,7 @@ export class FulfillmentOperation {
   private constructor(readonly label: string, readonly maySend: boolean, readonly mayRead: boolean) {}
 
   static readonly Available = new FulfillmentOperation('Disponible', true, false);
+  static readonly NoAction = new FulfillmentOperation('Sin acciones disponibles', false, false);
   static readonly Queued = new FulfillmentOperation('En cola', false, false);
   static readonly Sending = new FulfillmentOperation('Enviando', false, false);
   static readonly Reading = new FulfillmentOperation('Consultando el estado', false, false);
@@ -16,6 +17,15 @@ export class FulfillmentOperation {
   static readonly NotApplied = new FulfillmentOperation('Sin aplicar; podés volver a intentar', true, false);
   static readonly Applied = new FulfillmentOperation('Cambio aplicado; estado actualizado', true, false);
   static readonly Unconfirmed = new FulfillmentOperation('Estado actualizado; revisá la orden', true, false);
+}
+
+/** Closed local state for USER-session renewal feedback. */
+export class FulfillmentTransportState {
+  private readonly nominal!: 'FulfillmentTransportState';
+  private constructor(readonly label: string, readonly canResume: boolean) {}
+  static readonly Ready = new FulfillmentTransportState('Sesión disponible', false);
+  static readonly Renewing = new FulfillmentTransportState('Renovando la sesión…', false);
+  static readonly Failed = new FulfillmentTransportState('No se pudo renovar la sesión. Reanudá la sesión para continuar.', true);
 }
 
 /** One operation per order, shared by shipment and RMA commands. */

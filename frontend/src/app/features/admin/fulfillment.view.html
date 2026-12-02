@@ -12,9 +12,9 @@
     emptyText="No hay órdenes pendientes."
     (retry)="retry.emit()"
   />
-  @if (transportError) {
-    <p role="alert">{{ transportError }}</p>
-    <button type="button" class="sc-btn sc-btn--ghost" (click)="resumeTransport.emit()">Reanudar la sesión</button>
+  <p id="fulfillment-transport-status" tabindex="-1" role="status">{{ transportState.label }}</p>
+  @if (transportState.canResume) {
+    <button type="button" class="sc-btn sc-btn--ghost" (click)="emitResume()">Reanudar la sesión</button>
   }
   <h2 id="fulfillment-results-title" tabindex="-1">Resultados</h2>
   @if (orders.length) {
@@ -49,7 +49,7 @@
               <td><span class="sc-badge">{{ order.rmaStatus.label }}</span></td>
               <td>
                 <div class="sc-table__actions">
-                  <span [id]="statusId(order.id)" tabindex="-1" role="status">Orden {{ order.id }}: {{ operation(order.id).label }}</span>
+                  <span [id]="statusId(order.id)" tabindex="-1" role="status">Orden {{ order.id }}: {{ operationFor(order).label }}</span>
                   @if (operationErrors[order.id]) { <span [id]="errorId(order.id)">{{ operationErrors[order.id] }}</span> }
                   @if (nextShip(order); as next) {
                     <button type="button" class="sc-btn sc-btn--primary" [disabled]="!operation(order.id).maySend" [attr.aria-describedby]="statusId(order.id)" (click)="emitShip($event, order.id, next)">

@@ -6,7 +6,7 @@ import { AdminOrder, RmaTransition, ShipmentTransition } from '../../domain/orde
 import { FeatureStatusComponent } from '../../shared/feature-status.component';
 import { firstOrderPage, OrderQuery } from '../../domain/order/order-projection';
 import { OrderListControlsComponent } from '../orders/order-list-controls.component';
-import { FulfillmentOperation } from './fulfillment-operation';
+import { FulfillmentOperation, FulfillmentTransportState } from './fulfillment-operation';
 
 @Component({
   selector: 'sc-fulfillment-view',
@@ -22,7 +22,7 @@ export class FulfillmentViewComponent implements OnChanges {
   @Input() truncated = false;
   @Output() readonly queryChange = new EventEmitter<OrderQuery>();
   @Input() error = '';
-  @Input() transportError = '';
+  @Input() transportState = FulfillmentTransportState.Ready;
   @Input() operations: Readonly<Record<string, FulfillmentOperation>> = {};
   @Input() operationErrors: Readonly<Record<string, string>> = {};
   @Input() drafts: Readonly<Record<string, string>> = {};
@@ -55,6 +55,17 @@ export class FulfillmentViewComponent implements OnChanges {
 
   operation(orderId: string): FulfillmentOperation {
     return this.operations[orderId] ?? FulfillmentOperation.Available;
+  }
+
+  operationFor(order: AdminOrder): FulfillmentOperation {
+    const state = this.operation(order.id);
+    return state === FulfillmentOperation.Available && !this.nextShip(order) && !this.nextReturn(order)
+      ? FulfillmentOperation.NoAction : state;
+  }
+
+  emitResume(): void {
+    document.getElementById('fulfillment-transport-status')?.focus();
+    this.resumeTransport.emit();
   }
 
   trackingId(orderId: string): string { return 'fulfillment-tracking-' + orderId; }

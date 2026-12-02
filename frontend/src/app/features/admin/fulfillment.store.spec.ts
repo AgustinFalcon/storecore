@@ -12,7 +12,7 @@ import { firstOrderPage, OrderFactState } from '../../domain/order/order-project
 import { AdvanceFulfillmentUseCase } from '../../domain/order/use-cases/advance-fulfillment.usecase';
 import { GetAdminOrderUseCase } from '../../domain/order/use-cases/get-admin-order.usecase';
 import { ListAdminOrdersUseCase } from '../../domain/order/use-cases/list-admin-orders.usecase';
-import { FulfillmentOperation } from './fulfillment-operation';
+import { FulfillmentOperation, FulfillmentTransportState } from './fulfillment-operation';
 import { FulfillmentStore } from './fulfillment.store';
 
 const unavailable = { state: OrderFactState.Unavailable, value: null, reason: null };
@@ -68,6 +68,38 @@ describe('FulfillmentStore per-order dispatch', () => {
       expect(t.send).toHaveBeenCalledTimes(2);
       expect(t.send.mock.calls.map((call) => call[0])).toEqual(['A', 'B']);
       bResponse.next(t.b);
+    } finally { t.close(); }
+  });
+
+  it('keeps an admitted row frozen when a list GET sees its commit before the POST settles', async () => {
+    const aResponse = new Subject<AdminOrder>();
+    const bResponse = new Subject<AdminOrder>();
+    const background = new Subject<ReturnType<typeof page>>();
+    const bPreparing = order('B', ShipmentStatus.Preparing);
+    const bCommitted = { ...bPreparing, shipmentStatus: ShipmentStatus.Shipped,
+      shipmentAction: ShipmentTransition.Delivered, tracking: 'TRACK-B' };
+    let lists = 0;
+    const t = setup({
+      list: () => ++lists === 1 ? of(page(order('A'), bPreparing)) : lists === 2 ? background : of(page(bCommitted)),
+      send: (id) => id === 'A' ? aResponse : bResponse,
+    });
+    const visible = () => (t.store as unknown as { get(): { orders: readonly AdminOrder[] } }).get().orders;
+    try {
+      t.store.ship({ orderId: 'A', status: ShipmentTransition.Packed, tracking: null });
+      t.store.setTracking({ orderId: 'B', value: 'TRACK-B' });
+      t.store.ship({ orderId: 'B', status: ShipmentTransition.Shipped, tracking: 'TRACK-B' });
+      aResponse.next(order('A', ShipmentStatus.Preparing));
+      expect(t.send.mock.calls.map(([id]) => id)).toEqual(['A', 'B']);
+      background.next(page(order('A', ShipmentStatus.Preparing), bCommitted));
+      expect(visible().find((item) => item.id === 'B')?.shipmentAction).toBe(ShipmentTransition.Shipped);
+      expect(visible().find((item) => item.id === 'B')?.shipmentStatus).toBe(ShipmentStatus.Preparing);
+      expect((await firstValueFrom(t.store.operations$))['B']).toBe(FulfillmentOperation.Sending);
+      expect((await firstValueFrom(t.store.drafts$))['B']).toBe('TRACK-B');
+      t.store.changeQuery({ ...firstOrderPage, page: 1 });
+      expect(visible().map((item) => item.id)).toEqual(['B']);
+      expect(visible()[0].shipmentAction).toBe(ShipmentTransition.Shipped);
+      bResponse.next(bCommitted);
+      expect(visible()[0].shipmentAction).toBe(ShipmentTransition.Delivered);
     } finally { t.close(); }
   });
 
@@ -182,10 +214,33 @@ describe('FulfillmentStore per-order dispatch', () => {
       expect(t.send).toHaveBeenCalledTimes(1);
       failedProbe.error(new Error('offline'));
       expect(t.send).toHaveBeenCalledTimes(1);
+      expect((t.store as unknown as { get(): { transportState: FulfillmentTransportState } }).get().transportState).toBe(FulfillmentTransportState.Failed);
       t.store.resume();
       expect(probes).toBe(2);
+      expect((t.store as unknown as { get(): { transportState: FulfillmentTransportState } }).get().transportState).toBe(FulfillmentTransportState.Ready);
       expect(t.send.mock.calls.map((call) => call[0])).toEqual(['A', 'B']);
       expect((t.store as unknown as { get(): { operations: Record<string, FulfillmentOperation> } }).get().operations['A']).toBe(FulfillmentOperation.Reading);
+    } finally { t.close(); }
+  });
+
+  it('reports renewal progress and ignores repeated resume while the probe is pending', async () => {
+    const failedProbe = new Subject<void>();
+    const resumeProbe = new Subject<void>();
+    let probes = 0;
+    const t = setup({ send: () => throwError(() => new Error('lost response')),
+      read: () => NEVER,
+      recover: () => ++probes === 1 ? failedProbe : resumeProbe });
+    try {
+      t.store.ship({ orderId: 'A', status: ShipmentTransition.Packed, tracking: null });
+      failedProbe.error(new Error('offline'));
+      expect(await firstValueFrom(t.store.transportState$)).toBe(FulfillmentTransportState.Failed);
+      t.store.resume();
+      expect(await firstValueFrom(t.store.transportState$)).toBe(FulfillmentTransportState.Renewing);
+      expect((await firstValueFrom(t.store.transportState$)).label).toBe('Renovando la sesión…');
+      t.store.resume();
+      expect(probes).toBe(2);
+      resumeProbe.next();
+      expect(await firstValueFrom(t.store.transportState$)).toBe(FulfillmentTransportState.Ready);
     } finally { t.close(); }
   });
 
