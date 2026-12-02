@@ -15,7 +15,8 @@ use crate::state::{
 };
 
 const MAGIC: [u8; 4] = *b"SCBJ";
-const RECORD_VERSION: u16 = 2;
+const RECORD_VERSION: u16 = 3;
+const PRIOR_RECORD_VERSION: u16 = 2;
 const LEGACY_RECORD_VERSION: u16 = 1;
 const GATE_VERSION: u16 = 1;
 const PAYLOAD_LENGTH: usize = 96;
@@ -434,11 +435,19 @@ fn decode(bytes: &[u8; RECORD_LENGTH]) -> Result<JobRecord, JournalError> {
         return Err(JournalError::InvalidMagic);
     }
     let version = u16::from_be_bytes([bytes[4], bytes[5]]);
-    if version != RECORD_VERSION && version != LEGACY_RECORD_VERSION {
+    if version != RECORD_VERSION
+        && version != PRIOR_RECORD_VERSION
+        && version != LEGACY_RECORD_VERSION
+    {
         return Err(JournalError::UnsupportedVersion);
     }
     if bytes[92..96] != [0; 4] || (version == LEGACY_RECORD_VERSION && bytes[7] != 0) {
         return Err(JournalError::InvalidReservedBytes);
+    }
+    // Released (wire 8) exists only on the v3 writer; published v1/v2 decoders
+    // must not accept it even when the checksum matches.
+    if version != RECORD_VERSION && bytes[6] == JobState::Released.to_wire() {
+        return Err(JournalError::InvalidState(StateError::UnknownState));
     }
     let output_phase =
         OutputPhase::from_wire(bytes[7]).ok_or(JournalError::InvalidReservedBytes)?;
@@ -626,16 +635,67 @@ mod tests {
     }
 
     #[test]
-    fn records_are_written_as_version_two_with_the_phase_in_the_former_reserved_byte() {
+    fn records_are_written_as_version_three_with_the_phase_in_the_former_reserved_byte() {
         let terminal = terminal_record();
         let claimed = terminal
             .advance_output_phase(terminal.revision(), OutputPhase::Claimed, 10)
             .expect("claimed");
         let bytes = encode(claimed);
-        assert_eq!(u16::from_be_bytes([bytes[4], bytes[5]]), 2);
+        assert_eq!(u16::from_be_bytes([bytes[4], bytes[5]]), 3);
         assert_eq!(bytes[7], 1);
         assert_eq!(decode(&bytes), Ok(claimed));
         assert_eq!(decode(&encode(terminal)), Ok(terminal));
+    }
+
+    #[test]
+    fn version_two_records_load_under_the_v3_writer() {
+        let terminal = terminal_record();
+        let mut v2 = encode(terminal);
+        v2[4..6].copy_from_slice(&2_u16.to_be_bytes());
+        let digest = Sha256::digest(&v2[..PAYLOAD_LENGTH]);
+        v2[PAYLOAD_LENGTH..].copy_from_slice(&digest);
+        let loaded = decode(&v2).expect("v2 record");
+        assert_eq!(loaded, terminal);
+        let v3 = encode(loaded);
+        assert_eq!(&v3[4..6], &3_u16.to_be_bytes());
+        assert_eq!(decode(&v3).expect("v3"), terminal);
+    }
+
+    #[test]
+    fn published_decoders_reject_a_checksummed_released_state() {
+        let released = terminal_record()
+            .advance_output_phase(5, OutputPhase::Claimed, 6)
+            .and_then(|record| record.advance_output_phase(6, OutputPhase::Acked, 7))
+            .and_then(|record| record.release(7, 8))
+            .expect("released");
+        for version in [1_u16, 2] {
+            let mut bytes = encode(released);
+            bytes[4..6].copy_from_slice(&version.to_be_bytes());
+            if version == 1 {
+                bytes[7] = 0;
+            }
+            let digest = Sha256::digest(&bytes[..PAYLOAD_LENGTH]);
+            bytes[PAYLOAD_LENGTH..].copy_from_slice(&digest);
+            assert_eq!(
+                decode(&bytes),
+                Err(JournalError::InvalidState(StateError::UnknownState)),
+                "v{version}"
+            );
+        }
+    }
+
+    #[test]
+    fn released_records_round_trip_on_journal_version_three() {
+        let released = terminal_record()
+            .advance_output_phase(5, OutputPhase::Claimed, 6)
+            .and_then(|record| record.advance_output_phase(6, OutputPhase::Acked, 7))
+            .and_then(|record| record.release(7, 8))
+            .expect("released");
+        assert_eq!(released.state(), JobState::Released);
+        let bytes = encode(released);
+        assert_eq!(&bytes[4..6], &3_u16.to_be_bytes());
+        assert_eq!(bytes[6], JobState::Released.to_wire());
+        assert_eq!(decode(&bytes).expect("decode"), released);
     }
 
     #[test]
@@ -669,7 +729,7 @@ mod tests {
             assert_eq!(decode(&bytes), Err(JournalError::InvalidReservedBytes));
         }
         let bytes = reseal(encode(terminal_record()), |bytes| {
-            bytes[4..6].copy_from_slice(&3_u16.to_be_bytes());
+            bytes[4..6].copy_from_slice(&4_u16.to_be_bytes());
         });
         assert_eq!(decode(&bytes), Err(JournalError::UnsupportedVersion));
     }

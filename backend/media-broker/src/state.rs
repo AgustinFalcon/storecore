@@ -106,6 +106,7 @@ pub enum JobState {
     Running,
     Terminating,
     Terminal,
+    Released,
     Quarantined,
     Unknown,
 }
@@ -121,6 +122,7 @@ impl JobState {
             5 => Self::Terminating,
             6 => Self::Terminal,
             7 => Self::Quarantined,
+            8 => Self::Released,
             _ => Self::Unknown,
         }
     }
@@ -135,6 +137,7 @@ impl JobState {
             Self::Terminating => 5,
             Self::Terminal => 6,
             Self::Quarantined => 7,
+            Self::Released => 8,
             Self::Unknown => 0,
         }
     }
@@ -252,8 +255,14 @@ impl JobRecord {
             return Err(StateError::InvalidTimestamp);
         }
         if fields.output_phase != OutputPhase::None
-            && !matches!(fields.state, JobState::Terminal | JobState::Quarantined)
+            && !matches!(
+                fields.state,
+                JobState::Terminal | JobState::Released | JobState::Quarantined
+            )
         {
+            return Err(StateError::InvalidTransition);
+        }
+        if fields.state == JobState::Released && fields.output_phase != OutputPhase::Acked {
             return Err(StateError::InvalidTransition);
         }
         Ok(Self {
@@ -324,6 +333,33 @@ impl JobRecord {
         Ok(Self {
             revision: self.revision + 1,
             state: next,
+            updated_at_ms: now_ms,
+            ..self
+        })
+    }
+
+    /// Persists the durable budget-free state after a cleanup-built absence proof.
+    ///
+    /// # Errors
+    ///
+    /// Returns a closed [`StateError`] unless the record is `Terminal` with
+    /// durable `OutputPhase::Acked`, or for stale/exhausted revision or clock.
+    pub fn release(self, expected_revision: u64, now_ms: u64) -> Result<Self, StateError> {
+        if self.revision != expected_revision {
+            return Err(StateError::StaleRevision);
+        }
+        if self.revision == MAX_REVISION {
+            return Err(StateError::RevisionExhausted);
+        }
+        if self.state != JobState::Terminal || self.output_phase != OutputPhase::Acked {
+            return Err(StateError::InvalidTransition);
+        }
+        if now_ms < self.updated_at_ms {
+            return Err(StateError::InvalidTimestamp);
+        }
+        Ok(Self {
+            revision: self.revision + 1,
+            state: JobState::Released,
             updated_at_ms: now_ms,
             ..self
         })
@@ -452,11 +488,60 @@ mod tests {
             JobState::Running,
             JobState::Terminating,
             JobState::Terminal,
+            JobState::Released,
         ] {
             assert!(state.allows(JobState::Quarantined));
         }
         assert!(!JobState::Unknown.allows(JobState::Quarantined));
         assert!(!JobState::Quarantined.allows(JobState::Quarantined));
+    }
+
+    #[test]
+    fn released_is_only_reachable_from_terminal_with_a_durable_ack() {
+        let terminal = terminal_record();
+        assert!(!JobState::Terminal.allows(JobState::Released));
+        assert_eq!(
+            terminal.release(terminal.revision(), 20),
+            Err(StateError::InvalidTransition)
+        );
+        let acked = terminal
+            .advance_output_phase(terminal.revision(), OutputPhase::Claimed, 20)
+            .and_then(|record| {
+                record.advance_output_phase(record.revision(), OutputPhase::Acked, 21)
+            })
+            .expect("acked");
+        let released = acked.release(acked.revision(), 22).expect("release");
+        assert_eq!(released.state(), JobState::Released);
+        assert_eq!(released.output_phase(), OutputPhase::Acked);
+        assert_eq!(released.revision(), acked.revision() + 1);
+        assert!(!JobState::Released.allows(JobState::Terminal));
+        assert!(JobState::Released.allows(JobState::Quarantined));
+        assert_eq!(record().release(1, 20), Err(StateError::InvalidTransition));
+        let quarantined = record()
+            .transition(1, JobState::Quarantined, 20)
+            .expect("quarantine");
+        assert_eq!(
+            quarantined.release(2, 21),
+            Err(StateError::InvalidTransition)
+        );
+    }
+
+    #[test]
+    fn restore_rejects_released_without_a_durable_ack() {
+        let mut fields = fields();
+        fields.state = JobState::Released;
+        fields.output_phase = OutputPhase::None;
+        assert_eq!(
+            JobRecord::restore(fields),
+            Err(StateError::InvalidTransition)
+        );
+        fields.output_phase = OutputPhase::Claimed;
+        assert_eq!(
+            JobRecord::restore(fields),
+            Err(StateError::InvalidTransition)
+        );
+        fields.output_phase = OutputPhase::Acked;
+        assert!(JobRecord::restore(fields).is_ok());
     }
 
     #[test]
