@@ -14,7 +14,7 @@ import { CustomerOrder } from '../../domain/order/order.entity';
           <dt>Número</dt><dd>{{ value.orderNumber ?? 'No disponible' }}</dd>
           <dt>Creación</dt><dd>{{ value.createdAt ?? 'No disponible' }}</dd>
           <dt>Actualización</dt><dd>{{ value.updatedAt ?? 'No disponible' }}</dd>
-          <dt>Moneda</dt><dd>{{ value.currency ?? 'No disponible' }}</dd>
+          <dt>Moneda</dt><dd>{{ value.currency.label }}</dd>
           <dt>Subtotal</dt><dd>{{ value.subtotal ?? 'No disponible' }}</dd>
           <dt>Costo de envío</dt><dd>{{ value.shippingCost ?? 'No disponible' }}</dd>
           <dt>Total</dt><dd>{{ value.total }}</dd>

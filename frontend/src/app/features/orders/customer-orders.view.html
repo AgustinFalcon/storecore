@@ -30,7 +30,7 @@
             <span class="sc-badge sc-badge--warn">entrega {{ order.shipmentStatus.label }}</span>
           </p>
           <p>{{ order.orderNumber ?? 'Número no disponible' }} · {{ order.createdAt ?? 'Fecha no disponible' }}</p>
-          <p class="sc-price"><span class="sc-price__kind">Total {{ order.currency ?? 'Moneda no disponible' }}</span>{{ order.total }}</p>
+          <p class="sc-price"><span class="sc-price__kind">Total {{ order.currency.label }}</span>{{ order.total }}</p>
           <ul class="sc-order-card__lines">
             @for (line of order.lines; track line.sku) {
               <li>{{ line.name }} × {{ line.quantity }} · {{ line.effectiveUnitPrice }}</li>
