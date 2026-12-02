@@ -45,7 +45,7 @@ class LoyaltyTerminalWireParityMigrationTest {
             }
             fun rows() = db.queryForList("SELECT tablename FROM pg_catalog.pg_tables WHERE schemaname='public' AND tablename<>'flyway_schema_history' ORDER BY tablename", String::class.java)
                 .associateWith { table ->
-                    require(table.matches(Regex("[a-z_]+")))
+                    require(table.matches(Regex("[a-z0-9_]+")))
                     db.queryForList("SELECT pg_catalog.to_jsonb(t)::text FROM public.\"$table\" t ORDER BY pg_catalog.to_jsonb(t)::text", String::class.java)
                 }
             val before = rows()
