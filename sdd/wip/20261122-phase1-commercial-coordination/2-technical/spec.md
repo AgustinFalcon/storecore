@@ -466,7 +466,11 @@ it. Frozen semantic design lives in
   `LATE_CREDIT_AFTER_RELEASE`; REJECT/CANCEL+COMMITTED r2/r3 is
   `LATE_UNPAID_AFTER_COMMIT`. UNKNOWN is never persisted. Duplicate credit
   on COMMITTED and unpaid replay on RELEASED stay on existing non-E33-L
-  paths. A V57 CREATE/SEARCH owner is not proof.
+  paths. A V57 CREATE/SEARCH owner is not proof. E34-A2 Replay and
+  settled SUPERSEDED/terminal siblings (`7634c81e`) require a matched
+  `PAYMENT_CANCELLED`/`PAYMENT_REJECTED` application with confirmed
+  amount exactly zero; mismatched evidence is E34-A2 Conflict, not
+  late-conflict provenance.
 - Phase A writes an append-only commerce episode header plus per-inbox
   bindings with zero loyalty DML and zero payment/order/attempt/stock/
   application effect. Live CREATE/SEARCH owners and in-flight markers are

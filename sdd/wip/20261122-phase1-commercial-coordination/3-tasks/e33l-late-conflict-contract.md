@@ -78,9 +78,12 @@ Frozen evaluation order (pure, then JDBC):
 5. Only after 2–4: if the pair matches a late-conflict direction, persist
    provenance (below). `AccreditationRecorded`, unpaid fence/history, and
    an APPROVED local payment are **correlating evidence** on this path, not
-   the admission signal. E34-A2 Replay (`TERMINAL_UNPAID_VERIFIED` with
-   coherent unpaid application) is still Replay: mark processed, zero
-   effect rewrites, no provenance.
+   the admission signal. E34-A2 Replay (`TERMINAL_UNPAID_VERIFIED` with a
+   durable `PAYMENT_CANCELLED`/`PAYMENT_REJECTED` application whose
+   `provider_order_id` matches the attempt and whose confirmed amount is
+   exactly zero — `7634c81e`) is still Replay: mark processed, zero
+   effect rewrites, no provenance. Mismatched or accredited commercial
+   rows stay unsettled (E34-A2 Conflict), not late-conflict authority.
 6. Provenance INSERT and the inbox processed mark commit in the **same**
    `apply` transaction. INSERT failure rolls both back; the inbox stays
    retryable. Mutable `QUARANTINED` without a provenance row is not
@@ -216,8 +219,9 @@ effect is REJECT or CANCEL, write `LATE_UNPAID_AFTER_COMMIT` (episode +
 this inbox binding) instead of payment/order/attempt mutation. A second
 REJECT or CANCEL inbox appends a binding to the same episode. E34-A2
 Replay still wins when the target is already `TERMINAL_UNPAID_VERIFIED`
-with coherent unpaid application. SUPERSEDED targets and unsettled
-sibling terminals stay E34-A2 Conflict. Unknown history stays E34A.
+with a matched zero-amount unpaid application (`7634c81e`). SUPERSEDED
+targets and sibling terminals without that matched unpaid evidence stay
+E34-A2 Conflict. Unknown history stays E34A.
 
 Inbox disposition after durable provenance: processed. Not a new public
 route. Not a second scheduler.
