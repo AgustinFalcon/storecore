@@ -6,7 +6,7 @@
   } @else {
   <header class="sc-page-head">
     <p class="sc-kicker">Mis pedidos</p>
-    <h1 id="order-detail-title">{{ identity.detailTitle(order) }}</h1>
+    <h1 id="order-detail-title">{{ identity.detailTitle(phase === Phase.Loaded ? order : null) }}</h1>
     @if (phase === Phase.Loaded && order) {
       <p>
         <span class="sc-badge">orden {{ order.orderStatus.label }}</span>

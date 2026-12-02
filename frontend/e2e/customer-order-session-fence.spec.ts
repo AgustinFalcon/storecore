@@ -38,7 +38,7 @@ const surfaces = [
     view: 'sc-customer-orders-view',
     path: () => '/customer/orders',
     markers: (view: Locator, actor: Customer) => [
-      view.getByRole('link', { name: actor.orderId, exact: true }),
+      view.getByRole('link', { name: 'Pedido ' + actor.orderId, exact: true }),
       view.getByText('Página 1 · 31 órdenes', { exact: true }),
     ],
   },
@@ -46,7 +46,7 @@ const surfaces = [
     view: 'sc-customer-order-detail-view',
     path: (actor: Customer) => '/customer/orders/' + actor.orderId,
     markers: (view: Locator, actor: Customer) => [
-      view.getByRole('heading', { name: 'Orden ' + actor.orderId, exact: true }),
+      view.getByRole('heading', { name: 'Pedido ' + actor.orderId, exact: true }),
       view.getByText('Producto ' + actor.id, { exact: true }),
       view.getByText('Calle ' + actor.id, { exact: true }),
       view.locator('.sc-summary .sc-price').filter({ hasText: formatCommercialAmount(actor.amount, CartCurrency.Ars) }),
@@ -63,7 +63,7 @@ const surfaces = [
 ];
 
 async function assertNoFalseEmpty(view: Locator): Promise<void> {
-  await expect(view.getByText(/Este customer no tiene órdenes|Orden no disponible para este customer|Todavía no hay orden para mostrar/)).toHaveCount(0);
+  await expect(view.getByText(/Todavía no tenés pedidos|No encontramos este pedido en tu cuenta|Todavía no hay orden para mostrar/)).toHaveCount(0);
   await expect(view.getByRole('navigation', { name: 'Páginas de órdenes' })).toHaveCount(0);
 }
 
@@ -151,7 +151,7 @@ for (const surface of surfaces) {
       if (isList) {
         emptyList = true;
         await page.reload();
-        await expect(view.getByText('Este customer no tiene órdenes.', { exact: true })).toBeVisible();
+        await expect(view.getByText('Todavía no tenés pedidos.', { exact: true })).toBeVisible();
         expect(reads).toBe(3);
       }
     } finally {
@@ -200,12 +200,12 @@ for (const surface of surfaces) {
     const pending = await secondRead.received;
     if (isList) {
       const next = pager.getByRole('button', { name: 'Siguiente' });
-      await expect(next).toBeDisabled();
+      await expect(next).toHaveAttribute('aria-disabled', 'true');
       await expect(pager).not.toContainText(/\d+ órdenes/);
       await pending.fulfill({ status: 503, json: { code: 503, message: 'Consulta temporalmente indisponible' } });
       const retry = view.getByRole('button', { name: 'Reintentar' });
       await expect(retry).toBeVisible();
-      await expect(next).toBeDisabled();
+      await expect(next).toHaveAttribute('aria-disabled', 'true');
       await expect(pager).not.toContainText(/\d+ órdenes/);
       await retry.click();
     } else {

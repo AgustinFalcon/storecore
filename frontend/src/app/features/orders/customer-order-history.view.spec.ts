@@ -100,8 +100,10 @@ describe('buyer order history views', () => {
     list.componentInstance.phase = CustomerOrderReadPhase.Loaded;
     list.detectChanges();
     expect((list.nativeElement as HTMLElement).textContent).not.toContain('SC-481');
-    list.componentInstance.authority = CustomerOrderReadAuthority.Ready;
-    list.componentInstance.phase = CustomerOrderReadPhase.Loading;
+    list.componentRef.setInput('authority', CustomerOrderReadAuthority.Ready);
+    list.detectChanges();
+    expect((list.nativeElement as HTMLElement).textContent).toContain('SC-481');
+    list.componentRef.setInput('phase', CustomerOrderReadPhase.Loading);
     list.detectChanges();
     expect((list.nativeElement as HTMLElement).textContent).not.toContain('SC-481');
     const detail = TestBed.createComponent(CustomerOrderDetailViewComponent);
@@ -109,8 +111,23 @@ describe('buyer order history views', () => {
     detail.componentInstance.phase = CustomerOrderReadPhase.Loaded;
     detail.detectChanges();
     expect((detail.nativeElement as HTMLElement).textContent).not.toContain('SC-481');
-    detail.componentInstance.authority = CustomerOrderReadAuthority.Ready;
-    detail.componentInstance.phase = CustomerOrderReadPhase.Loading;
+    detail.componentRef.setInput('authority', CustomerOrderReadAuthority.Ready);
+    detail.detectChanges();
+    expect((detail.nativeElement as HTMLElement).textContent).toContain('SC-481');
+    expect((detail.nativeElement as HTMLElement).textContent).toContain('Taladro');
+    detail.componentRef.setInput('phase', CustomerOrderReadPhase.Loading);
+    detail.detectChanges();
+    expect((detail.nativeElement as HTMLElement).textContent).not.toContain('SC-481');
+    expect((detail.nativeElement as HTMLElement).textContent).not.toContain('Taladro');
+    for (const phase of [CustomerOrderReadPhase.Idle, CustomerOrderReadPhase.Failed, CustomerOrderReadPhase.Unknown]) {
+      detail.componentRef.setInput('phase', phase);
+      detail.detectChanges();
+      expect((detail.nativeElement as HTMLElement).textContent).not.toContain('SC-481');
+    }
+    detail.componentRef.setInput('phase', CustomerOrderReadPhase.Loaded);
+    detail.detectChanges();
+    expect((detail.nativeElement as HTMLElement).textContent).toContain('SC-481');
+    detail.componentRef.setInput('authority', CustomerOrderReadAuthority.Unknown);
     detail.detectChanges();
     expect((detail.nativeElement as HTMLElement).textContent).not.toContain('SC-481');
   });
