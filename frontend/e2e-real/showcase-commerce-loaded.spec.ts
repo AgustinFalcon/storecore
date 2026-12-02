@@ -157,7 +157,8 @@ test('real SKU quote follows the buyer from the minimum card to the created orde
   const admin = await playwright.request.newContext({baseURL:'https://localhost:4301', ignoreHTTPSErrors:true});
   const headers = {Origin:'https://localhost:4301'};
   try {
-    expect((await admin.post('/api/v1/internal/auth/login', {headers, data:{email:'cfe-user-admin@example.test',password:'ua-fixture-password-2026'}})).status()).toBe(200);
+    // Earlier showcase scenarios use cfe-user-admin; keep the real login budget intact.
+    expect((await admin.post('/api/v1/internal/auth/login', {headers, data:{email:'ua-user-admin@example.test',password:'ua-fixture-password-2026'}})).status()).toBe(200);
     const path = '/api/v1/user/catalog/products/' + sku;
     const product = (await (await admin.get(path)).json()).data;
     const [variant] = product.variants;
