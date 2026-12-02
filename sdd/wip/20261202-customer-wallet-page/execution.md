@@ -28,3 +28,13 @@ Resultado final unitario: 267/267 archivos, 1947/1947 tests passed (114.74 s). N
 - PCC-016 permanece partial y movimientos/ADMIN NO-GO. Sin push/PR/merge.
 
 Verify completo posterior a correcciones: passed arquitectura 9/9+scan, smoke 3/3, lint, 268/268 archivos unitarios y 1949/1949 tests, build productivo. Warning inicial 789.39 kB/700 kB. Puerto 4338 confirmado sin listeners. Capturas 390/1440 inspeccionadas visualmente, números completos en una línea.
+
+## Re-review security sobre cc8f3ebb — fixture logout durable
+
+El reviewer observó 5/6 en browser: el fixture original seguía respondiendo CUSTOMER autenticado después del logout simulado y la aserción final sobre /login podía capturar una navegación transitoria. Se corrige únicamente el test, sin cambio de producto: el fixture /customer/me pasa a 401 antes de liberar el POST logout retenido. Se exige UI de login sin logout/wallet, se recarga el login y se navega nuevamente a /customer/loyalty. El guard debe mantener login con retorno cerrado; no puede haber nuevo GET de wallet ni ninguno de los marcadores privados previos/tardíos. Se adjunta evidencia durable-signed-out con conteo de probes401 y lecturas wallet.
+
+La suite wallet completa se ejecuta con --retries=0 (6 casos), no depende de URL transitoria ni de sleeps. Lint del archivo y diff-check passed. No se repite verify completo porque el cambio es exclusivamente fixture/aserciones Playwright; el verify de producto anterior (1949 tests, build, lint, arquitectura) sigue siendo la evidencia de producto, sin afirmar una nueva corrida completa.
+
+PCC-016 permanece partial, movimientos/ADMIN NO-GO. Sin push/PR/merge.
+
+Resultado final posterior a fixture/aserciones: Playwright wallet 6/6 passed, --retries=0, 11.7 s. Puerto 4338 sin listeners al finalizar.

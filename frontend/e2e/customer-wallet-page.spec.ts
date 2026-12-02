@@ -57,7 +57,13 @@ for (const width of [390, 1440]) test(`controlled HTTP wallet states, precision,
 });
 test('controlled logout revokes mounted wallet before POST completes and late GET cannot revive A', async ({ page }, info) => {
   await installProductiveRouteFixture(page, RouteActor.Customer);
-  const logout = barrier(), delayed = barrier(); let reads = 0;
+  const logout = barrier(), delayed = barrier(); let reads = 0, signedOutProbes = 0;
+  let signedIn = true;
+  await page.route('**/api/v1/customer/me', route => {
+    if (signedIn) return route.fulfill({ json: envelope({ id: 'route-customer-1', email: 'route.customer@example.test', firstName: 'Cliente', lastName: 'Ruta', phone: '' }) });
+    signedOutProbes++;
+    return route.fulfill({ status: 401, json: { code: 401 } });
+  });
   await page.route('**/api/v1/customer/auth/logout', logout.hold);
   await page.route('**/api/v1/customer/loyalty', route => ++reads === 2 ? delayed.hold(route) : route.fulfill({ json: envelope({ ...wallet(), availablePoints: '713' }) }));
   await page.goto('/customer/loyalty'); const view = page.locator('sc-customer-wallet-view');
@@ -70,7 +76,21 @@ test('controlled logout revokes mounted wallet before POST completes and late GE
   await late.fulfill({ json: envelope({ ...wallet(), availablePoints: '999713' }) }).catch(() => undefined);
   await expect(view).not.toContainText('999713'); await view.getByRole('button', { name: 'Actualizar saldo' }).press('Enter'); expect(reads).toBe(2);
   await info.attach('controlled-transport', { body: 'Synthetic HTTP. A visible -> epoch clears -> GET held -> logout POST held -> denied mounted DOM -> late GET ignored/cancelled -> zero new reads.', contentType: 'text/plain' });
-  await revoke.fulfill({ json: envelope(null) }); await expect(page).toHaveURL(/\/login/);
+  signedIn = false;
+  await revoke.fulfill({ json: envelope(null) });
+  await expect(page.getByRole('heading', { name: 'Ingresar', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Cerrar sesión' })).toHaveCount(0);
+  await expect(page.locator('sc-customer-wallet-view')).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Ingresar', exact: true })).toBeVisible();
+  await page.goto('/customer/loyalty');
+  await expect(page).toHaveURL(/\/login\?returnTo=CUSTOMER_LOYALTY/);
+  await expect(page.getByRole('heading', { name: 'Ingresar', exact: true })).toBeVisible();
+  await expect(page.locator('sc-customer-wallet-view')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Cerrar sesión' })).toHaveCount(0);
+  await expect(page.locator('body')).not.toContainText('713');
+  expect(reads).toBe(2); expect(signedOutProbes).toBeGreaterThan(0);
+  await info.attach('durable-signed-out', { body: JSON.stringify({ signedOutProbes, walletReads: reads, reloadedLogin: true, protectedNavigationDenied: true }), contentType: 'application/json' });
 });
 for (const actor of [RouteActor.Anonymous, RouteActor.Operator]) test(`guard prevents wallet transport for ${actor.wire}`, async ({ page }) => {
   await installProductiveRouteFixture(page, actor); let reads = 0;
