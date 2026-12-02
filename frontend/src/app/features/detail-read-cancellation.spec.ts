@@ -1,4 +1,9 @@
-import { Subject } from 'rxjs';
+import { BehaviorSubject, Subject } from 'rxjs';
+import { AccessCoordinator } from '../core/auth/access-coordinator';
+import { AccessMutationFence } from '../core/auth/access-mutation-fence';
+import { CustomerSession } from '../core/auth/customer-session';
+import { AccessContext } from '../domain/access/access-context';
+import { AccessState, SessionProbe } from '../domain/access/session-probe';
 import { mapCustomerOrder } from '../data/mappers/http-mappers';
 import { CustomerOrder } from '../domain/order/order.entity';
 import { OrderStatus, PaymentStatus, ShipmentStatus } from '../domain/order/commerce-states';
@@ -13,12 +18,22 @@ import { CatalogStore } from './storefront/catalog.store';
 import { ProductStatus } from '../domain/catalog/catalog-states';
 import { OptionWireMapper } from '../domain/catalog/option-wire.mapper';
 
+function authorizedOrderStore(execute: ReturnType<typeof vi.fn>): CustomerOrderDetailStore {
+  const fence = new AccessMutationFence();
+  const customer = new CustomerSession(fence);
+  const principal = { id: 'customer-test', email: 'customer@example.test', firstName: 'Test', lastName: 'Customer', phone: '' };
+  customer.commit(principal, 'csrf-test');
+  const state = AccessState.resolve(SessionProbe.authenticated(principal, 'csrf-test'), SessionProbe.Anonymous, AccessContext.Customer);
+  const access = { state: () => state, stateChanges$: new BehaviorSubject(state) } as unknown as AccessCoordinator;
+  return new CustomerOrderDetailStore({ execute } as unknown as GetMyOrderUseCase, customer, access, fence);
+}
+
 describe('detail reads across route identities', () => {
   it('keeps customer order B when the cancelled A read responds late', () => {
     const old = new Subject<CustomerOrder>();
     const current = new Subject<CustomerOrder>();
     const execute = vi.fn().mockReturnValueOnce(old).mockReturnValueOnce(current);
-    const store = new CustomerOrderDetailStore({ execute } as unknown as GetMyOrderUseCase);
+    const store = authorizedOrderStore(execute);
     let displayed: CustomerOrder | null = null;
     const subscription = store.order$.subscribe((value) => { displayed = value; });
     const order = (id: string): CustomerOrder => ({ ...mapCustomerOrder({}), id, orderStatus: OrderStatus.Paid,

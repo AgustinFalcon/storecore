@@ -18,6 +18,8 @@ import { CheckoutResultViewComponent } from './checkout-result.view';
       [loading]="(store.loading$ | async) ?? false"
       [error]="(store.errorMessage$ | async) ?? ''"
       [refreshPhase]="(store.refreshPhase$ | async) ?? Phase.Unknown"
+      [authority]="(store.authority$ | async)!"
+      [phase]="(store.phase$ | async)!"
       (retry)="reload()"
       (refresh)="refresh()"
     />

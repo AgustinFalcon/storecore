@@ -16,6 +16,8 @@ import { CustomerOrderDetailStore } from './customer-order-detail.store';
       [order]="store.order$ | async"
       [loading]="(store.loading$ | async) ?? false"
       [error]="(store.errorMessage$ | async) ?? ''"
+      [authority]="(store.authority$ | async)!"
+      [phase]="(store.phase$ | async)!"
       (retry)="reload()"
     />
   `,

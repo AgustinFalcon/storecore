@@ -1,13 +1,20 @@
 <section class="sc-page sc-result" aria-labelledby="result-title">
   <header class="sc-page-head">
     <p class="sc-kicker">Compra</p>
-    <h1 id="result-title">Pedido iniciado</h1>
+    <h1 id="result-title">{{ authority === Authority.Ready && order ? 'Pedido iniciado' : 'Estado de compra' }}</h1>
     <p class="sc-page__lede">Orden y pago son estados independientes. Esta pantalla no confirma Mercado Pago.</p>
   </header>
+  @if (authority !== Authority.Ready) {
+    <p class="sc-callout" role="status">{{ authority.label }}</p>
+  } @else {
+  @if (phase === ReadPhase.Idle) {
+    <p class="sc-callout" role="status">{{ phase.label }}</p>
+    <button type="button" class="sc-btn sc-btn--secondary" (click)="retry.emit()">Consultar pedido</button>
+  }
   <sc-feature-status
     [loading]="loading"
     [error]="order ? '' : error"
-    [empty]="!loading && order === null"
+    [empty]="phase === ReadPhase.Loaded && order === null"
     emptyText="Todavía no hay orden para mostrar."
     (retry)="retry.emit()"
   />
@@ -37,5 +44,6 @@
       <a class="sc-btn sc-btn--primary" [routerLink]="['/customer/orders', order.id]">Ver detalle</a>
       <a class="sc-btn sc-btn--ghost" routerLink="/catalog">Seguir comprando</a>
     </div>
+  }
   }
 </section>

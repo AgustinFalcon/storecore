@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, EventEmitter, Input, Output } from 
 import { FormsModule } from '@angular/forms';
 import { OrderStatus, PaymentStatus, ShipmentStatus } from '../../domain/order/commerce-states';
 import { firstOrderPage, OrderQuery } from '../../domain/order/order-projection';
+import { CustomerOrderReadPhase } from '../../domain/order/customer-order-read-state';
 
 @Component({
   selector: 'sc-order-list-controls',
@@ -22,9 +23,9 @@ import { firstOrderPage, OrderQuery } from '../../domain/order/order-projection'
         @for (state of shipmentStates; track state.wire) { <option [ngValue]="state">{{ state.label }}</option> }
       </select></label>
       <nav aria-label="Páginas de órdenes">
-        <button type="button" [disabled]="loading || query.page === 0" (click)="navigate(query.page - 1)">Anterior</button>
-        <span>Página {{ query.page + 1 }} · {{ total }} órdenes</span>
-        <button type="button" [disabled]="loading || (query.page + 1) * query.size >= total" (click)="navigate(query.page + 1)">Siguiente</button>
+        <button type="button" [disabled]="!phase.hasResponse || loading || query.page === 0" (click)="navigate(query.page - 1)">Anterior</button>
+        <span>@if (phase.hasResponse) { Página {{ query.page + 1 }} · {{ total }} órdenes } @else { {{ phase.label }} }</span>
+        <button type="button" [disabled]="!phase.hasResponse || loading || (query.page + 1) * query.size >= total" (click)="navigate(query.page + 1)">Siguiente</button>
       </nav>
       @if (truncated) { <p>Se muestran los resultados de esta página. Hay más órdenes.</p> }
     </div>
@@ -35,6 +36,7 @@ export class OrderListControlsComponent {
   @Input() total = 0;
   @Input() truncated = false;
   @Input() loading = false;
+  @Input() phase = CustomerOrderReadPhase.Idle;
   @Output() readonly queryChange = new EventEmitter<OrderQuery>();
   readonly orderStates = [OrderStatus.Created, OrderStatus.PendingPayment, OrderStatus.Paid, OrderStatus.PaidStockReview, OrderStatus.Cancelled, OrderStatus.Expired, OrderStatus.Refunded];
   readonly paymentStates = [PaymentStatus.Pending, PaymentStatus.Approved, PaymentStatus.Rejected, PaymentStatus.Cancelled, PaymentStatus.Refunded, PaymentStatus.ChargedBack];

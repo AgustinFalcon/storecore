@@ -4,11 +4,18 @@
     <h1 id="orders-title">Mis órdenes</h1>
     <p class="sc-page__lede">Sólo las órdenes de esta cuenta customer.</p>
   </header>
-  <sc-order-list-controls [query]="query" [total]="total" [truncated]="truncated" [loading]="loading" (queryChange)="queryChange.emit($event)" />
+  @if (authority !== Authority.Ready) {
+    <p class="sc-callout" role="status">{{ authority.label }}</p>
+  } @else {
+  <sc-order-list-controls [query]="query" [total]="total" [truncated]="truncated" [loading]="loading" [phase]="phase" (queryChange)="queryChange.emit($event)" />
+  @if (phase === Phase.Idle) {
+    <p class="sc-callout" role="status">{{ phase.label }}</p>
+    <button type="button" class="sc-btn sc-btn--secondary" (click)="retry.emit()">Consultar pedidos</button>
+  }
   <sc-feature-status
     [loading]="loading"
     [error]="error"
-    [empty]="!loading && orders.length === 0"
+    [empty]="phase === Phase.Loaded && orders.length === 0"
     emptyText="Este customer no tiene órdenes."
     (retry)="retry.emit()"
   />
@@ -32,5 +39,6 @@
         </li>
       }
     </ul>
+  }
   }
 </section>
