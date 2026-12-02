@@ -6,6 +6,11 @@
 
 - Show the authenticated customer's private, read-only points wallet summary in checkout, with strict wire translation and session fencing ([#536](https://github.com/AgustinFalcon/storecore/issues/536)).
 
+### Fixed
+
+- Require durable, proof-bound media-broker release and fail-closed reconciliation after cleanup ([#538](https://github.com/AgustinFalcon/storecore/issues/538)).
+- Reject sealing another allocated job before mount or snapshot effects while broker admission is closed ([#550](https://github.com/AgustinFalcon/storecore/issues/550)).
+
 ## Unreleased — 2026-10-06
 
 - Una única entrada visual `/login` para CUSTOMER y USER, preservando realms,

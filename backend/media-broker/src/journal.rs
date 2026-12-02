@@ -666,7 +666,7 @@ mod tests {
         let released = terminal_record()
             .advance_output_phase(5, OutputPhase::Claimed, 6)
             .and_then(|record| record.advance_output_phase(6, OutputPhase::Acked, 7))
-            .and_then(|record| record.release(7, 8))
+            .and_then(|record| record.release(cleanup_proof(record), 8))
             .expect("released");
         for version in [1_u16, 2] {
             let mut bytes = encode(released);
@@ -689,7 +689,7 @@ mod tests {
         let released = terminal_record()
             .advance_output_phase(5, OutputPhase::Claimed, 6)
             .and_then(|record| record.advance_output_phase(6, OutputPhase::Acked, 7))
-            .and_then(|record| record.release(7, 8))
+            .and_then(|record| record.release(cleanup_proof(record), 8))
             .expect("released");
         assert_eq!(released.state(), JobState::Released);
         let bytes = encode(released);
@@ -856,6 +856,18 @@ mod tests {
             .expect("create");
         file.write_all(bytes).expect("write");
         file.sync_all().expect("sync");
+    }
+
+    fn cleanup_proof(record: JobRecord) -> crate::cleanup::CleanupAbsenceProof {
+        let outcome =
+            crate::cleanup::cleanup(record, &mut crate::cleanup::test_support::AbsentRuntime)
+                .expect("cleanup");
+        match outcome {
+            crate::cleanup::CleanupOutcome::Absent(proof) => proof,
+            crate::cleanup::CleanupOutcome::Unverified(_) => {
+                panic!("cleanup did not prove absence")
+            }
+        }
     }
 
     fn terminal_record() -> JobRecord {

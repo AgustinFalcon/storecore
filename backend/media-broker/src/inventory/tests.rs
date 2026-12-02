@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
@@ -764,6 +764,7 @@ struct FakeHost {
     stop_reports: Option<UnitState>,
     leave_processes: bool,
     leave_mount: bool,
+    after_mount_stop: VecDeque<Vec<ListedUnit>>,
 }
 
 impl FakeHost {
@@ -778,6 +779,7 @@ impl FakeHost {
             stop_reports: None,
             leave_processes: false,
             leave_mount: false,
+            after_mount_stop: VecDeque::new(),
         }
     }
 
@@ -802,6 +804,11 @@ impl UnitLister for FakeHost {
         request: &ListUnitsRequest,
     ) -> Result<Vec<ListedUnit>, InventoryError> {
         self.seen.push(request.patterns().to_vec());
+        if self.stops.contains(&UnitKind::Mount)
+            && let Some(units) = self.after_mount_stop.pop_front()
+        {
+            self.result = Ok(units);
+        }
         self.result.clone()
     }
 }
@@ -1161,6 +1168,90 @@ fn cleanup_stops_only_the_mount_of_a_retained_job_and_proves_absence() {
     assert_eq!(adapter.cleanup(job(1)), Ok(RuntimeState::Terminal));
     assert_eq!(adapter.host().stops, vec![UnitKind::Mount]);
     assert_eq!(state_of_job_one(&mut adapter), Some(RuntimeState::Terminal));
+}
+
+#[test]
+fn production_cleanup_issues_a_release_proof_only_when_both_units_are_unloaded() {
+    use crate::cleanup::{CleanupOutcome, cleanup};
+    use crate::state::{JobRecord, JobState, OutputPhase, Reservation};
+
+    let mut record = JobRecord::allocate(
+        [1; 16],
+        Principal::create(2101, 2101),
+        [2; 16],
+        Reservation::create(100, 4, 1).expect("reservation"),
+        1,
+    )
+    .expect("record");
+    for state in [
+        JobState::InputSealed,
+        JobState::Starting,
+        JobState::Running,
+        JobState::Terminating,
+        JobState::Terminal,
+    ] {
+        record = record
+            .transition(record.revision(), state, 2)
+            .expect("transition");
+    }
+    for phase in [OutputPhase::Claimed, OutputPhase::Acked] {
+        record = record
+            .advance_output_phase(record.revision(), phase, 3)
+            .expect("phase");
+    }
+    for unload_worker in [false, true] {
+        let (mut host, mountinfo, cgroups) = world("inactive", Some("active"), true, None);
+        if unload_worker {
+            host.unload(&format!("storecore-media-{}.service", hex(1)));
+        }
+        let mut adapter = adapter(host, &mountinfo, &cgroups);
+        match cleanup(record, &mut adapter).expect("cleanup") {
+            CleanupOutcome::Absent(proof) => {
+                assert!(unload_worker);
+                let released = record.release(proof, 4).expect("release");
+                assert_eq!(released.state(), JobState::Released);
+                assert_eq!(released.revision(), record.revision() + 1);
+            }
+            CleanupOutcome::Unverified(state) => {
+                assert!(!unload_worker);
+                assert_eq!(state, RuntimeState::Terminal);
+            }
+        }
+    }
+}
+
+#[test]
+fn cleanup_waits_for_unit_collection_after_terminal_inventory() {
+    for terminal_polls in [1, 2] {
+        let (mut host, mountinfo, cgroups) = world("inactive", Some("active"), true, None);
+        for _ in 0..terminal_polls {
+            host.after_mount_stop
+                .push_back(vec![worker_unit(1, "inactive")]);
+        }
+        host.after_mount_stop.push_back(Vec::new());
+        let mut adapter = adapter(host, &mountinfo, &cgroups);
+        assert_eq!(state_of_job_one(&mut adapter), Some(RuntimeState::Retained));
+        let before = adapter.host().seen.len();
+        assert_eq!(adapter.cleanup(job(1)), Ok(RuntimeState::Absent));
+        assert_eq!(adapter.host().stops, vec![UnitKind::Mount]);
+        assert_eq!(adapter.host().seen.len() - before, terminal_polls + 2);
+        assert!(adapter.host().after_mount_stop.is_empty());
+    }
+}
+
+#[test]
+fn cleanup_reports_terminal_only_after_the_settle_budget_is_exhausted() {
+    let (mut host, mountinfo, cgroups) = world("inactive", Some("active"), true, None);
+    for _ in 0..3 {
+        host.after_mount_stop
+            .push_back(vec![worker_unit(1, "inactive")]);
+    }
+    host.after_mount_stop.push_back(Vec::new());
+    let mut adapter = adapter(host, &mountinfo, &cgroups);
+    assert_eq!(adapter.cleanup(job(1)), Ok(RuntimeState::Terminal));
+    assert_eq!(adapter.host().seen.len(), 4);
+    assert_eq!(adapter.host().after_mount_stop.len(), 1);
+    assert_eq!(adapter.host().stops, vec![UnitKind::Mount]);
 }
 
 #[test]

@@ -1,5 +1,161 @@
 # Progreso
 
+## 2026-12-02 — PR #542: admisión cerrada antes del sellado live
+
+- Tras integrar el wiring `LiveEffect` de #547, una revisión independiente
+  encontró que `seal_input` podía arrancar un mount y copiar un snapshot de B
+  luego de que la limpieza no verificable de A cerrara la admisión. La
+  transición final rechazaba B demasiado tarde; hallazgo trazado en #550.
+- `seal_input` conserva la precedencia de principal, boot, estado y revisión,
+  pero comprueba `AdmissionStatus::Open` antes de derivar unidades o realizar
+  efectos. La regresión `LiveEffect::seal` usa A/B y exige rechazo, cero
+  llamadas systemd, ausencia del destino y registros/presupuesto intactos.
+- `cargo fmt --check`, `cargo check --all-targets` y Clippy para Linux, además
+  de `git diff --check`, pasaron. El test ejecutable requiere CI Linux: el
+  entorno local no dispone del linker `cc`/`link.exe`.
+- Verify `46791075032` del head previo pasó seis jobs. El job PID1 fue
+  cancelado al límite de 40 minutos tras 50/51 tests de biblioteca exitosos;
+  aún faltaban el último test y uno de integración. El timeout del mismo job
+  sube a 60 minutos sin cambiar selector, assertions ni permisos. El head
+  combinado con #547 necesita dos reviews exactos y Verify completo; no se
+  declara cerrado ni se habilita merge por la corrida cancelada.
+
+## 2026-12-01 — PR #533: runtime Active reaparecido se detiene tras cuarentena durable
+
+- La revisión de `68d5ce44` encontró que `Released` + `Active` persistía
+  cuarentena y latch, pero retornaba sin detener el worker. Eso incumplía la
+  reconciliación de runtime activo exigida por ADR-001:204-206. Recibo:
+  `sdd/reviews/20261201-pr533-released-active-stop-changes-required.md`.
+- La reserva y cuarentena se persisten antes de llamar a `stop_worker`. Stop
+  verificado incrementa `terminated`; residual conserva cuarentena y latch;
+  no verificable propaga `TerminationUnverified` con los mismos contadores y
+  evidencia retenidos. Si el efecto se interrumpe, la reapertura ya reconstruye
+  el presupuesto de cuarentena y conserva el cierre durable.
+- RED confirmó que no se llamaba terminate y que el adapter de crash nunca se
+  alcanzaba. GREEN focalizado `released_with_active_runtime`: 2/2 PASS, con
+  stop exitoso, residual, unavailable, unknown y crash/reapertura. Suite Rust
+  completa: 304 PASS, 52 ignored; doctests 3 PASS; formato y Clippy estricto
+  PASS, ejecutados con Rust 1.100 en Docker descartable, uid/gid 1000.
+- No hay push, aprobación propia ni cierre de tareas. Siguen pendientes dos
+  reviews independientes del SHA final, Verify hosted y PID 1.
+
+## 2026-12-01 — PR #533: cleanup espera la descarga de unidades dentro del plazo
+
+- La revisión de `600c7a0a` encontró el P2: `ProductionAdapter::cleanup` terminaba
+  el settle en el primer inventario `Terminal`, aunque systemd pudiera recoger
+  las unidades y producir `Absent` dentro del presupuesto restante. El daemon
+  lacheaba entonces una intervención permanente prematura. Recibo:
+  `sdd/reviews/20261201-pr533-cleanup-settle-changes-required.md`.
+- El settle de cleanup ahora termina anticipadamente sólo en `Absent`. No
+  cambian los intentos/intervalo existentes ni el comportamiento al agotarlos:
+  `Terminal` sigue no verificable para emitir proof/liberar presupuesto;
+  residual e inventario desconocido conservan su clasificación final.
+- RED ejecutado con fake secuenciado `Retained -> Terminal -> Absent`: falló
+  por `Ok(Terminal)` frente a `Ok(Absent)`. GREEN focalizado `cleanup_`: 24 PASS,
+  1 PID 1 ignored. Dos tests comprueban descarga después de uno/dos sondeos
+  `Terminal`, ausencia en el último intento y agotamiento conservando `Terminal`
+  sin consumir el siguiente inventario. Suite Rust: 302 PASS, 52 ignored;
+  tres doctests PASS; formato y Clippy estricto PASS, uid/gid 1000 en Docker
+  descartable. No se requiere cambio de CI: los tests entran en all-targets.
+- Candidato local, sin push ni aprobación propia. Siguen pendientes dos reviews
+  independientes del SHA final, Verify hosted y PID 1; no se cierran tareas.
+
+## 2026-12-01 — PR #533: la API de liberación exige CleanupAbsenceProof
+
+- La revisión de arquitectura de `3ca7b779` detectó el P2 contractual:
+  `JobRecord::release` y `BrokerStore::release_after_cleanup` aceptaban sólo
+  identidad/revisión/tiempo, sin el valor de ausencia exigido por ADR-001 y D6.
+  Recibo: `sdd/reviews/20261201-pr533-cleanup-proof-api-changes-required.md`.
+- Se agrega `CleanupAbsenceProof`, opaco y sin Copy/Clone ni constructor público.
+  La única construcción ocurre en `cleanup::cleanup` tras ejecutar el puerto
+  `RuntimeAdapter::cleanup` y recibir `Absent`. `CleanupOutcome` conserva los
+  estados no verificados y los errores existentes. Daemon y reconcile consumen
+  el proof en store/estado, que comprueba job y revisión. El intento de CAS
+  consume el valor también si falla; no se reutiliza.
+- Se migraron todos los callers y fixtures de liberación. Los puertos falsos
+  de los tests ejecutan la misma operación cleanup, sin constructor de proof
+  de test. Una prueba con `ProductionAdapter` verifica que sólo la ausencia
+  completa emite proof y que `Terminal` sigue no verificable para liberar.
+- RED ejecutado: un doctest `compile_fail` con la API antigua de liberación
+  falló porque todavía compilaba sin proof. GREEN: 300 tests Rust PASS y 52
+  privilegiados ignored; tres doctests PASS para impedir liberar sin proof,
+  construirlo externamente y reutilizarlo. Cobertura de identidad y revisión
+  incorrectas, formato y Clippy estricto PASS. El job media-broker de Verify
+  ejecuta ahora `cargo +1.100.0 test --locked --doc`, además de all-targets.
+- El candidato parte del head reconciliado `3ca7b779`, que ya incluye el
+  rustdoc remoto comunicado por el coordinador. No se hace push ni se aprueba
+  el propio fix; faltan dos reviews del SHA final, Verify hosted y PID 1. No se
+  cierra ninguna tarea ni se cambia el formato de journal en esta corrección.
+
+## 2026-12-01 — PR #533: cleanup no verificable cierra admisión durable
+
+- La revisión de seguridad del candidato `722b2706` detectó otro P2: ante
+  `AdapterError::Unavailable` o runtime no verificable, el daemon devolvía
+  `CleanupUnverified` sin cerrar admisión. El ADR-001 exige cierre global
+  durable cuando no puede acreditarse el inventario. Recibo:
+  `sdd/reviews/20261201-pr533-unverified-cleanup-changes-required.md`.
+- Se conserva el camino especial de `Absent` (liberación durable) y de
+  `Residual` (cuarentena). Cualquier otra respuesta persiste el latch
+  `ReconciliationUnavailable` antes de devolver `CleanupUnverified`, sin
+  cambiar el registro ni liberar su presupuesto. Si falla el latch, se
+  propaga el error de journal y queda cerrada la instancia en memoria.
+- RED ejecutado: el test previo esperaba erróneamente `Open`; al exigir cierre
+  durable falla por `Open` frente a `Blocked(ReconciliationUnavailable)`.
+  La nueva prueba de fallo de latch también falló por `CleanupUnverified`
+  frente al error de escritura. GREEN focalizado `unverifiable_cleanup`: 3/3
+  PASS, cubriendo `Unavailable`, `Unknown`, otros estados no verificados y
+  reapertura con presupuesto retenido. Formato/Clippy estricto PASS; suite
+  Rust completa como uid/gid 1000 en Docker descartable: 297 PASS, 52 ignored.
+- No se hace push ni se integra el commit remoto sólo de rustdoc comunicado
+  por el coordinador (`e2de761`). La reconciliación de ramas y dos revisiones
+  independientes del SHA final siguen pendientes. No hay aprobación propia,
+  Verify hosted, PID 1 ni cierre de tareas en este registro.
+
+## 2026-12-01 — PR #533: Released con runtime Unknown recupera cuarentena y presupuesto
+
+- Una segunda revisión del PR completo sobre el candidato `82b40570` detectó
+  que el filtro global de observaciones `Unknown` abortaba antes de procesar
+  `Released`. El latch cerraba admisión, pero el job seguía `Released` con
+  presupuesto cero, contrario al contrato de 4B-3c2. Recibo del hallazgo y de
+  la corrección pendiente de revisión:
+  `sdd/reviews/20261201-pr533-unknown-runtime-changes-required.md`.
+- El filtro permite pasar `Unknown` únicamente si corresponde a un registro
+  durable `Released`. La rama existente de `Released` con runtime no ausente
+  persiste intervención, mueve a `Quarantined` y recupera jobs/mounts y el pool
+  de cuarentena. Un orphan o cualquier otro estado mantiene el error cerrado
+  previo `UnknownObservation`, sin efectos sobre runtime.
+- RED ejecutado: `released_with_unknown_runtime` falló por estado `Released`
+  frente a `Quarantined`. GREEN focalizado `unknown_runtime`: 2/2 PASS, con
+  seis estados no liberados cubiertos y reapertura que conserva cuarentena,
+  presupuesto y rechazo de nuevas asignaciones. Formato y Clippy estricto PASS;
+  suite Rust completa como uid/gid 1000 en Docker `rust:1.100.0`: 296 PASS,
+  52 ignored, 0 FAIL. Todos los contenedores de prueba usan `--rm`.
+- No hay push, PR nuevo, aprobación propia ni cierre de tareas. El head final
+  requiere dos revisiones independientes y los gates hosted/PID 1.
+
+## 2026-12-01 — PR #533: cierre durable ante fallo de persistencia de Released
+
+- La revisión de `9d466ae01a284f8f4a88d47e590ef6aabb4f3ef3` detectó un P2:
+  después de cleanup con ausencia probada, un fallo del fsync de directorio al
+  guardar `Released` cerraba sólo la instancia del daemon. El rename podía
+  quedar visible y, al reabrir, `Released` + `Absent` abría la admisión sin latch.
+  Recibo: `sdd/reviews/20261201-pr533-release-durability-changes-required.md`.
+- Se conserva el error original y el registro `Terminal` con su presupuesto en
+  memoria; antes de devolver el error, el daemon persiste el latch de
+  intervención `ReconciliationUnavailable`. La recuperación ya usaba ese latch
+  y ahora tiene una regresión explícita del mismo fallo y reapertura.
+- RED ejecutado: `release_commit_failure_keeps_admission_closed_after_reopen`
+  falló por `Clean` frente a `AdmissionBlocked` después del reinicio. GREEN:
+  los dos tests `release_commit_failure` pasan; formato y Clippy estricto pasan;
+  `cargo +1.100.0 test --locked --all-targets` pasa como uid 1000 en Docker
+  `rust:1.100.0`: 294 tests pasan y 52 privilegiados quedan ignorados. Un primer
+  intento con uid 0 falló cuatro supuestos existentes de ownership; se repitió
+  con el usuario sin privilegios que usa la suite normal, sin cambiar tests.
+- El candidato queda en una rama local aislada para dos revisiones
+  independientes del head final. Este registro no aprueba el propio fix ni
+  acredita Verify hosted, PID 1 o merge. No cambia ningún checkbox ni cierra
+  TASK-005, `003B-4B-3` o MEDIA-NORMALIZE-004.
+
 ## 2026-12-01 — 003B-4B-3: decisiones D1, D2, D3 y D6 registradas
 
 - #515 (`37aa4740`, head `88ea9713`, Verify `46604885445`) fue el cierre

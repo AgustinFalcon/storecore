@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::cleanup::{CleanupOutcome, cleanup};
 use crate::journal::DurableBlockReason;
 use crate::state::{JobId, JobState, OutputPhase};
 use crate::store::{AdmissionBlock, BrokerStore, StoreError};
@@ -129,9 +130,10 @@ pub enum ReconcileError {
 ///
 /// # Errors
 ///
-/// Any unavailable/unknown observation, duplicate identity, unverified
-/// termination or durable transition failure closes admission and returns a
-/// closed [`ReconcileError`].
+/// Any unavailable observation, unknown observation of a non-released job,
+/// duplicate identity, unverified termination or durable transition failure
+/// closes admission and returns a closed [`ReconcileError`]. Unknown runtime
+/// of a released job instead quarantines it and restores its reservation.
 pub fn reconcile(
     store: &mut BrokerStore,
     adapter: &mut impl RuntimeAdapter,
@@ -150,7 +152,11 @@ pub fn reconcile(
     })?;
     let mut inventory = BTreeMap::new();
     for observation in observations {
-        if observation.state() == RuntimeState::Unknown {
+        if observation.state() == RuntimeState::Unknown
+            && !store
+                .record(observation.job_id())
+                .is_ok_and(|record| record.state() == JobState::Released)
+        {
             return Err(fail_closed(
                 store,
                 DurableBlockReason::ReconciliationUnavailable,
@@ -277,6 +283,12 @@ fn reconcile_non_running(
             record_mismatch(store, report)?;
             quarantine(store, record.job_id(), record.revision(), now_ms)?;
             report.transitioned += 1;
+            // Restore the reservation durably before a stop can fail or crash.
+            if observed == RuntimeState::Active
+                && stop_worker(store, adapter, record.job_id())? == Stop::Verified
+            {
+                report.terminated += 1;
+            }
             Ok(())
         };
     }
@@ -325,10 +337,10 @@ fn resume_cleanup(
     now_ms: u64,
     report: &mut MutableReport,
 ) -> Result<(), ReconcileError> {
-    match adapter.cleanup(record.job_id()) {
-        Ok(RuntimeState::Absent) => {
+    match cleanup(record, adapter) {
+        Ok(CleanupOutcome::Absent(proof)) => {
             store
-                .release_after_cleanup(record.job_id(), record.revision(), now_ms)
+                .release_after_cleanup(proof, now_ms)
                 .map_err(|error| {
                     fail_closed(
                         store,
@@ -950,6 +962,52 @@ mod tests {
     }
 
     #[test]
+    fn release_commit_failure_during_recovery_keeps_admission_closed_after_reopen() {
+        let fixture = Fixture::new();
+        let mut active = fixture.ready_store();
+        let terminal = terminal_job(&mut active, [40; 16], OutputPhase::Acked);
+        let usage = active.usage();
+        drop(active);
+        let mut store = fixture.pending_store();
+        store.fail_next_persist_after_rename();
+        let mut adapter = FakeAdapter::with(terminal.job_id(), RuntimeState::Absent)
+            .cleaning(terminal.job_id(), Ok(RuntimeState::Absent));
+        assert_eq!(
+            reconcile(&mut store, &mut adapter, 30),
+            Err(ReconcileError::Store(StoreError::Journal(
+                crate::journal::JournalError::DirectorySyncFailed
+            )))
+        );
+        assert_eq!(store.record(terminal.job_id()), Ok(terminal));
+        assert_eq!(store.usage(), usage);
+        assert_eq!(
+            store.admission_status(),
+            AdmissionStatus::Blocked(AdmissionBlock::JournalFailure)
+        );
+        assert_eq!(
+            store.durable_block(),
+            Some(DurableBlockReason::ReconciliationUnavailable)
+        );
+        drop(store);
+        let mut restored = fixture.pending_store();
+        assert_eq!(
+            restored.record(terminal.job_id()).expect("record").state(),
+            JobState::Released
+        );
+        let mut absent = FakeAdapter::empty();
+        let report = reconcile(&mut restored, &mut absent, 40).expect("reconcile");
+        assert_eq!(report.status(), ReconcileStatus::AdmissionBlocked);
+        assert_eq!(
+            restored.admission_status(),
+            AdmissionStatus::Blocked(AdmissionBlock::ReconciliationUnavailable)
+        );
+        assert_eq!(
+            restored.allocate([41; 16], principal(), [8; 16], reservation(), 41),
+            Err(StoreError::AdmissionClosed)
+        );
+    }
+
+    #[test]
     fn terminal_with_ack_and_absent_runtime_releases_on_reopen() {
         let fixture = Fixture::new();
         let mut active = fixture.ready_store();
@@ -1014,7 +1072,7 @@ mod tests {
         let mut active = fixture.ready_store();
         let terminal = terminal_job(&mut active, [36; 16], OutputPhase::Acked);
         let released = active
-            .release_after_cleanup(terminal.job_id(), terminal.revision(), 30)
+            .release_after_cleanup(cleanup_proof(terminal), 30)
             .expect("release");
         assert_eq!(active.usage().jobs(), 0);
         drop(active);
@@ -1039,7 +1097,7 @@ mod tests {
             let mut active = fixture.ready_store();
             let terminal = terminal_job(&mut active, [37; 16], OutputPhase::Acked);
             let released = active
-                .release_after_cleanup(terminal.job_id(), terminal.revision(), 30)
+                .release_after_cleanup(cleanup_proof(terminal), 30)
                 .expect("release");
             drop(active);
             let mut store = fixture.pending_store();
@@ -1058,6 +1116,197 @@ mod tests {
             assert_eq!(store.usage().jobs(), 1);
             assert_eq!(store.usage().mounts(), 1);
             assert_eq!(store.usage().quarantine_bytes(), 100);
+        }
+    }
+
+    #[test]
+    fn released_with_active_runtime_stops_worker_and_retains_quarantine_for_every_outcome() {
+        for stopped in [
+            Ok(RuntimeState::Terminal),
+            Err(AdapterError::Residual),
+            Err(AdapterError::Unavailable),
+            Ok(RuntimeState::Unknown),
+        ] {
+            let fixture = Fixture::new();
+            let mut active = fixture.ready_store();
+            let terminal = terminal_job(&mut active, [45; 16], OutputPhase::Acked);
+            let released = active
+                .release_after_cleanup(cleanup_proof(terminal), 30)
+                .expect("release");
+            drop(active);
+            let mut store = fixture.pending_store();
+            let mut adapter = FakeAdapter::with(released.job_id(), RuntimeState::Active);
+            match stopped {
+                Ok(state) => {
+                    adapter.termination.insert(released.job_id(), state);
+                }
+                Err(AdapterError::Residual) => {
+                    adapter.residual.insert(released.job_id());
+                }
+                Err(AdapterError::Unavailable) => adapter.termination.clear(),
+            }
+            let outcome = reconcile(&mut store, &mut adapter, 40);
+            assert_eq!(adapter.terminate_calls, vec![released.job_id()]);
+            assert_eq!(adapter.cleanup_calls, Vec::new());
+            match stopped {
+                Ok(RuntimeState::Terminal) | Err(AdapterError::Residual) => {
+                    let report = outcome.expect("quarantine report");
+                    assert_eq!(report.status(), ReconcileStatus::AdmissionBlocked);
+                    assert_eq!(report.transitioned(), 1);
+                    assert_eq!(
+                        report.terminated(),
+                        u32::from(stopped == Ok(RuntimeState::Terminal))
+                    );
+                }
+                _ => assert_eq!(outcome, Err(ReconcileError::TerminationUnverified)),
+            }
+            let quarantined = store.record(released.job_id()).expect("record");
+            assert_eq!(quarantined.state(), JobState::Quarantined);
+            assert_eq!(store.usage().jobs(), 1);
+            assert_eq!(store.usage().mounts(), 1);
+            assert_eq!(store.usage().bytes(), 0);
+            assert_eq!(store.usage().inodes(), 0);
+            assert_eq!(store.usage().quarantine_bytes(), 100);
+            assert_eq!(store.usage().quarantine_inodes(), 4);
+            assert_eq!(
+                store.durable_block(),
+                Some(DurableBlockReason::ReconciliationMismatch)
+            );
+            let usage = store.usage();
+            drop(store);
+            let mut restored = fixture.pending_store();
+            assert_eq!(restored.record(released.job_id()), Ok(quarantined));
+            assert_eq!(restored.usage(), usage);
+            let mut absent = FakeAdapter::empty();
+            let report = reconcile(&mut restored, &mut absent, 50).expect("reconcile");
+            assert_eq!(report.status(), ReconcileStatus::AdmissionBlocked);
+            assert_eq!(
+                restored.admission_status(),
+                AdmissionStatus::Blocked(AdmissionBlock::ReconciliationMismatch)
+            );
+            assert_eq!(
+                restored.allocate([46; 16], principal(), [8; 16], reservation(), 51),
+                Err(StoreError::AdmissionClosed)
+            );
+        }
+    }
+
+    #[test]
+    fn released_with_active_runtime_is_durably_quarantined_before_stop_can_crash() {
+        let fixture = Fixture::new();
+        let mut active = fixture.ready_store();
+        let terminal = terminal_job(&mut active, [47; 16], OutputPhase::Acked);
+        let released = active
+            .release_after_cleanup(cleanup_proof(terminal), 30)
+            .expect("release");
+        drop(active);
+        let mut store = fixture.pending_store();
+        let mut adapter = CrashOnTerminateAdapter {
+            orphan: released.job_id(),
+        };
+        assert!(
+            catch_unwind(AssertUnwindSafe(|| {
+                let _ = reconcile(&mut store, &mut adapter, 40);
+            }))
+            .is_err()
+        );
+        drop(store);
+        let mut restored = fixture.pending_store();
+        assert_eq!(
+            restored.record(released.job_id()).expect("record").state(),
+            JobState::Quarantined
+        );
+        assert_eq!(restored.usage().jobs(), 1);
+        assert_eq!(restored.usage().mounts(), 1);
+        assert_eq!(restored.usage().quarantine_bytes(), 100);
+        assert_eq!(
+            restored.durable_block(),
+            Some(DurableBlockReason::ReconciliationMismatch)
+        );
+        let mut absent = FakeAdapter::empty();
+        let report = reconcile(&mut restored, &mut absent, 50).expect("reconcile");
+        assert_eq!(report.status(), ReconcileStatus::AdmissionBlocked);
+    }
+
+    #[test]
+    fn released_with_unknown_runtime_is_quarantined_and_stays_budgeted_after_reopen() {
+        let fixture = Fixture::new();
+        let mut active = fixture.ready_store();
+        let terminal = terminal_job(&mut active, [42; 16], OutputPhase::Acked);
+        let released = active
+            .release_after_cleanup(cleanup_proof(terminal), 30)
+            .expect("release");
+        assert_eq!(active.usage().jobs(), 0);
+        drop(active);
+
+        let mut store = fixture.pending_store();
+        let mut adapter = FakeAdapter::with(released.job_id(), RuntimeState::Unknown);
+        let outcome = reconcile(&mut store, &mut adapter, 40);
+        let quarantined = store.record(released.job_id()).expect("record");
+        assert_eq!(quarantined.state(), JobState::Quarantined);
+        let report = outcome.expect("quarantine report");
+        assert_eq!(report.status(), ReconcileStatus::AdmissionBlocked);
+        assert_eq!(report.transitioned(), 1);
+        assert_eq!(adapter.terminate_calls, Vec::new());
+        assert_eq!(adapter.cleanup_calls, Vec::new());
+        assert_eq!(store.usage().jobs(), 1);
+        assert_eq!(store.usage().mounts(), 1);
+        assert_eq!(store.usage().bytes(), 0);
+        assert_eq!(store.usage().inodes(), 0);
+        assert_eq!(store.usage().quarantine_bytes(), 100);
+        assert_eq!(store.usage().quarantine_inodes(), 4);
+        let usage = store.usage();
+        assert_eq!(
+            store.durable_block(),
+            Some(DurableBlockReason::ReconciliationMismatch)
+        );
+        drop(store);
+
+        let mut restored = fixture.pending_store();
+        assert_eq!(restored.record(released.job_id()), Ok(quarantined));
+        assert_eq!(restored.usage(), usage);
+        let mut absent = FakeAdapter::empty();
+        let report = reconcile(&mut restored, &mut absent, 50).expect("reconcile");
+        assert_eq!(report.status(), ReconcileStatus::AdmissionBlocked);
+        assert_eq!(
+            restored.admission_status(),
+            AdmissionStatus::Blocked(AdmissionBlock::ReconciliationMismatch)
+        );
+        assert_eq!(
+            restored.allocate([43; 16], principal(), [8; 16], reservation(), 51),
+            Err(StoreError::AdmissionClosed)
+        );
+    }
+
+    #[test]
+    fn unknown_runtime_of_an_unreleased_job_keeps_the_existing_fail_closed_error() {
+        for state in [
+            JobState::Allocated,
+            JobState::InputSealed,
+            JobState::Starting,
+            JobState::Running,
+            JobState::Terminating,
+            JobState::Terminal,
+        ] {
+            let fixture = Fixture::new();
+            let mut active = fixture.ready_store();
+            let record = job_in(&mut active, [44; 16], state);
+            let usage = active.usage();
+            drop(active);
+            let mut store = fixture.pending_store();
+            let mut adapter = FakeAdapter::with(record.job_id(), RuntimeState::Unknown);
+            assert_eq!(
+                reconcile(&mut store, &mut adapter, 40),
+                Err(ReconcileError::UnknownObservation)
+            );
+            assert_eq!(store.record(record.job_id()), Ok(record));
+            assert_eq!(store.usage(), usage);
+            assert_eq!(
+                store.admission_status(),
+                AdmissionStatus::Blocked(AdmissionBlock::ReconciliationUnavailable)
+            );
+            assert_eq!(adapter.terminate_calls, Vec::new());
+            assert_eq!(adapter.cleanup_calls, Vec::new());
         }
     }
 
@@ -1406,6 +1655,18 @@ mod tests {
         }
         assert_eq!(record.state(), state);
         record
+    }
+
+    fn cleanup_proof(record: JobRecord) -> crate::cleanup::CleanupAbsenceProof {
+        let mut adapter = FakeAdapter::with(record.job_id(), RuntimeState::Absent)
+            .cleaning(record.job_id(), Ok(RuntimeState::Absent));
+        match cleanup(record, &mut adapter).expect("cleanup") {
+            CleanupOutcome::Absent(proof) => {
+                assert_eq!(adapter.cleanup_calls, vec![record.job_id()]);
+                proof
+            }
+            CleanupOutcome::Unverified(_) => panic!("cleanup did not prove absence"),
+        }
     }
 
     fn terminal_job(store: &mut BrokerStore, job_id: [u8; 16], phase: OutputPhase) -> JobRecord {

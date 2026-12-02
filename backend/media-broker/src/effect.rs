@@ -256,7 +256,7 @@ fn _output_error_is_mapped(error: OutputError) -> BrokerResult {
 mod tests {
     use super::LiveEffect;
     use crate::budget::BudgetLimits;
-    use crate::daemon::BrokerDaemon;
+    use crate::daemon::{BrokerDaemon, DaemonError};
     use crate::output::{CopyError, CopyStore, OutputBroker, StoredCopy};
     use crate::protocol::{BrokerOperation, BrokerRequest, BrokerResult};
     use crate::reconcile::{
@@ -264,8 +264,8 @@ mod tests {
     };
     use crate::runtime::ApprovedRuntime;
     use crate::service::Effect;
-    use crate::state::{BootId, JobId, JobState, Principal, Reservation};
-    use crate::store::{AdmissionStatus, BrokerStore};
+    use crate::state::{BootId, JobId, JobState, OutputPhase, Principal, Reservation};
+    use crate::store::{AdmissionBlock, AdmissionStatus, BrokerStore};
     use crate::systemd::FakeSystemd;
     use rustix::fd::{AsFd, BorrowedFd, OwnedFd};
     use rustix::fs::{Mode, OFlags, open};
@@ -368,6 +368,71 @@ mod tests {
         let response = effect.inspect(inspect);
         assert_eq!(response.result(), BrokerResult::Inspected);
         assert_eq!(response.revision(), started.revision());
+    }
+
+    #[test]
+    fn unverified_cleanup_blocks_sealing_another_allocation_before_mount() {
+        let mut world = World::new();
+        let principal = world.principal;
+        let boot = world.boot_id;
+        let store = world.daemon.store_mut();
+        let reservation = Reservation::create(1024, 4, 1).unwrap();
+        let mut first = store
+            .allocate([1; 16], principal, BOOT, reservation, 1)
+            .unwrap();
+        let second = store
+            .allocate([2; 16], principal, BOOT, reservation, 1)
+            .unwrap();
+        for state in [
+            JobState::InputSealed,
+            JobState::Starting,
+            JobState::Running,
+            JobState::Terminating,
+            JobState::Terminal,
+        ] {
+            first = store
+                .transition(first.job_id(), first.revision(), principal, boot, state, 2)
+                .unwrap();
+        }
+        for phase in [OutputPhase::Claimed, OutputPhase::Acked] {
+            first = store
+                .advance_output_phase(first.job_id(), first.revision(), principal, boot, phase, 3)
+                .unwrap();
+        }
+        let usage = store.usage();
+        world
+            .adapter
+            .cleanup
+            .insert(first.job_id(), Ok(RuntimeState::Unknown));
+        assert_eq!(
+            world
+                .daemon
+                .cleanup_after_ack(first.job_id(), principal, 4, &mut world.adapter),
+            Err(DaemonError::CleanupUnverified)
+        );
+        assert_eq!(
+            world.daemon.store().admission_status(),
+            AdmissionStatus::Blocked(AdmissionBlock::ReconciliationUnavailable)
+        );
+
+        let content = b"payload";
+        let request = BrokerRequest::create(
+            BrokerOperation::SealInput,
+            second.job_id().bytes(),
+            second.revision(),
+            Sha256::digest(content).into(),
+            content.len() as u64,
+        )
+        .unwrap();
+        let source = world.write_source(content);
+        let response = world.effect(5).seal(request, source.as_fd());
+        assert_eq!(response.result(), BrokerResult::Rejected);
+        assert_eq!(world.daemon.systemd().call_count(), 0);
+        let spec = world.daemon.derived_units(second.job_id()).unwrap();
+        assert!(!spec.mount().where_path().try_exists().unwrap());
+        assert_eq!(world.daemon.store().record(second.job_id()), Ok(second));
+        assert_eq!(world.daemon.store().record(first.job_id()), Ok(first));
+        assert_eq!(world.daemon.store().usage(), usage);
     }
 
     #[test]
