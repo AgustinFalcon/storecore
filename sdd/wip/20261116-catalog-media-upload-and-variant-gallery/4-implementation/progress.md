@@ -1,5 +1,25 @@
 # Progreso
 
+## 2026-12-02 — PR #542: admisión cerrada antes del sellado live
+
+- Tras integrar el wiring `LiveEffect` de #547, una revisión independiente
+  encontró que `seal_input` podía arrancar un mount y copiar un snapshot de B
+  luego de que la limpieza no verificable de A cerrara la admisión. La
+  transición final rechazaba B demasiado tarde; hallazgo trazado en #550.
+- `seal_input` conserva la precedencia de principal, boot, estado y revisión,
+  pero comprueba `AdmissionStatus::Open` antes de derivar unidades o realizar
+  efectos. La regresión `LiveEffect::seal` usa A/B y exige rechazo, cero
+  llamadas systemd, ausencia del destino y registros/presupuesto intactos.
+- `cargo fmt --check`, `cargo check --all-targets` y Clippy para Linux, además
+  de `git diff --check`, pasaron. El test ejecutable requiere CI Linux: el
+  entorno local no dispone del linker `cc`/`link.exe`.
+- Verify `46791075032` del head previo pasó seis jobs. El job PID1 fue
+  cancelado al límite de 40 minutos tras 50/51 tests de biblioteca exitosos;
+  aún faltaban el último test y uno de integración. El timeout del mismo job
+  sube a 60 minutos sin cambiar selector, assertions ni permisos. El head
+  combinado con #547 necesita dos reviews exactos y Verify completo; no se
+  declara cerrado ni se habilita merge por la corrida cancelada.
+
 ## 2026-12-01 — PR #533: runtime Active reaparecido se detiene tras cuarentena durable
 
 - La revisión de `68d5ce44` encontró que `Released` + `Active` persistía
