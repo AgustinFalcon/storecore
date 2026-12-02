@@ -69,6 +69,8 @@ pub enum BrokerResult {
     StaleRevision,
     AckAccepted,
     ArtifactReady,
+    /// Durable job was found and the caller is authorized to inspect it.
+    Inspected,
     Unknown,
 }
 
@@ -82,6 +84,7 @@ impl BrokerResult {
             4 => Self::StaleRevision,
             5 => Self::AckAccepted,
             6 => Self::ArtifactReady,
+            7 => Self::Inspected,
             _ => Self::Unknown,
         }
     }
@@ -94,6 +97,7 @@ impl BrokerResult {
             Self::StaleRevision => 4,
             Self::AckAccepted => 5,
             Self::ArtifactReady => 6,
+            Self::Inspected => 7,
             Self::Unknown => 0,
         }
     }

@@ -62,6 +62,15 @@ fn claim_and_ack_frames_match_the_cross_language_golden_vectors() {
 }
 
 #[test]
+fn inspected_response_matches_the_cross_language_golden_vector() {
+    let expected = vector("response_inspected");
+    let response =
+        BrokerResponse::create(BrokerResult::Inspected, job_id(), 7).expect("valid inspected");
+    assert_eq!(response.encode().as_slice(), expected);
+    assert_eq!(BrokerResponse::decode(&expected), Ok(response));
+}
+
+#[test]
 fn lifecycle_frames_match_the_cross_language_golden_vectors() {
     let allocate =
         BrokerRequest::create(BrokerOperation::Allocate, job_id(), 7, digest(), 5).expect("alloc");

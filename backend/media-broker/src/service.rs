@@ -6,15 +6,15 @@
 //! against the configured backend uid and gid before the frame is read. The
 //! worker uid is rejected with [`BrokerResult::PeerDenied`] and the request is
 //! left queued. Recognized opcodes — seal, claim, ack, and the lifecycle set
-//! allocate/start/terminate/inspect/quarantine — reach an [`Effect`].
+//! allocate/start/terminate/inspect/quarantine — reach [`crate::effect::LiveEffect`]
+//! over [`BrokerDaemon`], [`OutputBroker`] and the production adapter.
 //! `reconcile_lost_ack` is not an opcode. Unknown framing is answered
-//! [`BrokerResult::Rejected`] and does not call the effect. The binary's
-//! effect remains [`ClosedDispatcher`]: lifecycle opcodes decode, but still
-//! have no store, mount or systemd effect until a later slice.
+//! [`BrokerResult::Rejected`] and does not call the effect.
 
+use std::fs;
 use std::mem::MaybeUninit;
 use std::os::fd::{AsFd, OwnedFd};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rustix::io::IoSliceMut;
@@ -25,17 +25,22 @@ use rustix::net::{
 };
 
 use crate::config::{DaemonConfig, ROOT_OWNER};
+use crate::daemon::BrokerDaemon;
+use crate::dbus::ZbusSystemd;
+use crate::effect::LiveEffect;
 use crate::inventory::ProductionAdapter;
 use crate::listen::bind_for_daemon;
+use crate::output::{OutputBroker, RootCopyStore};
 use crate::protocol::{
     BrokerOperation, BrokerRequest, BrokerResponse, BrokerResult, REQUEST_LENGTH,
 };
 use crate::reconcile::reconcile;
-use crate::state::Principal;
+use crate::state::{BootId, Principal};
 use crate::store::BrokerStore;
 use crate::transport::{TransportError, send_response};
 
 const DENIAL_REVISION: u64 = 1;
+const SYSTEM_BOOT_ID: &str = "/proc/sys/kernel/random/boot_id";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ServeError {
@@ -45,62 +50,69 @@ pub enum ServeError {
 }
 
 /// Closed operations a connection may invoke. Anything else never reaches this
-/// trait.
+/// trait. Responses carry the durable revision after a successful mutation.
 pub trait Effect {
-    fn seal(&mut self, request: BrokerRequest, input: impl AsFd) -> BrokerResult;
-    fn claim(&mut self, request: BrokerRequest) -> BrokerResult;
-    fn acknowledge(&mut self, request: BrokerRequest) -> BrokerResult;
-    fn allocate(&mut self, request: BrokerRequest) -> BrokerResult;
-    fn start(&mut self, request: BrokerRequest) -> BrokerResult;
-    fn terminate(&mut self, request: BrokerRequest) -> BrokerResult;
-    fn inspect(&mut self, request: BrokerRequest) -> BrokerResult;
-    fn quarantine(&mut self, request: BrokerRequest) -> BrokerResult;
+    fn seal(&mut self, request: BrokerRequest, input: impl AsFd) -> BrokerResponse;
+    fn claim(&mut self, request: BrokerRequest) -> BrokerResponse;
+    fn acknowledge(&mut self, request: BrokerRequest) -> BrokerResponse;
+    fn allocate(&mut self, request: BrokerRequest) -> BrokerResponse;
+    fn start(&mut self, request: BrokerRequest) -> BrokerResponse;
+    fn terminate(&mut self, request: BrokerRequest) -> BrokerResponse;
+    fn inspect(&mut self, request: BrokerRequest) -> BrokerResponse;
+    fn quarantine(&mut self, request: BrokerRequest) -> BrokerResponse;
 }
 
-/// Fail-closed effect used by the daemon binary. Recognized operations are
-/// answered `Rejected` and do not touch the journal, mounts or systemd.
+/// Fail-closed effect kept for tests and closed fixtures. Recognized operations
+/// are answered `Rejected` and do not touch the journal, mounts or systemd.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ClosedDispatcher;
 
 impl Effect for ClosedDispatcher {
-    fn seal(&mut self, _request: BrokerRequest, _input: impl AsFd) -> BrokerResult {
-        BrokerResult::Rejected
+    fn seal(&mut self, request: BrokerRequest, _input: impl AsFd) -> BrokerResponse {
+        closed(request)
     }
 
-    fn claim(&mut self, _request: BrokerRequest) -> BrokerResult {
-        BrokerResult::Rejected
+    fn claim(&mut self, request: BrokerRequest) -> BrokerResponse {
+        closed(request)
     }
 
-    fn acknowledge(&mut self, _request: BrokerRequest) -> BrokerResult {
-        BrokerResult::Rejected
+    fn acknowledge(&mut self, request: BrokerRequest) -> BrokerResponse {
+        closed(request)
     }
 
-    fn allocate(&mut self, _request: BrokerRequest) -> BrokerResult {
-        BrokerResult::Rejected
+    fn allocate(&mut self, request: BrokerRequest) -> BrokerResponse {
+        closed(request)
     }
 
-    fn start(&mut self, _request: BrokerRequest) -> BrokerResult {
-        BrokerResult::Rejected
+    fn start(&mut self, request: BrokerRequest) -> BrokerResponse {
+        closed(request)
     }
 
-    fn terminate(&mut self, _request: BrokerRequest) -> BrokerResult {
-        BrokerResult::Rejected
+    fn terminate(&mut self, request: BrokerRequest) -> BrokerResponse {
+        closed(request)
     }
 
-    fn inspect(&mut self, _request: BrokerRequest) -> BrokerResult {
-        BrokerResult::Rejected
+    fn inspect(&mut self, request: BrokerRequest) -> BrokerResponse {
+        closed(request)
     }
 
-    fn quarantine(&mut self, _request: BrokerRequest) -> BrokerResult {
-        BrokerResult::Rejected
+    fn quarantine(&mut self, request: BrokerRequest) -> BrokerResponse {
+        closed(request)
     }
+}
+
+fn closed(request: BrokerRequest) -> BrokerResponse {
+    BrokerResponse::create(BrokerResult::Rejected, request.job_id(), request.revision())
+        .expect("decoded request revision is valid")
 }
 
 struct Running {
     config: DaemonConfig,
-    /// Opened and reconciled at boot; effects stay closed until a later slice.
-    #[allow(dead_code)]
-    store: BrokerStore,
+    daemon: BrokerDaemon<ZbusSystemd>,
+    adapter: ProductionAdapter<ZbusSystemd>,
+    output: OutputBroker<RootCopyStore>,
+    principal: Principal,
+    boot_id: BootId,
     listener: OwnedFd,
 }
 
@@ -124,29 +136,87 @@ where
     if args.next().is_some() {
         return 1;
     }
-    let Ok(running) = prepare(Path::new(path.as_ref())) else {
+    let Ok(mut running) = prepare(Path::new(path.as_ref())) else {
         return 1;
     };
-    serve_forever(&running)
+    serve_forever(&mut running)
 }
 
 fn prepare(path: &Path) -> Result<Running, ServeError> {
     let config = DaemonConfig::load(path).map_err(|_| ServeError::Unavailable)?;
     let mut store = BrokerStore::open(config.journal_path(), ROOT_OWNER, config.limits())
         .map_err(|_| ServeError::Unavailable)?;
+    let worker = Principal::create(config.worker_uid(), config.worker_gid());
     let mut adapter = ProductionAdapter::system(
         config.mount_root().to_path_buf(),
-        Principal::create(config.worker_uid(), config.worker_gid()),
+        worker,
         config.runtime().clone(),
     )
     .map_err(|_| ServeError::Unavailable)?;
     reconcile(&mut store, &mut adapter, wall_clock_ms()).map_err(|_| ServeError::Unavailable)?;
+    let systemd = ZbusSystemd::connect_system().map_err(|_| ServeError::Unavailable)?;
+    let daemon = BrokerDaemon::new(
+        store,
+        systemd,
+        config.runtime().clone(),
+        config.mount_root().to_path_buf(),
+        worker,
+    );
+    let copies_dir = copies_directory(config.journal_path()).ok_or(ServeError::Unavailable)?;
+    let copies =
+        RootCopyStore::open(&copies_dir, ROOT_OWNER).map_err(|_| ServeError::Unavailable)?;
+    let output = OutputBroker::new(config.mount_root().to_path_buf(), worker, copies);
+    let principal = Principal::create(config.backend_uid(), config.backend_gid());
+    let boot_id = system_boot_id().ok_or(ServeError::Unavailable)?;
     let listener = bind_for_daemon(config.socket_path()).map_err(|_| ServeError::Unavailable)?;
     Ok(Running {
         config,
-        store,
+        daemon,
+        adapter,
+        output,
+        principal,
+        boot_id,
         listener,
     })
+}
+
+fn copies_directory(journal_path: &Path) -> Option<PathBuf> {
+    Some(journal_path.parent()?.join("copies"))
+}
+
+fn system_boot_id() -> Option<BootId> {
+    let text = fs::read_to_string(SYSTEM_BOOT_ID).ok()?;
+    parse_boot_id(text.trim())
+}
+
+fn parse_boot_id(text: &str) -> Option<BootId> {
+    let mut bytes = [0_u8; 16];
+    let mut index = 0_usize;
+    for byte in text.bytes() {
+        if byte == b'-' {
+            continue;
+        }
+        let value = match byte {
+            b'0'..=b'9' => byte - b'0',
+            b'a'..=b'f' => byte - b'a' + 10,
+            b'A'..=b'F' => byte - b'A' + 10,
+            _ => return None,
+        };
+        if index >= 32 {
+            return None;
+        }
+        let slot = index / 2;
+        if index.is_multiple_of(2) {
+            bytes[slot] = value << 4;
+        } else {
+            bytes[slot] |= value;
+        }
+        index += 1;
+    }
+    if index != 32 {
+        return None;
+    }
+    BootId::create(bytes)
 }
 
 #[cfg(test)]
@@ -178,12 +248,19 @@ fn wall_clock_ms() -> u64 {
     }
 }
 
-fn serve_forever(running: &Running) -> i32 {
+fn serve_forever(running: &mut Running) -> i32 {
     loop {
         let Ok(connection) = accept_with(&running.listener, SocketFlags::CLOEXEC) else {
             return 1;
         };
-        let mut effect = ClosedDispatcher;
+        let mut effect = LiveEffect::new(
+            &mut running.daemon,
+            &mut running.adapter,
+            &mut running.output,
+            running.principal,
+            running.boot_id,
+            wall_clock_ms(),
+        );
         // A denied or malformed client must not stop the listener.
         let _ = serve_connection(
             &connection,
@@ -243,7 +320,7 @@ pub(crate) fn serve_connection(
     let Ok(request) = BrokerRequest::decode(&payload[..REQUEST_LENGTH]) else {
         return reject_frame(socket.as_fd());
     };
-    let result = match request.operation() {
+    let response = match request.operation() {
         BrokerOperation::SealInput => {
             if descriptors.len() != 1 {
                 return reject_frame(socket.as_fd());
@@ -295,13 +372,13 @@ pub(crate) fn serve_connection(
         }
         BrokerOperation::Unknown => return reject_frame(socket.as_fd()),
     };
-    let result = if result == BrokerResult::Unknown {
-        BrokerResult::Rejected
+    let response = if response.result() == BrokerResult::Unknown {
+        BrokerResponse::create(BrokerResult::Rejected, request.job_id(), request.revision())
+            .ok_or(ServeError::Unavailable)?
     } else {
-        result
+        response
     };
-    let response = BrokerResponse::create(result, request.job_id(), request.revision())
-        .ok_or(ServeError::Unavailable)?;
+    let result = response.result();
     send_response(socket.as_fd(), response).map_err(|error| from_transport(&error))?;
     Ok(result)
 }
@@ -331,9 +408,13 @@ fn from_transport(error: &TransportError) -> ServeError {
 
 #[cfg(test)]
 mod tests {
-    use super::{ClosedDispatcher, Effect, ServeError, boot_with, run, serve_connection};
+    use super::{
+        ClosedDispatcher, Effect, ServeError, boot_with, parse_boot_id, run, serve_connection,
+    };
     use crate::budget::BudgetLimits;
-    use crate::protocol::{BrokerOperation, BrokerRequest, BrokerResult, REQUEST_LENGTH};
+    use crate::protocol::{
+        BrokerOperation, BrokerRequest, BrokerResponse, BrokerResult, REQUEST_LENGTH,
+    };
     use crate::reconcile::{AdapterError, ObservedJob, RuntimeAdapter, RuntimeState, reconcile};
     use crate::state::{JobId, JobState, OutputPhase, Principal, Reservation};
     use crate::store::{AdmissionBlock, AdmissionStatus, BrokerStore};
@@ -792,45 +873,64 @@ mod tests {
     }
 
     impl Effect for Recording {
-        fn seal(&mut self, request: BrokerRequest, _input: impl AsFd) -> BrokerResult {
+        fn seal(&mut self, request: BrokerRequest, _input: impl AsFd) -> BrokerResponse {
             self.note(request);
-            BrokerResult::Rejected
+            closed_response(request)
         }
 
-        fn claim(&mut self, request: BrokerRequest) -> BrokerResult {
+        fn claim(&mut self, request: BrokerRequest) -> BrokerResponse {
             self.note(request);
-            BrokerResult::Rejected
+            closed_response(request)
         }
 
-        fn acknowledge(&mut self, request: BrokerRequest) -> BrokerResult {
+        fn acknowledge(&mut self, request: BrokerRequest) -> BrokerResponse {
             self.note(request);
-            BrokerResult::Rejected
+            closed_response(request)
         }
 
-        fn allocate(&mut self, request: BrokerRequest) -> BrokerResult {
+        fn allocate(&mut self, request: BrokerRequest) -> BrokerResponse {
             self.note(request);
-            BrokerResult::Rejected
+            closed_response(request)
         }
 
-        fn start(&mut self, request: BrokerRequest) -> BrokerResult {
+        fn start(&mut self, request: BrokerRequest) -> BrokerResponse {
             self.note(request);
-            BrokerResult::Rejected
+            closed_response(request)
         }
 
-        fn terminate(&mut self, request: BrokerRequest) -> BrokerResult {
+        fn terminate(&mut self, request: BrokerRequest) -> BrokerResponse {
             self.note(request);
-            BrokerResult::Rejected
+            closed_response(request)
         }
 
-        fn inspect(&mut self, request: BrokerRequest) -> BrokerResult {
+        fn inspect(&mut self, request: BrokerRequest) -> BrokerResponse {
             self.note(request);
-            BrokerResult::Rejected
+            closed_response(request)
         }
 
-        fn quarantine(&mut self, request: BrokerRequest) -> BrokerResult {
+        fn quarantine(&mut self, request: BrokerRequest) -> BrokerResponse {
             self.note(request);
-            BrokerResult::Rejected
+            closed_response(request)
         }
+    }
+
+    fn closed_response(request: BrokerRequest) -> BrokerResponse {
+        BrokerResponse::create(BrokerResult::Rejected, request.job_id(), request.revision())
+            .expect("decoded request revision is valid")
+    }
+
+    #[test]
+    fn system_boot_id_parses_dashed_hex() {
+        let id = parse_boot_id("01234567-89ab-cdef-0123-456789abcdef").expect("boot");
+        assert_eq!(
+            id.bytes(),
+            [
+                0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab,
+                0xcd, 0xef
+            ]
+        );
+        assert!(parse_boot_id("not-a-boot-id").is_none());
+        assert!(parse_boot_id("0123456789abcdef0123456789abcdef00").is_none());
     }
 
     impl Recording {

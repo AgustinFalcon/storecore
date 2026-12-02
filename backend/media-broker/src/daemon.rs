@@ -1,7 +1,11 @@
 use std::path::PathBuf;
 
+use std::os::fd::AsFd;
+use std::path::Path;
+
 use crate::reconcile::{AdapterError, RuntimeAdapter, RuntimeState};
 use crate::runtime::{ApprovedRuntime, RuntimeError};
+use crate::snapshot::{SnapshotError, copy_snapshot};
 use crate::state::{JobId, JobRecord, JobState, OutputPhase, Principal, StateError};
 use crate::store::{AdmissionBlock, AdmissionStatus, BrokerStore, StoreError};
 use crate::systemd::{SystemdControl, SystemdError, TransientUnits};
@@ -12,6 +16,8 @@ pub enum DaemonError {
     Store(StoreError),
     Systemd(SystemdError),
     Runtime(RuntimeError),
+    Snapshot(SnapshotError),
+    NotAllocated,
     NotSealed,
     AttestationFailed,
     RollbackFailed,
@@ -132,6 +138,58 @@ impl<Control: SystemdControl> BrokerDaemon<Control> {
                 Err(self.abort_start(DaemonError::Store(error), &spec, &starting, now_ms))
             }
         }
+    }
+
+    /// Starts the derived mount (if needed), copies the sealed input into
+    /// `snapshot.bin` on that mount, and records `InputSealed`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a closed [`DaemonError`] without claiming `InputSealed` when
+    /// authority, the mount, or the snapshot copy cannot be proven.
+    #[allow(clippy::too_many_arguments)]
+    pub fn seal_input(
+        &mut self,
+        job_id: JobId,
+        expected_revision: u64,
+        principal: Principal,
+        now_ms: u64,
+        source: impl AsFd,
+        expected_size: u64,
+        expected_digest: [u8; 32],
+    ) -> Result<JobRecord, DaemonError> {
+        let current = self.store.record(job_id).map_err(DaemonError::Store)?;
+        if current.principal() != principal {
+            return Err(DaemonError::Store(StoreError::AuthorityDenied));
+        }
+        if current.state() != JobState::Allocated {
+            return Err(DaemonError::NotAllocated);
+        }
+        if current.revision() != expected_revision {
+            return Err(DaemonError::Store(StoreError::State(
+                StateError::StaleRevision,
+            )));
+        }
+        let spec = self.derived_units(job_id).map_err(DaemonError::Systemd)?;
+        self.start_kind(UnitKind::Mount, &spec)?;
+        let destination = spec.mount().where_path().join("snapshot.bin");
+        copy_snapshot(
+            source.as_fd(),
+            Path::new(&destination),
+            expected_size,
+            expected_digest,
+        )
+        .map_err(DaemonError::Snapshot)?;
+        self.store
+            .transition(
+                job_id,
+                expected_revision,
+                principal,
+                current.boot_id(),
+                JobState::InputSealed,
+                now_ms,
+            )
+            .map_err(DaemonError::Store)
     }
 }
 
@@ -255,6 +313,11 @@ impl<Control: SystemdControl> BrokerDaemon<Control> {
     }
 
     fn start_kind(&mut self, kind: UnitKind, spec: &TransientUnits) -> Result<(), DaemonError> {
+        if let Ok(state) = self.systemd.attest(kind, spec)
+            && state.is_active()
+        {
+            return Ok(());
+        }
         match self.systemd.start_transient(kind, spec) {
             Ok(UnitState::Active) => {}
             Ok(UnitState::Unknown) => return Err(DaemonError::Systemd(SystemdError::UnknownState)),

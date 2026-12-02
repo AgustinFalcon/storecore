@@ -1,5 +1,7 @@
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
 use crate::runtime::ApprovedRuntime;
@@ -253,6 +255,15 @@ impl SystemdControl for FakeSystemd {
             return Err(SystemdError::AttestationFailed);
         }
         let name = name_for(kind, spec)?;
+        if kind == UnitKind::Mount {
+            // Real PID 1 creates `Where`. The fake mirrors that when the parent
+            // is writable (temp fixtures); unprivileged `/run/...` specs still
+            // record Active so unit-derivation tests stay closed without root.
+            let where_path = spec.mount().where_path();
+            if fs::create_dir_all(where_path).is_ok() {
+                let _ = fs::set_permissions(where_path, fs::Permissions::from_mode(0o700));
+            }
+        }
         self.units
             .insert(name.as_bytes().to_vec(), UnitState::Active);
         Ok(UnitState::Active)
