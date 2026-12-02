@@ -1005,6 +1005,26 @@ sc-generic-variant-selector {
   gap: var(--sc-space-6);
 }
 
+/* A long SKU/ARS value must not give the mobile checkout grid a min-content width. */
+.sc-checkout {
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.sc-checkout__layout {
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.sc-checkout .sc-panel,
+.sc-checkout .sc-summary {
+  min-width: 0;
+}
+
+.sc-checkout .sc-summary {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .sc-bag__lines {
   list-style: none;
   margin: 0;
