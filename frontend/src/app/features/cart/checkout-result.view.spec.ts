@@ -2,6 +2,7 @@ import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { mapCustomerOrder } from '../../data/mappers/http-mappers';
 import { CustomerOrder } from '../../domain/order/order.entity';
+import { CustomerOrderReadAuthority, CustomerOrderReadPhase } from '../../domain/order/customer-order-read-state';
 import { OrderStatus, PaymentStatus, ShipmentStatus } from '../../domain/order/commerce-states';
 import { CustomerOrderRefreshPhase } from '../orders/customer-order-refresh';
 import { CheckoutResultViewComponent } from './checkout-result.view';
@@ -22,6 +23,8 @@ describe('CheckoutResultViewComponent', () => {
 
   it('offers an explicit refresh only for pending payment', () => {
     const fixture = TestBed.createComponent(CheckoutResultViewComponent);
+    fixture.componentRef.setInput('authority', CustomerOrderReadAuthority.Ready);
+    fixture.componentRef.setInput('phase', CustomerOrderReadPhase.Loaded);
     fixture.componentRef.setInput('order', order(PaymentStatus.Pending));
     const emitted = vi.fn(); fixture.componentInstance.refresh.subscribe(emitted);
     fixture.detectChanges();
@@ -34,6 +37,8 @@ describe('CheckoutResultViewComponent', () => {
 
   it('announces progress and blocks repeated activation', () => {
     const fixture = TestBed.createComponent(CheckoutResultViewComponent);
+    fixture.componentRef.setInput('authority', CustomerOrderReadAuthority.Ready);
+    fixture.componentRef.setInput('phase', CustomerOrderReadPhase.Loaded);
     fixture.detectChanges();
     const liveRegion = fixture.nativeElement.querySelector('[aria-live="polite"]') as HTMLElement;
     expect(liveRegion).not.toBeNull();

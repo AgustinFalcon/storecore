@@ -17,6 +17,8 @@ import { CustomerOrdersStore } from './customer-orders.store';
       (queryChange)="store.changeQuery($event)"
       [loading]="(store.loading$ | async) ?? false"
       [error]="(store.errorMessage$ | async) ?? ''"
+      [authority]="(store.authority$ | async)!"
+      [phase]="(store.phase$ | async)!"
       (retry)="store.load()"
     />
   `,

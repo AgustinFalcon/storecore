@@ -1,9 +1,18 @@
 <section class="sc-page" aria-labelledby="order-detail-title">
   <p class="sc-pdp__crumb"><a routerLink="/customer/orders">Volver a órdenes</a></p>
+  @if (authority !== Authority.Ready) {
+    <h1 id="order-detail-title">Detalle del pedido</h1>
+    <p class="sc-callout" role="status">{{ authority.label }}</p>
+  } @else {
+  @if (phase === Phase.Idle) {
+    <h1 id="order-detail-title">Detalle del pedido</h1>
+    <p class="sc-callout" role="status">{{ phase.label }}</p>
+    <button type="button" class="sc-btn sc-btn--secondary" (click)="retry.emit()">Consultar pedido</button>
+  }
   <sc-feature-status
     [loading]="loading"
     [error]="error"
-    [empty]="!loading && order === null"
+    [empty]="phase === Phase.Loaded && order === null"
     emptyText="Orden no disponible para este customer."
     (retry)="retry.emit()"
   />
@@ -49,5 +58,6 @@
         <p class="sc-callout">Lectura solamente. Esta orden no se edita desde acá.</p>
       </aside>
     </div>
+  }
   }
 </section>
