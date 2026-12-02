@@ -258,7 +258,13 @@ class BrokeredMediaByteNormalizerTest {
                 MediaBrokerOperation.SEAL_INPUT -> seal
                 MediaBrokerOperation.CLAIM_OUTPUT -> claim
                 MediaBrokerOperation.ACK_OUTPUT -> ack
-                MediaBrokerOperation.UNKNOWN -> MediaBrokerExchange.Unknown
+                MediaBrokerOperation.ALLOCATE,
+                MediaBrokerOperation.START,
+                MediaBrokerOperation.TERMINATE,
+                MediaBrokerOperation.INSPECT,
+                MediaBrokerOperation.QUARANTINE,
+                MediaBrokerOperation.UNKNOWN,
+                -> MediaBrokerExchange.Unknown
             }
         }
     }
