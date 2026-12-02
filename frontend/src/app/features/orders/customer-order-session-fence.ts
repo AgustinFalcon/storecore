@@ -35,7 +35,7 @@ export class CustomerOrderSessionFence {
   }
 
   admit(): number | null {
-    if (!this.identity || !this.authority.canRead) return null;
+    if (!this.identity || !this.authority.canRead || this.liveIdentity() !== this.identity) return null;
     const revision = ++this.revision;
     this.rotateCancellation().next();
     return this.accepts(revision) ? revision : null;
@@ -48,6 +48,14 @@ export class CustomerOrderSessionFence {
   }
 
   accepts(revision: number): boolean {
-    return revision === this.revision && this.identity !== null && this.authority.canRead;
+    return revision === this.revision && this.identity !== null && this.authority.canRead
+      && this.liveIdentity() === this.identity;
+  }
+
+  private liveIdentity(): string | null {
+    const actor = this.customer.actorIdentity();
+    const authority = CustomerOrderReadAuthority.resolve(this.access.state(), actor,
+      this.mutationFence.permitsAuthentication(AccessContext.Customer));
+    return authority.canRead && actor ? `${actor}:${this.customer.authenticationEpoch()}` : null;
   }
 }

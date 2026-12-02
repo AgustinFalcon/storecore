@@ -36,7 +36,9 @@ export class OrderListControlsComponent {
   @Input() total = 0;
   @Input() truncated = false;
   @Input() loading = false;
-  @Input() phase = CustomerOrderReadPhase.Idle;
+  // Fulfillment USER shares these controls and retains its existing loaded-count contract.
+  // CUSTOMER always supplies its explicit read phase.
+  @Input() phase = CustomerOrderReadPhase.Loaded;
   @Output() readonly queryChange = new EventEmitter<OrderQuery>();
   readonly orderStates = [OrderStatus.Created, OrderStatus.PendingPayment, OrderStatus.Paid, OrderStatus.PaidStockReview, OrderStatus.Cancelled, OrderStatus.Expired, OrderStatus.Refunded];
   readonly paymentStates = [PaymentStatus.Pending, PaymentStatus.Approved, PaymentStatus.Rejected, PaymentStatus.Cancelled, PaymentStatus.Refunded, PaymentStatus.ChargedBack];

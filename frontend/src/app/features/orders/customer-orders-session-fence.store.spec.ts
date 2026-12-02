@@ -4,6 +4,7 @@ import { TestBed } from '@angular/core/testing';
 import { BehaviorSubject, finalize, Subject } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { AccessCoordinator, ActiveContextHint } from '../../core/auth/access-coordinator';
+import { AccessMutationFence } from '../../core/auth/access-mutation-fence';
 import { CustomerSession } from '../../core/auth/customer-session';
 import { CSRF_HEADER } from '../../core/auth/csrf';
 import { UserSession } from '../../core/auth/user-session';
@@ -137,6 +138,25 @@ for (const createReads of [listReads, detailReads]) {
       const callsBeforeResponse = reads.execute.mock.calls.length;
       revoke.flush({});
       expect(callsBeforeResponse).toBe(0); reads.assertReset(); observer.unsubscribe();
+    });
+
+    it('rejects reentrant loads in the revocation window before auth notifications publish', () => {
+      const reads = createReads(); sessions(); authorize(); reads.load(); reads.emit(0, 'A');
+      const mutationFence = TestBed.inject(AccessMutationFence);
+      let reentrantLoads = 0;
+      const observer = mutationFence.cancellation(AccessContext.Customer).subscribe(() => {
+        if (!mutationFence.permitsAuthentication(AccessContext.Customer)) {
+          ++reentrantLoads;
+          reads.reloadCurrent();
+        }
+      });
+      access.logout(AccessContext.Customer).subscribe();
+      const revoke = http.expectOne(url('customer/auth/logout'));
+      const callsBeforeResponse = reads.execute.mock.calls.length;
+      const idsBeforeResponse = reads.ids.value;
+      revoke.flush({}); observer.unsubscribe();
+      expect(reentrantLoads).toBeGreaterThan(0);
+      expect(callsBeforeResponse).toBe(1); expect(idsBeforeResponse).toEqual([]); reads.assertReset();
     });
 
     it('keeps the most recent reentrant load when cancellation teardown starts it', () => {

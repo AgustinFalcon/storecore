@@ -1,7 +1,15 @@
 import { OrderListControlsComponent } from './order-list-controls.component';
 import { OrderStatus, PaymentStatus, ShipmentStatus } from '../../domain/order/commerce-states';
+import { CustomerOrderReadPhase } from '../../domain/order/customer-order-read-state';
 
 describe('Order list accepted filter contract', () => {
+  it('keeps shared USER fulfillment pagination enabled unless CUSTOMER supplies a pending phase', () => {
+    const controls = new OrderListControlsComponent();
+    expect(controls.phase).toBe(CustomerOrderReadPhase.Loaded);
+    expect(controls.phase.hasResponse).toBe(true);
+    controls.phase = CustomerOrderReadPhase.Idle;
+    expect(controls.phase.hasResponse).toBe(false);
+  });
   it('offers only the exact wire values accepted by the order HTTP query contract', () => {
     const controls = new OrderListControlsComponent();
     // This contract list intentionally lives at the test boundary to detect unsupported UI additions.
