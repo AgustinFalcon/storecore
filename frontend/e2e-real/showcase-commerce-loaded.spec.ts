@@ -225,9 +225,9 @@ test('real SKU quote follows the buyer from the minimum card to the created orde
   const orderId = String((await (await checkout).json()).data.orderId);
   expect(orderId).toMatch(/^\d+$/);
   await expect(page).toHaveURL(new RegExp('/checkout/result/' + orderId + '$'));
-  const historical = read('/api/v1/customer/orders/' + orderId);
+  const historical = read('/api/v1/customer/orders/' + orderId).then(response=>response.json());
   await page.goto('/customer/orders/' + orderId);
-  const snapshot = (await (await historical).json()).data;
+  const snapshot = (await historical).data;
   expect(String(snapshot.id)).toBe(orderId);
   expect(CartCurrency.fromWire(snapshot.currency)).toBe(CartCurrency.Ars);
   expect([snapshot.subtotal,snapshot.shippingCost,snapshot.total].every(isArsAmount)).toBe(true);
