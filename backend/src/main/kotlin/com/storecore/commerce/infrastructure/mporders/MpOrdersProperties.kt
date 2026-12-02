@@ -13,6 +13,8 @@ data class MpOrdersProperties(
     val apiBaseUrl: String = "",
     val accessTokenRef: String = "",
     val webhookSecretRef: String = "",
+    /** Minimum age of a stuck recover marker before the SYSTEM driver may claim it. */
+    val stuckMarkerBackoffMs: Long = 30_000,
 ) {
     val adapterMode: MpOrdersAdapterMode get() = MpOrdersAdapterMode.fromWire(adapter)
 

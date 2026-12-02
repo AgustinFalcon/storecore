@@ -17,6 +17,7 @@ import com.storecore.commerce.infrastructure.mporders.CheckoutAttemptCheckpoint
 import com.storecore.commerce.infrastructure.mporders.CheckoutAttemptCheckpoints
 import com.storecore.commerce.infrastructure.mporders.MpCheckoutAttemptService
 import com.storecore.commerce.infrastructure.mporders.MpOrderApplicationWorker
+import com.storecore.commerce.infrastructure.mporders.StuckMarkerRecoverDriver
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -62,6 +63,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
         "storecore.integrations.mp-orders.expected-user-id=user-1",
         "storecore.integrations.mp-orders.expected-application-id=app-1",
         "storecore.integrations.mp-orders.checkout-url-hosts[0]=www.mercadopago.com.ar",
+        "storecore.integrations.mp-orders.stuck-marker-backoff-ms=1000",
     ],
 )
 @Import(MpOrdersCheckoutIntegrationTest.Fakes::class)
@@ -71,6 +73,7 @@ class MpOrdersCheckoutIntegrationTest(
     @Autowired private val passwords: com.storecore.identity.infrastructure.security.Argon2PasswordHasher,
     @Autowired private val attempts: MpCheckoutAttemptService,
     @Autowired private val worker: MpOrderApplicationWorker,
+    @Autowired private val stuckMarkerDriver: StuckMarkerRecoverDriver,
     @LocalServerPort private val port: Int,
 ) {
     private lateinit var admin: Session
@@ -899,6 +902,121 @@ class MpOrdersCheckoutIntegrationTest(
         assertEquals(null, jdbc.queryForObject("SELECT error_sanitized FROM mp_checkout_attempts WHERE id=?", String::class.java, attemptId))
         assertEquals(checkoutUrl, attempts.startForLocalOrder(orderId))
         assertEquals(creates, Fakes.createRequests.size, "a later recovery must never open a second provider create")
+    }
+
+    @Test
+    fun `StuckMarkerDriverSelectsOnlyMarkerTest`() {
+        val markerOrder = checkout("SKU-STUCK-SELECT-${UUID.randomUUID()}")
+        val markerAttempt = latestAttemptId(markerOrder)
+        jdbc.update(
+            "UPDATE mp_checkout_attempts SET state='RECOVERY_REQUIRED',error_sanitized=?,updated_at=clock_timestamp()-interval '5 seconds' WHERE id=?",
+            RecoverSearchMarker.IN_FLIGHT.wire,
+            markerAttempt,
+        )
+        val decoys = listOf("CREATED", "POSTING", "READY_FOR_REDIRECT", "QUARANTINED").map { state ->
+            val orderId = checkout("SKU-STUCK-DECOY-$state-${UUID.randomUUID()}")
+            val attemptId = latestAttemptId(orderId)
+            when (state) {
+                "READY_FOR_REDIRECT" -> {
+                    val providerOrderId = "ORD-DECOY-${UUID.randomUUID()}"
+                    jdbc.update(
+                        "UPDATE mp_checkout_attempts SET state='READY_FOR_REDIRECT',provider_order_id=?,checkout_url=?,error_sanitized=NULL,updated_at=clock_timestamp()-interval '5 seconds' WHERE id=?",
+                        providerOrderId,
+                        "https://www.mercadopago.com.ar/checkout/$providerOrderId",
+                        attemptId,
+                    )
+                }
+                "QUARANTINED" -> jdbc.update(
+                    "UPDATE mp_checkout_attempts SET state='QUARANTINED',error_sanitized='OTHER',updated_at=clock_timestamp()-interval '5 seconds' WHERE id=?",
+                    attemptId,
+                )
+                else -> jdbc.update(
+                    "UPDATE mp_checkout_attempts SET state=?,error_sanitized=NULL,updated_at=clock_timestamp()-interval '5 seconds' WHERE id=?",
+                    state,
+                    attemptId,
+                )
+            }
+            attemptId to state
+        }
+        val creates = Fakes.createRequests.size
+        val searches = Fakes.searchRequests.size
+        assertEquals(1, stuckMarkerDriver.process())
+        assertEquals(creates, Fakes.createRequests.size, "driver must never call commands.create")
+        assertEquals(searches + 1, Fakes.searchRequests.size)
+        decoys.forEach { (attemptId, state) ->
+            assertEquals(state, jdbc.queryForObject("SELECT state FROM mp_checkout_attempts WHERE id=?", String::class.java, attemptId))
+        }
+    }
+
+    @Test
+    fun `StuckMarkerDriverRecoverClearsMarkerTest`() {
+        val providerOrderId = "ORD-STUCK-CLEAR-${UUID.randomUUID()}"
+        val checkoutUrl = "https://www.mercadopago.com.ar/checkout/$providerOrderId"
+        Fakes.createResult.set(CreationObservation.VerifiedSuccess(providerOrderId, checkoutUrl))
+        val orderId = try { checkout("SKU-STUCK-CLEAR-${UUID.randomUUID()}") } finally { Fakes.createResult.set(null) }
+        val attemptId = latestAttemptId(orderId)
+        assertEquals(checkoutUrl, attempts.startForLocalOrder(orderId))
+        val reference = jdbc.queryForObject("SELECT external_reference FROM mp_checkout_attempts WHERE id=?", String::class.java, attemptId)!!
+        val amount = jdbc.queryForObject("SELECT amount FROM mp_checkout_attempts WHERE id=?", BigDecimal::class.java, attemptId)!!
+        val creates = Fakes.createRequests.size
+
+        Fakes.searchHandler.set { throw IllegalStateException("simulated search crash after admission") }
+        val crash = try { runCatching { attempts.recover(attemptId) }.exceptionOrNull() } finally { Fakes.searchHandler.set(null) }
+        assertTrue(crash is IllegalStateException, crash.toString())
+        assertEquals(RecoverSearchMarker.IN_FLIGHT, RecoverSearchMarker.fromWire(jdbc.queryForObject("SELECT error_sanitized FROM mp_checkout_attempts WHERE id=?", String::class.java, attemptId)))
+        jdbc.update("UPDATE mp_checkout_attempts SET updated_at=clock_timestamp()-interval '5 seconds' WHERE id=?", attemptId)
+
+        Fakes.searchResult.set(OfficialOrderSearchResult(listOf(RemoteOrderCandidate(providerOrderId, reference, "user-1", "app-1", amount, PaymentCurrency.ARS)), 1, true))
+        try {
+            assertEquals(1, stuckMarkerDriver.process())
+        } finally {
+            Fakes.searchResult.set(OfficialOrderSearchResult(emptyList(), 1, true))
+        }
+        assertEquals("READY_FOR_REDIRECT", jdbc.queryForObject("SELECT state FROM mp_checkout_attempts WHERE id=?", String::class.java, attemptId))
+        assertEquals(null, jdbc.queryForObject("SELECT error_sanitized FROM mp_checkout_attempts WHERE id=?", String::class.java, attemptId))
+        assertEquals(checkoutUrl, attempts.startForLocalOrder(orderId))
+        assertEquals(creates, Fakes.createRequests.size)
+    }
+
+    @Test
+    fun `StuckMarkerDriverLeaseBackoffTest`() {
+        val providerOrderId = "ORD-STUCK-LEASE-${UUID.randomUUID()}"
+        val checkoutUrl = "https://www.mercadopago.com.ar/checkout/$providerOrderId"
+        Fakes.createResult.set(CreationObservation.VerifiedSuccess(providerOrderId, checkoutUrl))
+        val orderId = try { checkout("SKU-STUCK-LEASE-${UUID.randomUUID()}") } finally { Fakes.createResult.set(null) }
+        val attemptId = latestAttemptId(orderId)
+        assertEquals(checkoutUrl, attempts.startForLocalOrder(orderId))
+        val reference = jdbc.queryForObject("SELECT external_reference FROM mp_checkout_attempts WHERE id=?", String::class.java, attemptId)!!
+        val amount = jdbc.queryForObject("SELECT amount FROM mp_checkout_attempts WHERE id=?", BigDecimal::class.java, attemptId)!!
+
+        Fakes.searchHandler.set { throw IllegalStateException("leave stuck marker") }
+        try { runCatching { attempts.recover(attemptId) } } finally { Fakes.searchHandler.set(null) }
+        jdbc.update("UPDATE mp_checkout_attempts SET updated_at=clock_timestamp()-interval '5 seconds' WHERE id=?", attemptId)
+
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val searches = AtomicInteger(0)
+        Fakes.searchHandler.set { _: OfficialOrderSearchQuery ->
+            searches.incrementAndGet()
+            entered.countDown()
+            check(release.await(10, TimeUnit.SECONDS)) { "search must be released" }
+            OfficialOrderSearchResult(listOf(RemoteOrderCandidate(providerOrderId, reference, "user-1", "app-1", amount, PaymentCurrency.ARS)), 1, true)
+        }
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            val first = executor.submit<Int> { stuckMarkerDriver.process() }
+            assertTrue(entered.await(10, TimeUnit.SECONDS), "first driver tick must reach commands.search")
+            assertEquals(0, stuckMarkerDriver.process(), "overlapping tick must lose the updated_at CAS and call no search")
+            release.countDown()
+            assertEquals(1, first.get(10, TimeUnit.SECONDS))
+            assertEquals(1, searches.get(), "only the CAS winner may call commands.search")
+        } finally {
+            release.countDown()
+            Fakes.searchHandler.set(null)
+            executor.shutdownNow()
+        }
+        assertEquals("READY_FOR_REDIRECT", jdbc.queryForObject("SELECT state FROM mp_checkout_attempts WHERE id=?", String::class.java, attemptId))
+        assertEquals(null, jdbc.queryForObject("SELECT error_sanitized FROM mp_checkout_attempts WHERE id=?", String::class.java, attemptId))
     }
 
     private class CheckpointBarrier(private val target: CheckoutAttemptCheckpoint) : CheckoutAttemptCheckpoints {
