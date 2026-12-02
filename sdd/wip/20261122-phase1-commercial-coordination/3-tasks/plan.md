@@ -258,6 +258,18 @@ PostgreSQL 16 gates include pristine install and seeded upgrade V55→V56→V57�
 
 E32/E33 remain incomplete until E33-L is verified. E3, E35, E2 activation and external homologation remain blocked by their existing gates; assigning a migration number does not complete a feature.
 
+#### E33-L — Terminal late-conflict provenance and versioned wire (plan cut)
+
+This cut is documentation only. It freezes the semantic design that the forward-allocation amendment required before V58 SQL. Canonical text: `3-tasks/e33l-late-conflict-contract.md`. Reviews on this plan PR are GO for that documentary scope only (`reviews_as_go`); they do not approve implementation, V58, activation, or E3/E35 closeout. This PR must not add a Flyway file and must not claim V58.
+
+**Baseline.** V56 on master rejects `LATE_*` on every v1 receipt/case/event at actual COMMIT. The worker, including PCC-015E34A2 on V57 (`a3cdaeee` admission gaps: Replay, SUPERSEDED, coherent sibling evidence), still maps late terminal contradictions to mutable inbox quarantine (`ORDER_COMMERCIAL_CONFLICT`). That row is not immutable directional authority. V57 `remote_work_kind`/`remote_work_id` cannot prove a late commercial contradiction. Item 9 remains a documented residual.
+
+**Authorized implementation shape (later PR).** Phase A: `storecore_runtime` inserts append-only commerce provenance under the order lock with zero loyalty DML and zero payment/order/attempt/stock/application mutation. Phase B: owner-only `public.loyalty_terminal_late_conflict_v1(JSONB)` (new function; V56 `loyalty_terminal_settle_v1` body untouched; V49 stub untouched; no runtime EXECUTE) records a distinct OPEN case episode with reason equal to the direction, unchanged terminal reservation, zero wallet/REDEEM/fence/history effects. Request kind `BOUND_LATE_CONFLICT` uses hash literal `loyalty-bound-late-conflict-request-v1`. V55 v1 codecs stay byte-for-byte.
+
+**RED/GREEN and Fuera** are the lists in `e33l-late-conflict-contract.md`. GREEN SQL is V58 in a later PR after this plan merges and after V57 merges. This cut does not close item 9, E2, E35, or E3.
+
+**Gates.** This plan PR: docs only; Verify 7/7 on the exact head; two independent grok-4.7-medium reviews (architecture and security) `VERDICT: APPROVED` with no P0–P3; migration diff empty. Implementation PR repeats that gate on its own head with captured RED before GREEN.
+
 ### E35 — Typed Boundary, Dormancy Proof, and Regression Verification
 
 - **RED tests first**:

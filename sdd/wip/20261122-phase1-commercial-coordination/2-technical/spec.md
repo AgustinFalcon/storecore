@@ -455,18 +455,27 @@ positive path for these reasons after immutable directional commerce evidence
 and a versioned wire have been reviewed.
 
 The E30 requirement to record an APPLIED directional late conflict in both
-directions remains mandatory and open. Current guarded worker quarantine
+directions remains mandatory. Current guarded worker quarantine
 changes a mutable processing row with a generic conflict reason; it is not
 immutable directional authority, and the V55 observation hash does not cover
-it. E33-L requires separately reviewed immutable commerce provenance emitted
-under the guarded order lock with zero loyalty DML and zero commercial effect,
-plus an additive, versioned SQL/Kotlin request/observation/snapshot/result
-contract. It must cover LATE_CREDIT_AFTER_RELEASE and
-LATE_UNPAID_AFTER_COMMIT for direct terminal r2 and reconciled terminal r3,
-without reopening a reservation or changing wallet/stock/payment. Replay,
-case episode, stale hash, race, least-privilege and actual-COMMIT evidence are
-required. The forward-allocation amendment reserves V58 for the first E33-L
-migration after V56 and V57 only upon its approval and merge; additional schema needs a new
-reviewed number. E32/E33 end-to-end
-closure, E35 and activation remain blocked until E33-L is implemented and
-verified; a V56 partial writer is never reported as full E3 completion.
+it. Frozen semantic design lives in
+`3-tasks/e33l-late-conflict-contract.md` (PCC-015E33L plan cut). In short:
+
+- Direction is derived under `orders FOR UPDATE` from locked reservation
+  state plus the classified official effect: ACCREDIT+RELEASED r2/r3 is
+  `LATE_CREDIT_AFTER_RELEASE`; REJECT/CANCEL+COMMITTED r2/r3 is
+  `LATE_UNPAID_AFTER_COMMIT`. UNKNOWN is never persisted. Duplicate credit
+  on COMMITTED and unpaid replay on RELEASED stay on existing non-E33-L
+  paths. A V57 CREATE/SEARCH owner is not proof.
+- Phase A writes append-only commerce provenance with zero loyalty DML and
+  zero payment/order/attempt/stock/application effect. Phase B is a new
+  ungranted `loyalty_terminal_late_conflict_v1(JSONB)` using request kind
+  `BOUND_LATE_CONFLICT` and hash literal `loyalty-bound-late-conflict-request-v1`.
+  It does not replace V56 `loyalty_terminal_settle_v1`. V55 v1 codecs stay
+  byte-for-byte. APPLIED is a distinct OPEN case episode; reservation,
+  wallet, REDEEM, fence and V42 history do not change.
+- V58 remains the first implementation migration after V57 and is not
+  opened by the documentary plan cut. Additional schema needs a new
+  reviewed number. E32/E33 end-to-end closure, E35 and activation remain
+  blocked until E33-L is implemented and verified; a V56 partial writer is
+  never reported as full E3 completion.
