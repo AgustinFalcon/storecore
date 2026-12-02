@@ -1,0 +1,8 @@
+# Technical specification — dashboard ARS precision
+
+- Keep the mapped `OperatorOverview` values authoritative. The overview HTTP translator already admits finite nonnegative numeric major-unit values and typed `Known`/`Unavailable`/`Unknown` facts; no new wire state or amount calculation is needed.
+- Replace the three zero-decimal currency renderings in `UserHomeComponent` with one explicit `es-AR`/`ARS` formatter configured for exactly two fraction digits. Use a view-only formatter so the change does not depend on the application's default Angular locale and does not alter other currency displays.
+- Keep the `Known` test before formatting the KPI. A null/unknown fact must never be coerced to zero. Queue availability remains controlled by `OverviewFactState`.
+- RED: component tests with fractional revenue and both queue totals, zero and unavailable facts, and distinct responses for Today → Last 7 Days → Last 30 Days. Assert formatted KPI and both queue values after each response; exactly one read per effective selection and no read on repeat render or same-period selection. GREEN: targeted component suite and browser at 390/1440 with `$ 12.345.678,99` in all three locations, each text rectangle contained in its card/row without neighbor overlap, no document overflow, axe serious/critical zero and no extra write requests.
+- Run frontend `npm run verify`, two independent code/UX reviews, and hosted Verify on exact final PR head/base before merge. This cut stays local until earlier PRs settle their base.
+- No API, DB, checkout, payment provider, financial rounding, feature flag or deployment change.

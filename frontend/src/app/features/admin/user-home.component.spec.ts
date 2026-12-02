@@ -5,7 +5,7 @@ import { UserRole } from '../../domain/user/user-role';
 import { UserAction } from './user-action';
 import { UserHomeComponent } from './user-home.component';
 import { ReadOverviewUseCase } from '../../domain/overview/use-cases/read-overview.usecase';
-import { OverviewFactState, OverviewPeriod, OverviewUnavailableReason, PendingPaymentReason } from '../../domain/overview/overview';
+import { OperatorOverview, OverviewFactState, OverviewPeriod, OverviewShipmentState, OverviewUnavailableReason, PendingPaymentReason } from '../../domain/overview/overview';
 import { ShipmentStatus } from '../../domain/order/commerce-states';
 import { of } from 'rxjs';
 
@@ -17,6 +17,61 @@ const overview = {
 };
 
 describe('UserHomeComponent', () => {
+  for (const amount of [0, 100, 100.01, 100.49, 100.50, 100.99]) {
+    it(`preserves ARS cents for ${amount} in revenue and both work queues`, () => {
+      const withMoney = { ...overview,
+        accreditedRevenue: { state: OverviewFactState.Known, value: amount, reason: null },
+        pendingPayments: { ...overview.pendingPayments, items: [{ orderId: 17, orderNumber: 'SC-17', total: amount, createdAt: '2026-11-08T12:00:00Z', reason: PendingPaymentReason.Pending }], totalCount: 1 },
+        fulfillment: { ...overview.fulfillment, items: [{ orderId: 29, orderNumber: 'SC-29', total: amount, paidAt: '2026-11-08T12:00:00Z', shipmentState: OverviewShipmentState.Missing }], totalCount: 1 },
+      } satisfies OperatorOverview;
+      TestBed.configureTestingModule({ imports: [UserHomeComponent], providers: [provideRouter([]), { provide: ReadOverviewUseCase, useValue: { execute: vi.fn(() => of(withMoney)) } }] });
+      const fixture = TestBed.createComponent(UserHomeComponent); fixture.detectChanges();
+      const view = fixture.nativeElement as HTMLElement;
+      const expected = `$ ${amount.toFixed(2).replace('.', ',')}`;
+      for (const selector of ['.sc-metric strong', 'section[aria-labelledby="pending-title"] li strong', 'section[aria-labelledby="fulfillment-title"] li strong']) {
+        expect(view.querySelector(selector)?.textContent?.replace(/\s+/g, ' ').trim()).toBe(expected);
+      }
+    });
+  }
+
+  for (const state of [OverviewFactState.Unavailable, OverviewFactState.Unknown]) {
+    it(`never turns ${state.label} revenue into zero`, () => {
+      const unavailable = { ...overview, accreditedRevenue: { state, value: null, reason: OverviewUnavailableReason.PaymentFactsIncomplete } };
+      TestBed.configureTestingModule({ imports: [UserHomeComponent], providers: [provideRouter([]), { provide: ReadOverviewUseCase, useValue: { execute: vi.fn(() => of(unavailable)) } }] });
+      const fixture = TestBed.createComponent(UserHomeComponent); fixture.detectChanges();
+      const revenue = (fixture.nativeElement as HTMLElement).querySelector('.sc-metric:first-child')!;
+      expect(revenue.querySelector('strong')?.textContent).toBe('No disponible');
+      expect(revenue.textContent).toContain(OverviewUnavailableReason.PaymentFactsIncomplete.label);
+      expect(revenue.textContent).not.toContain('$');
+    });
+  }
+
+  it('keeps precise amounts for three distinct periods without rereading on render or same-period selection', () => {
+    const amounts = new Map([[OverviewPeriod.Today, 100.01], [OverviewPeriod.Last7Days, 100.49], [OverviewPeriod.Last30Days, 100.99]]);
+    const execute = vi.fn((period: OverviewPeriod) => {
+      const amount = amounts.get(period)!;
+      return of({ ...overview, period,
+        accreditedRevenue: { state: OverviewFactState.Known, value: amount, reason: null },
+        pendingPayments: { ...overview.pendingPayments, items: [{ orderId: 17, orderNumber: 'SC-17', total: amount, createdAt: '2026-11-08T12:00:00Z', reason: PendingPaymentReason.Pending }], totalCount: 1 },
+        fulfillment: { ...overview.fulfillment, items: [{ orderId: 29, orderNumber: 'SC-29', total: amount, paidAt: '2026-11-08T12:00:00Z', shipmentState: OverviewShipmentState.Missing }], totalCount: 1 },
+      } satisfies OperatorOverview);
+    });
+    TestBed.configureTestingModule({ imports: [UserHomeComponent], providers: [provideRouter([]), { provide: ReadOverviewUseCase, useValue: { execute } }] });
+    const fixture = TestBed.createComponent(UserHomeComponent); fixture.detectChanges();
+    for (const [index, period] of [OverviewPeriod.Today, OverviewPeriod.Last7Days, OverviewPeriod.Last30Days].entries()) {
+      if (index > 0) fixture.componentInstance.changePeriod(period);
+      fixture.detectChanges();
+      const expected = `$ ${amounts.get(period)!.toFixed(2).replace('.', ',')}`;
+      const view = fixture.nativeElement as HTMLElement;
+      for (const selector of ['.sc-metric strong', 'section[aria-labelledby="pending-title"] li strong', 'section[aria-labelledby="fulfillment-title"] li strong']) {
+        expect(view.querySelector(selector)?.textContent?.replace(/\s+/g, ' ').trim()).toBe(expected);
+      }
+      fixture.detectChanges();
+      fixture.componentInstance.changePeriod(period);
+      expect(execute).toHaveBeenCalledTimes(index + 1);
+    }
+  });
+
   it('does not cancel the initial overview read when the select writes its initial closed period', () => {
     const execute = vi.fn(() => of(overview));
     TestBed.configureTestingModule({ imports: [UserHomeComponent], providers: [provideRouter([]), { provide: ReadOverviewUseCase, useValue: { execute } }] });
