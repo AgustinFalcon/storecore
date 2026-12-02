@@ -619,6 +619,8 @@ mod tests {
         let keys: Vec<&str> = worker.iter().map(|(key, _)| *key).collect();
         assert!(keys.contains(&"KillMode"));
         assert!(keys.contains(&"KillSignal"));
+        // StartTransientUnit historically rejects MemoryOOMGroup as
+        // PropertyReadOnly; the harness writes memory.oom.group=1 after start.
         assert!(!keys.contains(&"MemoryOOMGroup"));
         assert!(!keys.contains(&"OOMPolicy"));
         let kill_mode = worker
@@ -2539,6 +2541,11 @@ mod tests {
             UnitState::Active,
             "RemainAfterExit keeps the worker Active for live attestation"
         );
+        assert_worker_cgroup_v2(&spec);
+        // StartTransientUnit rejects MemoryOOMGroup (PropertyReadOnly). The
+        // EffectiveAttestation matrix still requires memory.oom.group=1, so the
+        // harness writes the cgroup file the same way the OOM probe does.
+        enable_worker_oom_group(name);
 
         let owned: Vec<(String, String)> = ATTESTATION_PROPERTY_NAMES
             .iter()
@@ -2561,6 +2568,26 @@ mod tests {
             runtime.jar().digest(),
         );
         let reading = RuntimeReading::create(runtime.java().digest(), runtime.jar().digest());
+        let relative = owned
+            .iter()
+            .find(|(key, _)| key == "ControlGroup")
+            .map(|(_, value)| value.as_str())
+            .unwrap_or("");
+        let cgroup_dir = Path::new("/sys/fs/cgroup").join(relative.trim_start_matches('/'));
+        let cgroup_snapshot = [
+            "memory.max",
+            "memory.swap.max",
+            "memory.oom.group",
+            "pids.max",
+            "cpu.max",
+        ]
+        .into_iter()
+        .map(|file| {
+            let raw = fs::read_to_string(cgroup_dir.join(file)).unwrap_or_default();
+            format!("{file}={}", raw.trim())
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
         assert_eq!(
             EffectiveAttestation::evaluate(
                 &readings,
@@ -2569,7 +2596,7 @@ mod tests {
                 &approved,
             ),
             EffectiveAttestation::Attested,
-            "live D-Bus + cgroup v2 matrix must attest, properties={owned:?}"
+            "live D-Bus + cgroup v2 matrix must attest, properties={owned:?}, cgroup={cgroup_snapshot}"
         );
         assert_eq!(
             EffectiveAttestation::from_wire("ATTESTED"),
@@ -5011,11 +5038,16 @@ mod tests {
         }
     }
 
-    fn oom_worker_cgroup(name: &str) {
+    /// Writes `memory.oom.group=1` on the live worker cgroup.
+    ///
+    /// `StartTransientUnit` rejects `MemoryOOMGroup` as `PropertyReadOnly`, so
+    /// the harness (and any future production path that wants
+    /// [`EffectiveAttestation::Attested`]) must set the cgroup file after start.
+    fn enable_worker_oom_group(name: &str) {
         let relative = systemctl_property(name, "ControlGroup");
         assert!(
             !relative.is_empty(),
-            "OOM attest needs ControlGroup for {name}"
+            "oom.group write needs ControlGroup for {name}"
         );
         let dir = Path::new("/sys/fs/cgroup").join(relative.trim_start_matches('/'));
         let oom_group = dir.join("memory.oom.group");
@@ -5028,6 +5060,12 @@ mod tests {
             "memory.oom.group must be 1 at {}",
             oom_group.display()
         );
+    }
+
+    fn oom_worker_cgroup(name: &str) {
+        enable_worker_oom_group(name);
+        let relative = systemctl_property(name, "ControlGroup");
+        let dir = Path::new("/sys/fs/cgroup").join(relative.trim_start_matches('/'));
         let procs = dir.join("cgroup.procs");
         let script = format!(
             "import os, signal, time\nos.kill(os.getpid(), signal.SIGSTOP)\nb=bytearray({WORKER_OOM_PROBE_BYTES})\nfor i in range(0, len(b), 4096):\n    b[i]=1\ntime.sleep(30)"
