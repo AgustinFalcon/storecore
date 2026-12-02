@@ -5,7 +5,7 @@
   "execution_strategy": "batched",
   "stats": {
     "total": 8,
-    "done": 0,
+    "done": 4,
     "by_layer": {
       "1": 5,
       "2": 0,
@@ -17,7 +17,7 @@
       "id": "TASK-001",
       "title": "Validar dinero del snapshot en el borde",
       "description": "Traducir importes y moneda antes de la coerción. Conservar los consumidores compartidos.",
-      "status": "pending",
+      "status": "done",
       "layer": 1,
       "complexity": "Medium",
       "depends_on": [],
@@ -44,7 +44,7 @@
       "id": "TASK-002",
       "title": "Formatear importes y sumar centavos seguros",
       "description": "Presentar moneda y decimales argentinos. Validar los derivados del carrito.",
-      "status": "pending",
+      "status": "done",
       "layer": 1,
       "complexity": "Medium",
       "depends_on": [
@@ -71,7 +71,7 @@
       "id": "TASK-003",
       "title": "Presentar el precio del SKU en tarjeta y ficha",
       "description": "Vincular precio, original y promoción al mismo SKU. Preservar navegación por teclado.",
-      "status": "pending",
+      "status": "done",
       "layer": 1,
       "complexity": "Medium",
       "depends_on": [
@@ -100,7 +100,7 @@
       "id": "TASK-004",
       "title": "Presentar líneas de carrito y hechos del pedido",
       "description": "Distinguir precio unitario, subtotal y total. Leer la moneda y los hechos desde la respuesta correspondiente.",
-      "status": "pending",
+      "status": "done",
       "layer": 1,
       "complexity": "Medium",
       "depends_on": [
@@ -132,7 +132,7 @@
       "id": "TASK-005",
       "title": "Verificar recorrido real, contrato HTTP y accesibilidad",
       "description": "Verificar el recorrido comercial válido con datos reales locales. Capturar por separado los estados adversos y los cambios accesibles.",
-      "status": "pending",
+      "status": "in_progress",
       "layer": 1,
       "complexity": "High",
       "depends_on": [
@@ -291,7 +291,7 @@
     }
   },
   "notes": [
-    "Borrador pendiente de GO. Ejecutar todos los comandos desde frontend.",
+    "GO de implementación sobre c5c2a954. La evidencia local y las verificaciones pendientes están en evidence/implementacion.md.",
     "DD-1 a DD-6 corresponden a las seis decisiones numeradas en 2-technical/spec.md.",
     "La capa 2 queda vacía: este corte usa los servicios existentes."
   ]
