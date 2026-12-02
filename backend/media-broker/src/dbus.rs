@@ -4312,7 +4312,14 @@ mod tests {
         );
         let mut adapter = pid1_adapter();
         let terminal = daemon
-            .terminate(job_id, running.revision(), principal, 5, &mut adapter)
+            .terminate(
+                job_id,
+                running.revision(),
+                principal,
+                running.boot_id(),
+                5,
+                &mut adapter,
+            )
             .expect("terminate");
         assert_eq!(terminal.state(), JobState::Terminal);
         assert_eq!(daemon.store().usage(), usage);

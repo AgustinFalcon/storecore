@@ -68,6 +68,7 @@ where
             job_id,
             request.revision(),
             self.principal,
+            self.boot_id,
             self.now_ms,
             input,
             request.size(),
@@ -139,10 +140,13 @@ where
         let Some(job_id) = JobId::create(request.job_id()) else {
             return reject(request);
         };
-        match self
-            .daemon
-            .start(job_id, request.revision(), self.principal, self.now_ms)
-        {
+        match self.daemon.start(
+            job_id,
+            request.revision(),
+            self.principal,
+            self.boot_id,
+            self.now_ms,
+        ) {
             Ok(record) => success(
                 BrokerResult::SnapshotAccepted,
                 record.job_id(),
@@ -160,6 +164,7 @@ where
             job_id,
             request.revision(),
             self.principal,
+            self.boot_id,
             self.now_ms,
             self.adapter,
         ) {
@@ -191,10 +196,10 @@ where
         let Some(job_id) = JobId::create(request.job_id()) else {
             return reject(request);
         };
+        // Principal must match. Boot may differ so a same-backend peer can
+        // recover Allocated/InputSealed jobs left from a prior boot.
         match self.daemon.store().record(job_id) {
-            Ok(record)
-                if record.principal() == self.principal && record.boot_id() == self.boot_id =>
-            {
+            Ok(record) if record.principal() == self.principal => {
                 match self.daemon.store_mut().quarantine_and_latch(
                     job_id,
                     request.revision(),
@@ -384,6 +389,139 @@ mod tests {
     }
 
     #[test]
+    fn seal_start_and_terminate_deny_a_foreign_boot_id() {
+        let mut world = World::new();
+        let job = [0x44; 16];
+        world.seed_allocated(job);
+        let foreign = BootId::create([8; 16]).unwrap();
+        let content = b"x";
+        let digest = Sha256::digest(content);
+        let seal = BrokerRequest::create(
+            BrokerOperation::SealInput,
+            job,
+            1,
+            digest.into(),
+            content.len() as u64,
+        )
+        .expect("seal");
+        let source = world.write_source(content);
+        {
+            let mut effect = LiveEffect::new(
+                &mut world.daemon,
+                &mut world.adapter,
+                &mut world.output,
+                world.principal,
+                foreign,
+                30,
+            );
+            assert_eq!(
+                effect.seal(seal, source.as_fd()).result(),
+                BrokerResult::PeerDenied
+            );
+        }
+        assert_eq!(
+            world
+                .daemon
+                .store()
+                .record(JobId::create(job).unwrap())
+                .unwrap()
+                .state(),
+            JobState::Allocated
+        );
+
+        // Advance under the real boot, then deny start/terminate on a foreign boot.
+        let source2 = world.write_source_named("source2.bin", content);
+        let seal = BrokerRequest::create(
+            BrokerOperation::SealInput,
+            job,
+            1,
+            digest.into(),
+            content.len() as u64,
+        )
+        .expect("seal");
+        let sealed = {
+            let mut effect = world.effect(31);
+            effect.seal(seal, source2.as_fd())
+        };
+        assert_eq!(sealed.result(), BrokerResult::SnapshotAccepted);
+        let start =
+            BrokerRequest::create(BrokerOperation::Start, job, sealed.revision(), [0; 32], 0)
+                .expect("start");
+        {
+            let mut effect = LiveEffect::new(
+                &mut world.daemon,
+                &mut world.adapter,
+                &mut world.output,
+                world.principal,
+                foreign,
+                32,
+            );
+            assert_eq!(effect.start(start).result(), BrokerResult::PeerDenied);
+        }
+        let started = {
+            let mut effect = world.effect(33);
+            let start =
+                BrokerRequest::create(BrokerOperation::Start, job, sealed.revision(), [0; 32], 0)
+                    .expect("start");
+            effect.start(start)
+        };
+        assert_eq!(started.result(), BrokerResult::SnapshotAccepted);
+        let terminate = BrokerRequest::create(
+            BrokerOperation::Terminate,
+            job,
+            started.revision(),
+            [0; 32],
+            0,
+        )
+        .expect("term");
+        let mut effect = LiveEffect::new(
+            &mut world.daemon,
+            &mut world.adapter,
+            &mut world.output,
+            world.principal,
+            foreign,
+            34,
+        );
+        assert_eq!(
+            effect.terminate(terminate).result(),
+            BrokerResult::PeerDenied
+        );
+    }
+
+    #[test]
+    fn quarantine_recovers_a_prior_boot_job() {
+        let mut world = World::new();
+        let job = [0x55; 16];
+        world
+            .daemon
+            .store_mut()
+            .allocate(
+                job,
+                world.principal,
+                [7; 16],
+                Reservation::create(48 * 1024 * 1024, 1024, 1).expect("res"),
+                5,
+            )
+            .expect("allocate");
+        let request =
+            BrokerRequest::create(BrokerOperation::Quarantine, job, 1, [0; 32], 0).expect("q");
+        let mut effect = world.effect(40);
+        assert_eq!(
+            effect.quarantine(request).result(),
+            BrokerResult::SnapshotAccepted
+        );
+        assert_eq!(
+            world
+                .daemon
+                .store()
+                .record(JobId::create(job).unwrap())
+                .unwrap()
+                .state(),
+            JobState::Quarantined
+        );
+    }
+
+    #[test]
     fn quarantine_latches_admission_for_an_authorized_job() {
         let mut world = World::new();
         let job = [0x33; 16];
@@ -504,7 +642,11 @@ mod tests {
         }
 
         fn write_source(&self, bytes: &[u8]) -> File {
-            let path = self.root.join("source.bin");
+            self.write_source_named("source.bin", bytes)
+        }
+
+        fn write_source_named(&self, name: &str, bytes: &[u8]) -> File {
+            let path = self.root.join(name);
             let mut file = OpenOptions::new()
                 .write(true)
                 .create_new(true)
