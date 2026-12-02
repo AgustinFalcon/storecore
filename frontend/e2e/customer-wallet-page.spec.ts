@@ -37,8 +37,17 @@ for (const width of [390, 1440]) test(`controlled HTTP wallet states, precision,
   await expect(view).toContainText(payload.availablePoints); await expect(view).toContainText(payload.heldPoints);
   await expect(view.locator('.points').nth(2)).toHaveText('42'); await expect(view.locator('time')).toContainText('01/01/2027 00:00 UTC');
   await expect(page.getByRole('link', { name: 'Puntos', exact: true })).toBeVisible();
-  const amounts = await view.locator('.points').evaluateAll(elements => elements.map(element => ({ width: element.getBoundingClientRect().width, textWidth: (() => { const range = document.createRange(); range.selectNodeContents(element); return range.getBoundingClientRect().width; })(), lines: (() => { const range = document.createRange(); range.selectNodeContents(element); return range.getClientRects().length; })() })));
-  expect(amounts.every(amount => amount.lines === 1 && amount.textWidth <= amount.width)).toBe(true);
+  const amounts = await view.locator('.points').evaluateAll(elements => elements.map(element => {
+    const owner = element.getBoundingClientRect();
+    const range = document.createRange(); range.selectNodeContents(element);
+    const glyphs = [...range.getClientRects()].filter(rect => rect.width > 0 && rect.height > 0);
+    return { ownerLeft: owner.left, ownerRight: owner.right,
+      lines: new Set(glyphs.map(rect => Math.round(rect.top))).size,
+      glyphs: glyphs.map(rect => ({ left: rect.left, right: rect.right })) };
+  }));
+  expect(amounts.every(amount => amount.lines === 1 && amount.glyphs.length > 0
+    && amount.glyphs.every(rect => rect.left >= amount.ownerLeft - 1 && rect.right <= amount.ownerRight + 1)),
+    JSON.stringify(amounts)).toBe(true);
   await view.screenshot({ path: info.outputPath(`wallet-${width}.png`) });
   status = 503; await refresh.focus(); await refresh.press('Enter');
   await expect(view.getByRole('status')).toHaveText(CustomerWalletPhase.Unavailable.label);

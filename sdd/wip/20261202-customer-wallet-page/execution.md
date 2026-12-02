@@ -22,6 +22,8 @@ Resultado final unitario: 267/267 archivos, 1947/1947 tests passed (114.74 s). N
 
 El job `productive-routes-real-e2e` del Verify `46981860490` falló antes de arrancar el runner real: `psd-calendar-routes.test.mjs` exigía literalmente 37 rutas, pero la nueva leaf wallet eleva el manifiesto a 38. `e2e-psd-real/route-matrix.spec.ts` repetía ese número y habría fallado después. Ambos controles ahora comparan los patrones ordenados de los bindings con `productiveRouteDefinitions`; así comprueban cobertura exacta sin codificar un censo obsoleto. `npm run check:psd-real` pasó localmente: checks de seguridad, 13 pruebas Node, compilación TypeScript, lint y descubrimiento de 150 escenarios reales. La ejecución real alojada aún debe repetirse en el nuevo SHA; este resultado local no la reemplaza.
 
+Verify `46985892098` sobre el siguiente SHA mostró un fallo diferente en el job frontend: de 231 E2E, 230 pasaron y el caso wallet de 1440 px falló en el control de legibilidad de Int64. El caso 390 px y las pruebas de autorización pasaron. El CSS redujo el tamaño máximo de las cifras largas, manteniendo al menos 1.1 rem; el E2E ahora mide todos los rectángulos de texto de ancho positivo dentro de la tarjeta y cuenta líneas por su posición vertical, con geometría en el mensaje de fallo. La suite focal wallet pasó 6/6 en Chromium local sin retries, y se inspeccionaron capturas de 390/1440. La diferencia de fuentes Linux/Windows obliga a repetir el CI alojado; no se afirma aprobación de ese gate todavía.
+
 ## Correcciones de review posteriores a daadd280
 
 - UX P2: disponibles es saldo informado; la nota aclara cotización y condiciones de checkout, sin prometer puntos utilizables.
