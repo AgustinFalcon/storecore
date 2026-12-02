@@ -58,4 +58,4 @@ Earlier backend failure on tip `0a2361f9` (run `46797341587`) was test-only: lat
 - **E31** task status is not rewritten here beyond acknowledging published V52–V55 baseline scaffolding that V56 builds on; E34/E35/E3/E4 and E2 activation remain open.
 - No runtime grant, scheduler, route, or settlement activation.
 
-Hosted Verify for this close-out PR (#554) is retriggered from the AgustinFalcon Windows checkout after cursor[bot] force-push left the rebased tip without a `pull_request` run.
+Canonical close-out PR is **#562** on tip `4b635c53420ab09ad8735b0b162121f83397bf31` (branch `cursor/e32-e33-sdd-closeout-fresh-e7e4`). Hosted Verify run `46928336482` concluded **7/7 success** on that tip. Superseded leftover #554 remains closed after it failed to enqueue Verify on its cursed branch; it is not this close-out PR.
