@@ -1,6 +1,6 @@
 # Ejecución y evidencia del corte CUSTOMER
 
-Issue de trazabilidad: #560. Base de desarrollo: `30bacf6cc7b313b24ead1dd7fd5860871060ae46`.
+Issue de trazabilidad: #560. Base inicial de desarrollo: `30bacf6cc7b313b24ead1dd7fd5860871060ae46`. Tras el merge de #549 se rebasó sin conflictos sobre `bc5b28434a742582ad8b52c44f045a1a99ca7803`; las pruebas, revisiones y CI del SHA final se repiten para esa base.
 
 ## RED
 
