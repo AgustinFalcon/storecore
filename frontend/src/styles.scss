@@ -1142,6 +1142,12 @@ sc-generic-variant-selector {
   vertical-align: top;
 }
 
+@media (max-width: 24rem) {
+  .sc-bag__layout .sc-table :is(th, td) {
+    padding-inline: 0.5rem;
+  }
+}
+
 .sc-table caption {
   caption-side: top;
   text-align: left;
