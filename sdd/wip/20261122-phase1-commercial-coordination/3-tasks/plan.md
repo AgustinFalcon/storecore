@@ -86,7 +86,7 @@ This cut is documentation only. It fixes the gates and the out-of-scope list for
 
 **Fuera de este corte (E34-B)**
 - Flyway: no `V54+`, no DDL, no trigger, no grant. V41–V53 stay byte-for-byte unchanged.
-- E32/E33: no operational body for `loyalty_terminal_settle_v1`, no verified-unpaid release, no recheck persistence.
+- E32/E33: V56 dormant operational body landed on master via PR #546 (`09ad5f54` → merge `31abf95d`). This E34-B cut does not change settle SQL, grants, or activation.
 - E34-A worker guards (`MpOrderApplicationWorker.accredit` and `terminateUnpaid`) remain in their own lane and are not changed here. This includes the missing in-flight predicate on `terminateUnpaid`'s `WHERE id=?` update, flagged by architecture review.
 - E33 verified-unpaid release and its release-side race (RED item 7, release half). E34-B only exposes the marker that E33 will read.
 - A typed in-flight column or table (any `V54+` migration). Opening it needs a separately approved migration PR.
@@ -131,11 +131,11 @@ This cut is documentation only. It authorizes the stuck-marker driver that calls
 - Reviewer model: the user set `grok-4.7-medium` for this gate. It overrides the GPT-6.1 Sol wording in the E3 exit gate for this cut only.
 
 **Fuera de este corte (stuck-marker driver)**
-- E32/E33 V56 operational settle body, E33-L, E2 activation, media-broker work, deploy/tag/secrets/publish.
-- Closing the item 9 cached-redirect window (durable publication / lock across HTTP).
-- Removing `JdbcCartService.attachRemoteCheckout` `runCatching`.
+- E32/E33 V56 operational settle body (already on master via #546; this cut still must not edit it), E33-L, E2 activation, media-broker work, deploy/tag/secrets/publish.
+- Closing the item 9 cached-redirect window (durable publication / lock across HTTP) — remains the documented residual below; not closed by E32/E33 or by this driver.
+- Removing `JdbcCartService.attachRemoteCheckout` `runCatching` (deferred with item 9).
 - Any new public HTTP recover/admin route.
-- Any Flyway `V56+` or DDL for a typed in-flight column/table.
+- Any Flyway `V57+` or DDL for a typed in-flight column/table (V56 is published and immutable).
 
 
 ### E31 — Closed Domain, Codecs, Forward `V52+` Reconciliation, and Inert v1 Writer
@@ -194,7 +194,9 @@ This cut is documentation only. It authorizes the stuck-marker driver that calls
 
 #### E32 / E33 — Gates, Baseline Evidence and Fuera (plan cut)
 
-This cut is documentation only. It fixes RED, GREEN and gates for dormant `loyalty_terminal_settle_v1` accreditation, verified-unpaid release and OPEN-case recheck on nonterminal reservations. PR #517 merged E31F wire parity as `V55__loyalty_bound_terminal_wire_parity.sql` in `81d1398`; its postmerge Verify remains a separate gate until completed. Late conflict on an already COMMITTED/RELEASED reservation is a separate mandatory E33-L prerequisite below: V55 cannot encode that case and current commerce quarantine is not immutable directional evidence. This plan does not claim E32/E33, E3, E35 or activation complete. Reviews on this plan PR are GO for this documentary scope only (`reviews_as_go`), not implementation approval.
+**Landed (implementation).** PR #546 merged dormant V56 GREEN on master as `31abf95dd1ce7055ed3fa36de1e5f2b328c68cfd` from reviewed head `09ad5f544b0ad82f45d77f85199be4e1c6a08609` (V56 blob `69f33b5536baa4409a5ad3c8def946180e902f8d`). Hosted closeout: `evidence/pcc-015e32-e33-hosted-closeout-20261202.md`. Tasks `PCC-015E32` and `PCC-015E33` are `completed` for that dormant scope only. This close-out does **not** close E33-L, E3, E35, item 9, E2 activation, or any settlement runtime grant. The stuck-marker driver landed separately on master via PR #555 and is outside this docs cut.
+
+The paragraphs below retain the documentary plan cut (#524) that authorized RED/GREEN. Late conflict on an already COMMITTED/RELEASED reservation remains the separate mandatory E33-L prerequisite: V56 rejects `LATE_*` forges and does not deliver positive late-conflict cases. Current commerce quarantine is still not immutable directional evidence.
 
 **Migration numbering.** This E32/E33 plan originally used V41–V55 as its published baseline: `V53__loyalty_terminal_reconciliation.sql` is PR #514; `V54__loyalty_terminal_authority_guards.sql` is PR #526; `V55__loyalty_bound_terminal_wire_parity.sql` is PR #517. V56 was planned here and was subsequently published by PR #546 as `V56__loyalty_bound_terminal_operational_settle.sql`. V41–V56 are now immutable. The forward-allocation amendment below reserves only V57 and V58 upon its own approval and merge; no implementation may use those numbers before then.
 
@@ -230,21 +232,20 @@ This cut is documentation only. It fixes RED, GREEN and gates for dormant `loyal
 17. `LoyaltyTerminalSettleTerminalProbeTest`: after authorized exact replay, fresh v1 SETTLEMENT/RECHECK commands for terminal COMMITTED/RELEASED r2/r3 are refused before a new receipt/audit/case/effect. Neither fake PAYMENT_PENDING/RECONCILIATION_REQUIRED snapshots nor fabricated late conflict evidence are emitted. The immutable prior terminal state, wallet, case and fence remain unchanged. E33-L later supplies the positive late-conflict RED.
 18. `LoyaltyTerminalSettleLateReasonForgeryTest`: a v1 request with an extra `reason` field is malformed before receipt; a valid nonterminal v1 command derives only permitted nonterminal reasons. For each `LATE_CREDIT_AFTER_RELEASE` and `LATE_UNPAID_AFTER_COMMIT`, direct owner insertion of an otherwise matching new v1 receipt/audit/case/event bundle fails at actual COMMIT and rolls back all E30 rows and financial effects. The V55 enum and codec remain byte-for-byte unchanged; E33-L later proves the positive versioned path with immutable directional commerce evidence.
 
-**GREEN (V56 only).** Add the five operational relations above, including the receipt/audit/claim and bidirectional effect/history deferred closures on future writes, then replace only the body of `public.loyalty_terminal_settle_v1(p_request JSONB)`. The body stays migrator-owned, `SECURITY DEFINER`, fixed-`search_path`, schema-qualified and ungranted. One strict boundary translator decodes the envelope. Both canonical hashes are reproduced independently under the financial locks in the order of E32/E33 item 3. Settlement decision types are closed (enum or sealed), and unknown wire values map to an Unknown case that fails closed. The V49 stub is never altered or called.
+**GREEN (V56 only).** Add the five operational relations above, including the receipt/audit/claim and bidirectional effect/history deferred closures on future writes, then replace only the body of `public.loyalty_terminal_settle_v1(p_request JSONB)`. The body stays migrator-owned, `SECURITY DEFINER`, fixed-`search_path`, schema-qualified and ungranted. One strict boundary translator decodes the envelope. Both canonical hashes are reproduced independently under the financial locks in the order of E32/E33 item 3. Settlement decision types are closed (enum or sealed), and unknown wire values map to an Unknown case that fails closed. The V49 stub is never altered or called. **Status:** delivered by PR #546; see hosted closeout.
 
 **Gates.**
-- This plan PR: docs only. Verify 7/7 on its exact head. Two independent GPT-6.1 Sol medium reviews (architecture and security), per AGENTS.md and the user's current instruction, return `VERDICT: APPROVED` with no P0-P3 on that head. Record requested reviewer identity and any inability to verify runtime model identity honestly. That is the GO for this scope (`reviews_as_go`). Merge is SHA-pinned. Migration gate: `git diff --name-only origin/master...HEAD -- backend/src/main/resources/db/migration` is empty.
-- Implementation PR (only after #517 is merged): RED output captured per test before GREEN. Verify 7/7 on the exact head. Two independent GPT-6.1 Sol medium reviews `APPROVED` with no P0-P3 on that head. SHA-pinned merge. Post-merge Verify recorded.
-- Migration gate for the E32/E33 implementation PR: only `V56`; V41–V55 blobs unchanged. The distinct V57 and V58 owners and merge order are defined in the forward-allocation amendment below.
-- Historical Grok receipts remain attributed history and do not substitute for the current dual Sol gate. The reviews in this plan approve only its documentary scope.
+- Plan PR #524: docs only; documentary GO (`reviews_as_go`). Sol receipts under `sdd/reviews/20261201-sol-pr524-*.md` are attributed archive for that plan merge; the later stuck-marker plan cut records the live grok override pattern for subsequent E32/E33 work.
+- Implementation PR #546: live gate was two independent **grok-4.7-medium** reviews (`architecture` and `security`) `APPROVED` with no P0–P3 on exact head `09ad5f54` (`sdd/reviews/20261202-grok-pr546-*-09ad5f54.md`). That user-set model overrides the GPT-6.1 Sol wording in the E3 exit gate **for this E32/E33 implementation cut only**. SHA-pinned merge `31abf95d`. Hosted closeout records PR Verify cancellation honesty and post-merge Verify `46806702406` **7/7 success**.
+- Migration gate for the landed implementation: only `V56`; V41–V55 blobs unchanged. The distinct V57 and V58 owners and merge order are defined in the forward-allocation amendment below.
 
-**Fuera de este corte (E32/E33)**
+**Fuera de este corte (E32/E33)** — still open after #546
 - E33-L terminal late-conflict provenance and versioned wire. It is mandatory for E30/E3/E35, not a waived requirement. Current worker quarantine is not its immutable evidence. Its RED must exercise both guarded worker branches and both terminal directions at r2/r3, then prove versioned roundtrip, case episode, stale/replayed evidence, zero financial effects, actual-COMMIT closure and least privilege. The amendment below reserves its first migration as V58; a separate reviewed semantic spec is still required before implementation, and any additional migration needs a new allocation.
 - E2 activation (`loyalty_project_unbound_earning`, `JdbcLoyaltyEarningProjection`), scheduler, route, UI and HTTP contract changes.
 - E34-A worker guards (`MpOrderApplicationWorker.accredit` and `terminateUnpaid`) stay in their own lane, including the missing in-flight predicate on `terminateUnpaid`.
-- E34-B item 9 cached-redirect window remains a documented residual outside E32/E33 (see the stuck-marker driver plan cut). The stuck-marker driver is planned in that separate cut, not here. The `runCatching` swallow in `JdbcCartService.attachRemoteCheckout` stays deferred with item 9. While the marker is set, release refuses (fail closed); it never releases through the marker.
+- **E34-B item 9** cached-redirect window remains a **documented residual** outside E32/E33 and outside the stuck-marker driver cut (see that plan cut). The stuck-marker driver is a separate lane and does not close item 9. The `runCatching` swallow in `JdbcCartService.attachRemoteCheckout` stays deferred with item 9. While the marker is set, release refuses (fail closed); it never releases through the marker.
 - Fiscal, physical-sale and carrier adapters.
-- Any Spring registration, bean, scheduler or runtime grant that activates the operational settlement. Deploy, tag, secrets and publish.
+- Any Spring registration, bean, settlement scheduler or runtime grant that activates the operational settlement. Deploy, tag, secrets and publish.
 - E4 and E35 closeout.
 
 #### Forward migration allocation amendment — E34-A2 and E33-L
