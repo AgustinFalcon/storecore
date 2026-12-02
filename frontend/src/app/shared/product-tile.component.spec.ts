@@ -8,7 +8,9 @@ describe('Product tile promotion', () => {
     TestBed.configureTestingModule({imports:[ProductTileComponent],providers:[provideRouter([])]});
     const fixture = TestBed.createComponent(ProductTileComponent);
     const variant = (sku: string, base: number, effective: number) => ({
-      id:sku,sku,status:'ACTIVE',pricePolicy:{mode:'OVERRIDE',base},
+      id:sku,sku,status:'ACTIVE',availability:'UNAVAILABLE',
+      inventory:{sku,state:'MISSING',available:null,reserved:null,safety:null,onHand:null,saleable:null},
+      pricePolicy:{mode:'OVERRIDE',base},
       price:{state:'KNOWN',price:{base,original:base,effective,offer:{id:'TECHNICAL-ID',name:'Precio especial'}}},
     });
     const show = (cheapest: number) => {
