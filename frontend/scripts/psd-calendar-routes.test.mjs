@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { test } from 'node:test';
 import ts from 'typescript';
+import evidenceWire from '../route-evidence-wire.json' with { type: 'json' };
 
 const require = createRequire(import.meta.url), cache = new Map();
 function loadTs(relative, parentRequire = require) {
@@ -22,6 +23,10 @@ function loadTs(relative, parentRequire = require) {
 const { RealRouteReceipt } = loadTs('../src/app/features/navigation/real-fixture-receipt.ts');
 const { bindProductiveRealRoutes, productiveRouteDefinitions } = loadTs('../src/app/features/navigation/productive-route-manifest.ts');
 const { requiredReads } = loadTs('../e2e-psd-real/route-matrix-support.ts');
+test('publication census agrees with the productive route manifest', () => {
+  assert.equal(evidenceWire.productiveRouteCount, productiveRouteDefinitions.length);
+  assert.deepEqual(evidenceWire.productiveViewportWidths, [390, 768, 1440]);
+});
 const eventId = '22222222-2222-4222-8222-222222222222';
 function wire() {
   return { schemaVersion: 1, scenarioPrefix: 'matrix',
