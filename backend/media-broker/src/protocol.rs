@@ -12,6 +12,11 @@ pub enum BrokerOperation {
     SealInput,
     AckOutput,
     ClaimOutput,
+    Allocate,
+    Start,
+    Terminate,
+    Inspect,
+    Quarantine,
     Unknown,
 }
 
@@ -22,6 +27,11 @@ impl BrokerOperation {
             1 => Self::SealInput,
             2 => Self::AckOutput,
             3 => Self::ClaimOutput,
+            4 => Self::Allocate,
+            5 => Self::Start,
+            6 => Self::Terminate,
+            7 => Self::Inspect,
+            8 => Self::Quarantine,
             _ => Self::Unknown,
         }
     }
@@ -31,8 +41,23 @@ impl BrokerOperation {
             Self::SealInput => 1,
             Self::AckOutput => 2,
             Self::ClaimOutput => 3,
+            Self::Allocate => 4,
+            Self::Start => 5,
+            Self::Terminate => 6,
+            Self::Inspect => 7,
+            Self::Quarantine => 8,
             Self::Unknown => 0,
         }
+    }
+
+    /// Operations whose body carries only the job id and revision. Digest and
+    /// size must be zero; the broker derives paths and limits itself.
+    #[must_use]
+    pub const fn identity_only(self) -> bool {
+        matches!(
+            self,
+            Self::Start | Self::Terminate | Self::Inspect | Self::Quarantine
+        )
     }
 }
 
@@ -107,8 +132,7 @@ impl BrokerRequest {
         if matches!(operation, BrokerOperation::Unknown)
             || revision == 0
             || revision > MAX_REVISION
-            || size == 0
-            || size > MAX_INPUT_BYTES
+            || !payload_allowed(operation, digest, size)
         {
             return None;
         }
@@ -199,6 +223,25 @@ impl BrokerRequest {
     }
 }
 
+const fn payload_allowed(operation: BrokerOperation, digest: [u8; 32], size: u64) -> bool {
+    if operation.identity_only() {
+        size == 0 && digest_is_zero(digest)
+    } else {
+        size > 0 && size <= MAX_INPUT_BYTES
+    }
+}
+
+const fn digest_is_zero(digest: [u8; 32]) -> bool {
+    let mut index = 0;
+    while index < digest.len() {
+        if digest[index] != 0 {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct BrokerResponse {
     result: BrokerResult,
@@ -273,5 +316,70 @@ impl BrokerResponse {
         revision_bytes.copy_from_slice(&bytes[24..32]);
         let revision = u64::from_be_bytes(revision_bytes);
         Self::create(result, job_id, revision).ok_or(ProtocolError::InvalidRevision)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BrokerOperation, BrokerRequest, ProtocolError, REQUEST_LENGTH};
+
+    #[test]
+    fn lifecycle_opcodes_round_trip_on_the_shared_frame() {
+        for (operation, size, digest) in [
+            (BrokerOperation::Allocate, 5_u64, [1; 32]),
+            (BrokerOperation::Start, 0, [0; 32]),
+            (BrokerOperation::Terminate, 0, [0; 32]),
+            (BrokerOperation::Inspect, 0, [0; 32]),
+            (BrokerOperation::Quarantine, 0, [0; 32]),
+        ] {
+            let request =
+                BrokerRequest::create(operation, [9; 16], 3, digest, size).expect("create");
+            let encoded = request.encode();
+            assert_eq!(encoded.len(), REQUEST_LENGTH);
+            assert_eq!(BrokerRequest::decode(&encoded), Ok(request));
+        }
+    }
+
+    #[test]
+    fn identity_only_opcodes_reject_a_non_zero_digest_or_size() {
+        assert!(BrokerRequest::create(BrokerOperation::Start, [9; 16], 3, [1; 32], 0).is_none());
+        assert!(
+            BrokerRequest::create(BrokerOperation::Terminate, [9; 16], 3, [0; 32], 1).is_none()
+        );
+        let mut bytes = BrokerRequest::create(BrokerOperation::Inspect, [9; 16], 3, [0; 32], 0)
+            .expect("inspect")
+            .encode();
+        bytes[64..72].copy_from_slice(&1_u64.to_be_bytes());
+        assert_eq!(
+            BrokerRequest::decode(&bytes),
+            Err(ProtocolError::InvalidSize)
+        );
+    }
+
+    #[test]
+    fn undefined_opcode_bytes_stay_unknown() {
+        assert_eq!(BrokerOperation::from_wire(0), BrokerOperation::Unknown);
+        assert_eq!(BrokerOperation::from_wire(9), BrokerOperation::Unknown);
+        assert_eq!(BrokerOperation::from_wire(99), BrokerOperation::Unknown);
+        let mut bytes = BrokerRequest::create(BrokerOperation::Allocate, [9; 16], 3, [1; 32], 5)
+            .expect("allocate")
+            .encode();
+        bytes[6] = 9;
+        assert_eq!(
+            BrokerRequest::decode(&bytes),
+            Err(ProtocolError::UnknownOperation)
+        );
+    }
+
+    #[test]
+    fn wrong_frame_length_fails_closed() {
+        assert_eq!(
+            BrokerRequest::decode(&[0; REQUEST_LENGTH - 1]),
+            Err(ProtocolError::InvalidLength)
+        );
+        assert_eq!(
+            BrokerRequest::decode(&[0; REQUEST_LENGTH + 1]),
+            Err(ProtocolError::InvalidLength)
+        );
     }
 }
