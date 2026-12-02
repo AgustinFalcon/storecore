@@ -467,13 +467,18 @@ it. Frozen semantic design lives in
   `LATE_UNPAID_AFTER_COMMIT`. UNKNOWN is never persisted. Duplicate credit
   on COMMITTED and unpaid replay on RELEASED stay on existing non-E33-L
   paths. A V57 CREATE/SEARCH owner is not proof.
-- Phase A writes append-only commerce provenance with zero loyalty DML and
-  zero payment/order/attempt/stock/application effect. Phase B is a new
-  ungranted `loyalty_terminal_late_conflict_v1(JSONB)` using request kind
-  `BOUND_LATE_CONFLICT` and hash literal `loyalty-bound-late-conflict-request-v1`.
-  It does not replace V56 `loyalty_terminal_settle_v1`. V55 v1 codecs stay
-  byte-for-byte. APPLIED is a distinct OPEN case episode; reservation,
-  wallet, REDEEM, fence and V42 history do not change.
+- Phase A writes an append-only commerce episode header plus per-inbox
+  bindings with zero loyalty DML and zero payment/order/attempt/stock/
+  application effect. Live CREATE/SEARCH owners and in-flight markers are
+  evaluated before commercial-history Conflict. Phase B is a new ungranted
+  `loyalty_terminal_late_conflict_v1(JSONB)` using request kind
+  `BOUND_LATE_CONFLICT` and hash literal
+  `loyalty-bound-late-conflict-request-v1`. It does not replace V56
+  `loyalty_terminal_settle_v1`. V55 v1 codecs stay byte-for-byte. APPLIED
+  is a distinct OPEN case episode on **new E33-L relations** (not an INSERT
+  into V56 `loyalty_terminal_settlement_cases_e30`). Reservation, wallet,
+  REDEEM, fence and V42 history do not change. Result/rejection `UNKNOWN`
+  is translator fallback and is never a receipt row.
 - V58 remains the first implementation migration after V57 and is not
   opened by the documentary plan cut. Additional schema needs a new
   reviewed number. E32/E33 end-to-end closure, E35 and activation remain

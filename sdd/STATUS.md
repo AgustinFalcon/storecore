@@ -2,7 +2,7 @@
 
 ## En contrato — 2026-12-02, PCC-015E33L (especificación; sin V58)
 
-PCC-015E33L queda congelado **sólo** como contrato semántico documental: procedencia comercial inmutable direccional bajo el lock de orden (cero DML de lealtad, cero efecto financiero) y un writer versionado `loyalty_terminal_late_conflict_v1(JSONB)` owner-only, distinto de `loyalty_terminal_settle_v1`. No hay migración V58 en este corte. Item 9 sigue residual. Activación E2 sigue NO-GO. Texto canónico: `wip/20261122-phase1-commercial-coordination/3-tasks/e33l-late-conflict-contract.md`. La implementación espera el GO de este plan (`reviews_as_go`) y el merge de V57 (PCC-015E34A2). Evidencia: `evidence/pcc-015e33l-late-conflict-contract-20261202.md`.
+PCC-015E33L queda congelado **sólo** como contrato semántico documental: procedencia comercial inmutable direccional (cabecera de episodio más bindings por inbox, under lock de orden y de cada attempt; owner vivo antes de history Conflict; cero DML de lealtad, cero efecto financiero) y un writer versionado `loyalty_terminal_late_conflict_v1(JSONB)` owner-only sobre **relaciones E33-L nuevas**, distinto de `loyalty_terminal_settle_v1`. No hay migración V58 en este corte. No se reusa `UNIQUE(order_id,reservation_id)` de V56 ni se reemplaza sólo el trigger de rechazo. Item 9 sigue residual. Activación E2 sigue NO-GO. Texto canónico: `wip/20261122-phase1-commercial-coordination/3-tasks/e33l-late-conflict-contract.md`. La implementación espera el GO de este plan (`reviews_as_go`) y el merge de V57 (PCC-015E34A2). Evidencia: `evidence/pcc-015e33l-late-conflict-contract-20261202.md`.
 
 ## Cerrado — 2026-12-02, PCC-015E32 / PCC-015E33 dormantes (V56)
 

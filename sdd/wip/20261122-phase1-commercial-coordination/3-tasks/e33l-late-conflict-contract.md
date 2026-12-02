@@ -50,49 +50,64 @@ direction.
 
 ### Phase A — commerce provenance (worker, `storecore_runtime`)
 
-Under the existing order lock, after E34-A2 has locked every attempt of
-that order for `terminateUnpaid` (and after `accredit` re-takes
-`orders FOR UPDATE`):
+Both `accredit` and `terminateUnpaid` take `orders FOR UPDATE` then lock
+**every** attempt of that order `ORDER BY id FOR UPDATE` before this
+sequence. Today's `accredit` does not lock siblings; E33-L adds that lock.
+Do **not** call `TerminalUnpaidAdmissionPolicy.decide` as the late-conflict
+signal: `forTerminateUnpaid` returns `ORDER_COMMERCIAL_CONFLICT` on
+`PAYMENT_ACCREDITED` before live-owner checks, so a hook on that Conflict
+would write provenance while a CREATE/SEARCH owner is live.
 
-1. Translate the official observation with the existing closed classifiers
-   (`CommercialEffect`, `OfficialPaidAmount`, `TerminalUnpaidAdmissionPolicy`
-   on the unpaid branch). E34-A2 Retryable/in-flight/sibling Conflict stays
-   E34-A2: a live CREATE/SEARCH owner or `RECOVER_SEARCH_IN_FLIGHT` marker
-   is not late-conflict authority.
-2. SELECT the bound reservation state/revision (runtime already has SELECT
+Frozen evaluation order (pure, then JDBC):
+
+1. Translate the official observation (`CommercialEffect`,
+   `OfficialPaidAmount`). UNKNOWN effect or UNKNOWN reservation: E34A-style
+   Conflict, no provenance.
+2. From the locked attempts: live CREATE/SEARCH owner on target or sibling
+   is Retryable (`REMOTE_WORK_OWNER_LIVE`); `RECOVER_SEARCH_IN_FLIGHT` is
+   Retryable; unknown diagnostic, SUPERSEDED target, unsettled sibling
+   terminal without coherent evidence stay E34-A2 Conflict/Retryable. None
+   of these write provenance. V57 owner UUID is never proof.
+3. Paid-amount gate for REJECT/CANCEL: not exact zero is
+   `PAID_AMOUNT_NOT_ZERO|MISSING|INVALID` Conflict, no provenance.
+   ACCREDIT does not require paid-amount zero.
+4. SELECT the bound reservation state/revision (runtime already has SELECT
    on `loyalty_reservation_states`). Zero loyalty INSERT/UPDATE/DELETE.
    Zero `EXECUTE` on `loyalty_terminal_settle`, `loyalty_terminal_settle_v1`
    or the future late-conflict writer.
-3. If the pair matches a late-conflict direction, INSERT one append-only
-   commerce provenance row. Zero payment, order, attempt, stock,
-   commercial-application, outbox, business-event or loyalty mutation.
-4. Exact provenance replay (same inbox) returns the existing row and
-   marks the inbox processed. A second inbox for the same
-   `(order, reservation, direction)` binds to the same episode id and
-   does not insert a second episode.
-5. If provenance INSERT fails, the inbox stays retryable. Mutable
-   `QUARANTINED` without a provenance row is not completion.
+5. Only after 2–4: if the pair matches a late-conflict direction, persist
+   provenance (below). `AccreditationRecorded`, unpaid fence/history, and
+   an APPROVED local payment are **correlating evidence** on this path, not
+   the admission signal. E34-A2 Replay (`TERMINAL_UNPAID_VERIFIED` with
+   coherent unpaid application) is still Replay: mark processed, zero
+   effect rewrites, no provenance.
+6. Provenance INSERT and the inbox processed mark commit in the **same**
+   `apply` transaction. INSERT failure rolls both back; the inbox stays
+   retryable. Mutable `QUARANTINED` without a provenance row is not
+   completion.
 
-Provenance is a new commerce relation (V58), not a loyalty table and not
-`mp_order_incidents`. Incidents remain optional operational notes and are
-not directional authority.
+Provenance is two new append-only commerce relations (V58), not loyalty
+tables and not `mp_order_incidents`. Incidents remain optional operational
+notes and are not directional authority.
 
-Closed provenance fields: episode UUID; `order_id`; `reservation_id`;
-direction; observed terminal state `COMMITTED|RELEASED`; observed revision
-`2|3`; `inbox_id`; `attempt_id`; `provider_order_id`; classified effect
-`ACCREDIT|REJECT|CANCEL`; explicit paid-amount evidence as already
-decoded; correlating fence order id (required when direction is
-`LATE_CREDIT_AFTER_RELEASE` and a fence row exists; NULL fence with
-RELEASED still admits the direction from reservation state); correlating
-prior `PAYMENT_ACCREDITED` application id (required for
-`LATE_UNPAID_AFTER_COMMIT`); full-precision `recorded_at`; append-only
-protection. Unique `(inbox_id)`. Unique `(order_id, reservation_id, direction)`
-for the episode. CHECK that direction matches the
-state/effect pair above.
+- **Episode header** `UNIQUE(order_id, reservation_id, direction)`: episode
+  UUID; order; reservation; direction; observed terminal state
+  `COMMITTED|RELEASED`; observed revision `2|3`; correlating fence order id
+  (required when direction is `LATE_CREDIT_AFTER_RELEASE` and a fence row
+  exists; NULL fence with RELEASED still admits the direction from
+  reservation state); correlating prior `PAYMENT_ACCREDITED` application id
+  (required for `LATE_UNPAID_AFTER_COMMIT`); first-seen full-precision
+  `recorded_at`. CHECK that direction matches the state/effect pair.
+- **Per-inbox binding** `UNIQUE(inbox_id)`, FK to episode: `attempt_id`;
+  `provider_order_id`; classified effect `ACCREDIT|REJECT|CANCEL`; paid
+  evidence as already decoded; full-precision `recorded_at`. REJECT and
+  CANCEL of the same episode are two bindings on one header.
 
-Runtime receives INSERT+SELECT on that relation only. No UPDATE/DELETE.
+Exact replay of the same inbox returns the existing binding. A second
+inbox for the same episode inserts another binding, not a second episode.
+Runtime receives INSERT+SELECT on both relations only. No UPDATE/DELETE.
 No GRANT on loyalty settle functions. V57 `remote_work_kind` /
-`remote_work_id` are not columns of provenance and cannot satisfy a
+`remote_work_id` are not columns of either relation and cannot satisfy a
 CHECK, FK or hash.
 
 ### Phase B — owner-invoked versioned command (ungranted)
@@ -123,58 +138,86 @@ schema decimal `1`, ordered length-framed UTF-8:
 11. expected reservation revision decimal (must equal the already-terminal revision)
 12. direction
 13. lower-case provenance episode UUID
-14. 64-lower-hex provenance content hash (rebuilt under lock from the
-    provenance row plus the locked reservation state/revision; not the
-    V55 payment-authority observation hash)
+14. 64-lower-hex provenance content hash (literal
+    `loyalty-bound-late-conflict-provenance-v1`, rebuilt under lock; not
+    the V55 payment-authority observation hash)
 
-Null framing follows E30 (`-1` / byte length). Extra keys, missing keys,
-v1 SETTLEMENT/RECHECK envelopes, E2 envelopes and UNKNOWN enums fail
-before a receipt. V55/E31E2 codecs remain byte-for-byte; they do not
-decode this envelope.
+Provenance content-hash preimage, same E30 length-framing (`-1` for
+null; otherwise UTF-8 byte length plus bytes), SHA-256, lowercase hex:
+
+1. literal `loyalty-bound-late-conflict-provenance-v1`
+2. schema `1`
+3. lower-case episode UUID
+4. canonical positive order decimal
+5. lower-case reservation UUID
+6. direction wire name
+7. observed terminal state `COMMITTED|RELEASED`
+8. observed revision decimal `2` or `3`
+9. nullable fence order decimal
+10. nullable prior accredited application decimal
+11. binding count as canonical decimal
+12. each binding sorted by inbox id: inbox decimal, attempt decimal,
+    provider-order exact wire, effect `ACCREDIT|REJECT|CANCEL`, paid
+    kind `EXPLICIT|MISSING|INVALID`, nullable checked ARS minor-unit
+    decimal (EXPLICIT only; otherwise null frame), binding `recorded_at`
+    as UTC ISO-8601 with exactly six fractional digits and `Z`
+13. locked reservation state wire name
+14. locked reservation revision decimal
+
+A changed binding membership, paid evidence, or reservation
+state/revision changes the hash (`STALE_OBSERVATION`). Extra keys,
+missing keys, v1 SETTLEMENT/RECHECK envelopes, E2 envelopes and UNKNOWN
+enums fail before a receipt. V55/E31E2 codecs remain byte-for-byte; they
+do not decode this envelope.
 
 Result discriminator `loyalty-bound-late-conflict-command-result-v1`,
-schema `1`, outcome `APPLIED|REJECTED|UNKNOWN`. APPLIED is case-only:
-OPEN revision 1, reason equal to the direction, resolution NULL, new
-case UUID, receipt and audit, unchanged reservation state/revision,
-NULL witness, NULL wallet revisions, `NONE+NONE` effects, zero points,
-zero V42 history, zero effect claims, zero fence/ledger/lot writes.
-REJECTED uses `UNCHANGED|STALE_CASE|STALE_OBSERVATION|UNKNOWN` with the
-same no-mutation rule as v1. Exact replay returns the stored envelope
-before live reassessment.
+schema `1`, outcome `APPLIED|REJECTED|UNKNOWN`. Rejection is
+`UNCHANGED|STALE_CASE|STALE_OBSERVATION|UNKNOWN`. Outcome and rejection
+`UNKNOWN` are translator fallback only and are **never persisted** as
+receipt rows (same rule as direction `UNKNOWN` and V56). APPLIED is
+case-only: OPEN revision 1, reason equal to the direction, resolution
+NULL, new case UUID, receipt and audit, unchanged reservation
+state/revision, NULL witness, NULL wallet revisions, `NONE+NONE`
+effects, zero points, zero V42 history, zero effect claims, zero
+fence/ledger/lot writes. REJECTED uses a known rejection with the same
+no-mutation rule as v1. Exact replay returns the stored envelope before
+live reassessment.
 
 The V56 E30 case table is `UNIQUE(order_id,reservation_id)`, so a
-terminal settlement case already occupies that key. V58 introduces a
-**separate late-conflict case episode** (new case UUID) for the same
-order/reservation. It does not UPDATE the prior E30 case, does not
-reopen RESOLVED, and does not put `LATE_*` into a v1 SETTLEMENT/RECHECK
-receipt. V56 triggers that reject `LATE_*` on the v1 relations stay in
-force for those relations; V58 either (a) adds new E33-L case/receipt
-relations that allow those reasons only with a provenance FK, or (b)
-forward-replaces only the reject trigger so `LATE_*` INSERT is allowed
-solely when `request_kind='BOUND_LATE_CONFLICT'` and the provenance FK
-validates. Option (b) must still keep v1 owner forgeries rolling back.
-The implementation PR picks one and proves both the positive path and
-the still-red v1 forgery tests.
+terminal settlement case already occupies that key. V58 **must** add
+new E33-L case/receipt/audit/event relations (option a). Those relations
+allow `LATE_*` only with a provenance episode FK. They do not UPDATE the
+prior E30 case, do not reopen RESOLVED, and do not put `LATE_*` into a
+v1 SETTLEMENT/RECHECK receipt. V56 triggers that reject `LATE_*` on the
+v1 relations stay in force. Forward-replacing only the V56 reject
+trigger (former option b) is **not** authorized: a second case UUID
+cannot insert under the published unique key, the case row has `reason`
+not `request_kind`, and v1 receipts `CHECK(request_kind IN
+('BOUND_SETTLEMENT','BOUND_RECHECK'))`. V1 owner forgeries must still
+roll back on the V56 relations. The implementation PR proves both the
+positive path on the new relations and the still-red v1 forgery tests.
 
 ## Worker mapping (no financial effects)
 
-`MpOrderApplicationWorker.accredit`: after history translation, when
-`forAccredit` is `UnpaidRetryFenced` or `UnpaidTerminalRecorded` **and**
-the locked reservation is RELEASED, write `LATE_CREDIT_AFTER_RELEASE`
-provenance and process the inbox. Otherwise keep today's quarantine /
-duplicate-credit / happy paths. Unknown history stays E34A.
+Do not branch on `MpOrderCommercialConflictPolicy` / today's `decide()`
+Conflict. Follow Phase A order 1–6.
 
-`MpOrderApplicationWorker.terminateUnpaid`: after E34-A2 admission
-(including the a3cdaeee `Replay`/`SUPERSEDED`/`settledEvidenceCoherent`
-gaps). When admission is Admit or when history is `AccreditationRecorded`,
-**and** the locked reservation is COMMITTED, write
-`LATE_UNPAID_AFTER_COMMIT` provenance instead of payment/order/attempt
-mutation. E34-A2 Retryable (live owner, in-flight marker, unaccounted
-sibling, non-zero paid) and E34-A2 Replay (target already
-`TERMINAL_UNPAID_VERIFIED` with coherent unpaid application, zero effect
-rewrites) still win: no provenance from a live owner, and Replay is not
-late-conflict. Unknown history stays E34A. SUPERSEDED targets and
-unsettled sibling terminals stay E34-A2 Conflict.
+`MpOrderApplicationWorker.accredit`: lock order then every attempt.
+After owner/in-flight/sibling exclusion, when the locked reservation is
+RELEASED and the official effect is ACCREDIT, write
+`LATE_CREDIT_AFTER_RELEASE` (episode + this inbox binding) and process
+the inbox in the same transaction. Duplicate credit on COMMITTED stays
+the existing duplicate-credit path. Unknown history stays E34A.
+
+`MpOrderApplicationWorker.terminateUnpaid`: lock order then every
+attempt. After owner/in-flight/sibling exclusion and the paid-amount
+zero gate, when the locked reservation is COMMITTED and the official
+effect is REJECT or CANCEL, write `LATE_UNPAID_AFTER_COMMIT` (episode +
+this inbox binding) instead of payment/order/attempt mutation. A second
+REJECT or CANCEL inbox appends a binding to the same episode. E34-A2
+Replay still wins when the target is already `TERMINAL_UNPAID_VERIFIED`
+with coherent unpaid application. SUPERSEDED targets and unsettled
+sibling terminals stay E34-A2 Conflict. Unknown history stays E34A.
 
 Inbox disposition after durable provenance: processed. Not a new public
 route. Not a second scheduler.
@@ -188,15 +231,15 @@ invoke of V56 settle first to reach the terminal fixture.
    worker ACCREDIT still only quarantines; zero provenance rows (RED).
    Same for COMMITTED r2/r3 plus worker REJECT and CANCEL.
 2. `LateCreditAfterReleaseWorkerTest` — both r2 and r3 RELEASED: ACCREDIT
-   writes one provenance episode, zero payment/order/attempt/stock/
-   application/loyalty mutation, inbox processed, replay of the same
-   inbox inserts zero extra rows.
+   writes one episode plus this inbox binding, zero payment/order/attempt/
+   stock/application/loyalty mutation, inbox processed in the same
+   transaction, replay of the same inbox inserts zero extra bindings.
 3. `LateUnpaidAfterCommitWorkerTest` — both r2 and r3 COMMITTED: REJECT
-   and CANCEL each write/reuse the `LATE_UNPAID_AFTER_COMMIT` episode,
-   zero financial/loyalty mutation.
+   then CANCEL share one `LATE_UNPAID_AFTER_COMMIT` episode with two
+   bindings, zero financial/loyalty mutation.
 4. `LateConflictOwnerUuidIsNotProofTest` — a planted V57 CREATE/SEARCH
    owner on the target or a sibling does not create provenance and does
-   not satisfy Phase B.
+   not satisfy Phase B, even when history is `AccreditationRecorded`.
 5. `LateConflictV1ForgeryStillRejectedTest` — existing
    `LoyaltyTerminalSettleLateReasonForgeryTest` and
    `LoyaltyTerminalSettleTerminalProbeTest` stay green on V56 relations.
@@ -216,6 +259,8 @@ invoke of V56 settle first to reach the terminal fixture.
    relations or wallets.
 10. `LateConflictUpgradeTest` — clean V56→V57→V58 and seeded upgrade;
     V41–V57 blobs/checksums unchanged.
+11. `LateConflictUnknownNeverPersistedTest` — outcome/rejection `UNKNOWN`
+    cannot INSERT on E33-L receipt relations (translator fallback only).
 
 GREEN (implementation PR only): add V58 as reserved, Phase A writer,
 Phase B function, Kotlin sealed request/result/codecs additive to
