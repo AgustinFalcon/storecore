@@ -7,4 +7,4 @@
 | R3 — emailed reset continuity | Functional 2,4; requires request↔reset correlation | No safe correlation exists today | **Deferred / NO-GO** in this cut |
 | R4 — visual/a11y and closeout | Functional 6; explicit SET confirmation, no duplicate | Browser focus/responsive assertions | 320/390/1440, `npm run verify`, dual reviews, hosted Verify |
 
-R1, R2 and the local/browser part of R4 received GO and are implemented. R3 is explicitly outside this implementation and remains NO-GO. The final-base review, hosted Verify and postmerge Verify parts of R4 remain open after rebase onto `bc5b28434a742582ad8b52c44f045a1a99ca7803`.
+R1, R2 and the local/browser part of R4 received GO and are implemented. R3 is explicitly outside this implementation and remains NO-GO. After #561 merged, this branch was rebased onto master `f9b165da36ad32a413f895992caad1144cd9df1c`. The final-base review, hosted Verify and postmerge Verify parts of R4 remain open.
