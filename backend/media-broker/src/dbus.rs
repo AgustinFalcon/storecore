@@ -2571,8 +2571,7 @@ mod tests {
         let relative = owned
             .iter()
             .find(|(key, _)| key == "ControlGroup")
-            .map(|(_, value)| value.as_str())
-            .unwrap_or("");
+            .map_or("", |(_, value)| value.as_str());
         let cgroup_dir = Path::new("/sys/fs/cgroup").join(relative.trim_start_matches('/'));
         let cgroup_snapshot = [
             "memory.max",
