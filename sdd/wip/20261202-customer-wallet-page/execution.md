@@ -24,6 +24,8 @@ El job `productive-routes-real-e2e` del Verify `46981860490` falló antes de arr
 
 Verify `46985892098` sobre el siguiente SHA mostró un fallo diferente en el job frontend: de 231 E2E, 230 pasaron y el caso wallet de 1440 px falló en el control de legibilidad de Int64. El caso 390 px y las pruebas de autorización pasaron. El CSS redujo el tamaño máximo de las cifras largas, manteniendo al menos 1.1 rem; el E2E ahora mide todos los rectángulos de texto de ancho positivo dentro de la tarjeta y cuenta líneas por su posición vertical, con geometría en el mensaje de fallo. La suite focal wallet pasó 6/6 en Chromium local sin retries, y se inspeccionaron capturas de 390/1440. La diferencia de fuentes Linux/Windows obliga a repetir el CI alojado; no se afirma aprobación de ese gate todavía.
 
+Verify `46990742748` llegó a ejecutar la matriz real PSD: el artefacto JUnit registró 150 casos, 3 fallos, exactamente la nueva ruta `/customer/loyalty` en 390/768/1440 px. Las tres peticiones reales `GET /api/v1/customer/loyalty` devolvieron 200; el fallo ocurrió antes de reflow/axe porque `requiredReads` no incluía un binding explícito para esa leaf. Se agregó el read `customer/loyalty` en la matriz existente y una regresión que exige binding para todas las rutas productivas y ese read exacto para wallet. `npm run check:psd-real` pasó localmente: seguridad del runner, 14 pruebas Node, TS, lint y descubrimiento de los 150 casos. La aceptación real y el gate frontend Linux quedan pendientes de un nuevo Verify; no se los da por aprobados.
+
 ## Correcciones de review posteriores a daadd280
 
 - UX P2: disponibles es saldo informado; la nota aclara cotización y condiciones de checkout, sin prometer puntos utilizables.

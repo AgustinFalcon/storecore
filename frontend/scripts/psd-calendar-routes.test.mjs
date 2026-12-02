@@ -56,3 +56,17 @@ test('all four real routes bind deterministic month state, persisted identity an
   assert.match(calendar[2].url, new RegExp(eventId));
   assert.match(calendar[3].url, new RegExp(`${eventId}/edit`));
 });
+
+test('every productive route has an explicit real-read binding, including wallet', () => {
+  const receipt = RealRouteReceipt.fromWire(wire());
+  const bindings = bindProductiveRealRoutes(receipt);
+  assert.deepEqual(bindings.map(binding => binding.pattern), productiveRouteDefinitions.map(definition => definition.pattern));
+  for (const binding of bindings) {
+    assert.doesNotThrow(() => requiredReads(binding, receipt), `Missing real-read binding for ${binding.pattern}`);
+  }
+  const wallet = bindings.find(binding => binding.pattern === 'customer/loyalty');
+  assert.ok(wallet);
+  assert.deepEqual(requiredReads(wallet, receipt).map(read => read.path), [
+    'health', 'storefront/branding', 'customer/loyalty',
+  ]);
+});

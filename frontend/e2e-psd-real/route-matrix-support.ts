@@ -217,6 +217,7 @@ export function requiredReads(binding: ProductiveRouteAcceptance, receipt: RealR
     ['checkout/result/:orderId', [`customer/orders/${order}`]], ['customer/register', []],
     ['customer/profile', ['customer/me', 'customer/auth/email-verification']],
     ['customer/addresses', ['customer/me/addresses']], ['customer/favorites', ['customer/favorites']],
+    ['customer/loyalty', ['customer/loyalty']],
     ['customer/orders', ['customer/orders']], ['customer/orders/:id', [`customer/orders/${order}`]],
     ['user/account', ['internal/me', 'internal/auth/email-verification']], ['user/home', ['user/overview']],
     ['user/settings', ['user/settings/branding']], ['user/content', ['user/content/home']],
