@@ -393,6 +393,8 @@ jobs:
         run: |
           npm run check:ua-real
           npm run test:ua-real
+          npm run test:showcase-commerce-real
+          test -s ua-real-results/showcase-commerce-receipt.json
           npm run check:recovery-success-real
           npm run test:recovery-success-real
       - name: Save browser and server evidence
