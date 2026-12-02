@@ -432,23 +432,30 @@ mod tests {
         WORKER_TIMEOUT_STOP_USEC, ZbusSystemd, classify_dbus_name, mount_properties,
         restrict_address_families, worker_properties,
     };
+    use crate::attestation::{
+        ApprovedWorker, EffectiveAttestation, PropertyReading, RuntimeReading,
+    };
     use crate::budget::{BudgetError, BudgetLimits};
     use crate::daemon::{BrokerDaemon, DaemonError};
+    use crate::effect::LiveEffect;
     use crate::inventory::ProductionAdapter;
+    use crate::output::{CopyStore, OutputBroker, RootCopyStore};
+    use crate::protocol::{BrokerOperation, BrokerRequest, BrokerResult};
     use crate::reconcile::{
         AdapterError, ObservedJob, ReconcileStatus, RuntimeAdapter, RuntimeState, reconcile,
     };
     use crate::runtime::{ApprovedRuntime, RuntimeError};
+    use crate::service::Effect;
     use crate::snapshot::copy_snapshot;
-    use crate::state::{JobId, JobRecord, JobState, OutputPhase, Principal, Reservation};
+    use crate::state::{BootId, JobId, JobRecord, JobState, OutputPhase, Principal, Reservation};
     use crate::store::{AdmissionBlock, AdmissionStatus, BrokerStore, StoreError};
     use crate::systemd::{MOUNT_BYTES, MOUNT_INODES, SystemdControl, SystemdError, TransientUnits};
-    use crate::unit::{UnitKind, UnitState};
+    use crate::unit::{UnitKind, UnitState, encode_job_hex};
     use sha2::{Digest, Sha256};
     use std::fs::{self, File, OpenOptions};
     use std::io::{Seek, SeekFrom, Write};
     use std::os::fd::AsFd;
-    use std::os::unix::fs::{self as unix_fs, OpenOptionsExt, PermissionsExt};
+    use std::os::unix::fs::{self as unix_fs, MetadataExt, OpenOptionsExt, PermissionsExt};
     use std::path::{Path, PathBuf};
     use std::process::Command;
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -2501,6 +2508,88 @@ mod tests {
 
     #[test]
     #[ignore = "requires root, systemd PID 1, approved Java/jar, and the system bus"]
+    fn pid1_worker_effective_attestation_is_attested() {
+        pid1_require_root();
+        fs::create_dir_all("/run/storecore_media/jobs").expect("jobs root");
+        let mut systemd = ZbusSystemd::connect_system().expect("system bus");
+        let job = JobId::create([0x4c; 16]).expect("job");
+        let runtime = approved_pid1_runtime();
+        let worker = Principal::create(2102, 2102);
+        let spec = TransientUnits::derive(
+            job,
+            PathBuf::from("/run/storecore_media/jobs"),
+            worker,
+            &runtime,
+        )
+        .expect("spec");
+        let started_mount = systemd
+            .start_transient(UnitKind::Mount, &spec)
+            .expect("start mount");
+        assert_eq!(started_mount, UnitState::Active);
+        let where_path = spec.mount().where_path().to_path_buf();
+        write_self_test_request(&where_path, 2101, worker.gid());
+        let name = spec.worker().name().as_str().expect("worker unit name");
+        let started_worker = systemd.start_transient(UnitKind::Worker, &spec);
+        if started_worker.is_err() {
+            dump_worker_unit(&spec, started_worker, &where_path);
+            panic!("StartTransientUnit failed while evaluating EffectiveAttestation");
+        }
+        assert_eq!(
+            started_worker.expect("start worker"),
+            UnitState::Active,
+            "RemainAfterExit keeps the worker Active for live attestation"
+        );
+
+        let owned: Vec<(String, String)> = ATTESTATION_PROPERTY_NAMES
+            .iter()
+            .map(|property| {
+                (
+                    (*property).to_owned(),
+                    systemctl_attestation_value(name, property),
+                )
+            })
+            .collect();
+        let readings: Vec<(&str, PropertyReading<'_>)> = owned
+            .iter()
+            .map(|(key, value)| (key.as_str(), PropertyReading::Value(value.as_str())))
+            .collect();
+        let approved = ApprovedWorker::create(
+            *spec.worker().name(),
+            worker.uid(),
+            worker.gid(),
+            runtime.java().digest(),
+            runtime.jar().digest(),
+        );
+        let reading = RuntimeReading::create(runtime.java().digest(), runtime.jar().digest());
+        assert_eq!(
+            EffectiveAttestation::evaluate(
+                &readings,
+                Path::new("/sys/fs/cgroup"),
+                Ok(reading),
+                &approved,
+            ),
+            EffectiveAttestation::Attested,
+            "live D-Bus + cgroup v2 matrix must attest, properties={owned:?}"
+        );
+        assert_eq!(
+            EffectiveAttestation::from_wire("ATTESTED"),
+            EffectiveAttestation::Attested
+        );
+
+        let stopped_worker = systemd.stop(UnitKind::Worker, &spec).expect("stop worker");
+        assert!(matches!(
+            stopped_worker,
+            UnitState::Inactive | UnitState::Failed
+        ));
+        let stopped_mount = systemd.stop(UnitKind::Mount, &spec).expect("stop mount");
+        assert!(matches!(
+            stopped_mount,
+            UnitState::Inactive | UnitState::Failed
+        ));
+    }
+
+    #[test]
+    #[ignore = "requires root, systemd PID 1, approved Java/jar, and the system bus"]
     fn pid1_worker_private_devices() {
         assert_eq!(
             fs::read_to_string("/proc/1/comm")
@@ -4386,6 +4475,264 @@ mod tests {
 
     #[test]
     #[ignore = "requires root, systemd PID 1, approved Java/jar, and the system bus"]
+    #[allow(clippy::too_many_lines)]
+    fn pid1_live_effect_claim_proves_root_owned_copy_then_ack_releases() {
+        pid1_require_root();
+        let (journal_root, mut store) = pid1_single_job_store("journal-4c-root-copy-claim");
+        let backend = Principal::create(2101, 2101);
+        let worker = Principal::create(2102, 2102);
+        let boot = [0x4c; 16];
+        let boot_id = BootId::create(boot).expect("boot");
+        let job_bytes = [0x4d; 16];
+        let job_id = JobId::create(job_bytes).expect("job");
+        let terminal = pid1_terminal_job(&mut store, backend, job_bytes, boot);
+        let mut systemd = ZbusSystemd::connect_system().expect("system bus");
+        let runtime = approved_pid1_runtime();
+        let spec = TransientUnits::derive(
+            job_id,
+            PathBuf::from("/run/storecore_media/jobs"),
+            worker,
+            &runtime,
+        )
+        .expect("spec");
+        assert_eq!(
+            systemd
+                .start_transient(UnitKind::Mount, &spec)
+                .expect("mount"),
+            UnitState::Active
+        );
+        let where_path = spec.mount().where_path().to_path_buf();
+        write_normalize_workspace(&where_path, backend.uid(), worker.gid());
+        let started_worker = systemd.start_transient(UnitKind::Worker, &spec);
+        let result_path = where_path.join("result.bin");
+        if started_worker != Ok(UnitState::Active) {
+            dump_worker_unit(&spec, started_worker, &where_path);
+        }
+        wait_for_worker_result(
+            &result_path,
+            worker.uid(),
+            &spec,
+            started_worker,
+            &where_path,
+            Duration::from_secs(60),
+        );
+        assert_accepted_normalize_artifacts(&where_path, worker.uid());
+        assert!(matches!(
+            systemd.stop(UnitKind::Worker, &spec).expect("stop worker"),
+            UnitState::Inactive | UnitState::Failed
+        ));
+        assert_eq!(
+            systemd
+                .attest(UnitKind::Mount, &spec)
+                .expect("mount retained"),
+            UnitState::Active
+        );
+
+        let output_bytes = fs::read(where_path.join("output.bin")).expect("output.bin");
+        let digest: [u8; 32] = Sha256::digest(&output_bytes).into();
+        let size = u64::try_from(output_bytes.len()).expect("output size");
+        let copies_dir = journal_root.join("copies");
+        let copies = RootCopyStore::open(&copies_dir, 0).expect("root copies");
+        let mut output =
+            OutputBroker::new(PathBuf::from("/run/storecore_media/jobs"), worker, copies);
+        let mut daemon = BrokerDaemon::new(
+            store,
+            ZbusSystemd::connect_system().expect("daemon bus"),
+            runtime,
+            PathBuf::from("/run/storecore_media/jobs"),
+            worker,
+        );
+        let mut adapter = pid1_adapter();
+        let claim = BrokerRequest::create(
+            BrokerOperation::ClaimOutput,
+            job_bytes,
+            terminal.revision(),
+            digest,
+            size,
+        )
+        .expect("claim");
+        let claimed = {
+            let mut effect =
+                LiveEffect::new(&mut daemon, &mut adapter, &mut output, backend, boot_id, 40);
+            let response = effect.claim(claim);
+            assert_eq!(response.result(), BrokerResult::ArtifactReady);
+            response
+        };
+        assert_eq!(
+            daemon
+                .store()
+                .record(job_id)
+                .expect("claimed")
+                .output_phase(),
+            OutputPhase::Claimed
+        );
+        let mut copy_name = String::from_utf8(encode_job_hex(job_id).to_vec()).expect("hex");
+        copy_name.push_str(".out");
+        let copy_meta = fs::metadata(copies_dir.join(&copy_name)).expect("copy metadata");
+        assert_eq!(
+            copy_meta.uid(),
+            0,
+            "RootCopyStore must create a root-owned copy"
+        );
+        assert_eq!(
+            copy_meta.permissions().mode() & 0o7777,
+            0o444,
+            "RootCopyStore must create mode 0444"
+        );
+        let mut reopen = RootCopyStore::open(&copies_dir, 0).expect("reopen copies");
+        let copy_fd = rustix::fs::openat(
+            reopen.directory(),
+            copy_name.as_bytes(),
+            rustix::fs::OFlags::RDONLY | rustix::fs::OFlags::NOFOLLOW,
+            rustix::fs::Mode::empty(),
+        )
+        .expect("open copy");
+        let stored = reopen
+            .inspect(job_id, copy_fd.as_fd())
+            .expect("inspect root copy");
+        assert_eq!(stored.owner, 0);
+        assert_eq!(stored.mode, 0o444);
+        assert_eq!(stored.size, size);
+        assert_eq!(stored.digest, digest);
+
+        let ack = BrokerRequest::create(
+            BrokerOperation::AckOutput,
+            job_bytes,
+            claimed.revision(),
+            digest,
+            size,
+        )
+        .expect("ack");
+        let acked = {
+            let mut effect =
+                LiveEffect::new(&mut daemon, &mut adapter, &mut output, backend, boot_id, 41);
+            let response = effect.acknowledge(ack);
+            assert_eq!(response.result(), BrokerResult::AckAccepted);
+            response
+        };
+        let _ = acked;
+        assert_eq!(
+            systemd.attest(UnitKind::Mount, &spec),
+            Err(SystemdError::NotLoaded),
+            "LiveEffect ack must cleanup the retained mount"
+        );
+        let released = daemon.store().record(job_id).expect("released");
+        assert_eq!(released.state(), JobState::Released);
+        assert_eq!(released.output_phase(), OutputPhase::Acked);
+        assert_eq!(daemon.store().usage().jobs(), 0);
+        drop(daemon);
+        let _ = fs::remove_dir_all(&journal_root);
+    }
+
+    #[test]
+    #[ignore = "requires root, systemd PID 1, approved Java/jar, and the system bus"]
+    fn pid1_root_copy_store_rejects_substituted_output_and_latches() {
+        pid1_require_root();
+        let (journal_root, mut store) = pid1_single_job_store("journal-4c-substituted-output");
+        let backend = Principal::create(2101, 2101);
+        let worker = Principal::create(2102, 2102);
+        let boot = [0x4e; 16];
+        let boot_id = BootId::create(boot).expect("boot");
+        let job_bytes = [0x4f; 16];
+        let job_id = JobId::create(job_bytes).expect("job");
+        let terminal = pid1_terminal_job(&mut store, backend, job_bytes, boot);
+        let mut systemd = ZbusSystemd::connect_system().expect("system bus");
+        let runtime = approved_pid1_runtime();
+        let spec = TransientUnits::derive(
+            job_id,
+            PathBuf::from("/run/storecore_media/jobs"),
+            worker,
+            &runtime,
+        )
+        .expect("spec");
+        assert_eq!(
+            systemd
+                .start_transient(UnitKind::Mount, &spec)
+                .expect("mount"),
+            UnitState::Active
+        );
+        let where_path = spec.mount().where_path().to_path_buf();
+        write_normalize_workspace(&where_path, backend.uid(), worker.gid());
+        let started_worker = systemd.start_transient(UnitKind::Worker, &spec);
+        let result_path = where_path.join("result.bin");
+        if started_worker != Ok(UnitState::Active) {
+            dump_worker_unit(&spec, started_worker, &where_path);
+        }
+        wait_for_worker_result(
+            &result_path,
+            worker.uid(),
+            &spec,
+            started_worker,
+            &where_path,
+            Duration::from_secs(60),
+        );
+        assert_accepted_normalize_artifacts(&where_path, worker.uid());
+        assert!(matches!(
+            systemd.stop(UnitKind::Worker, &spec).expect("stop worker"),
+            UnitState::Inactive | UnitState::Failed
+        ));
+
+        let original = fs::read(where_path.join("output.bin")).expect("original output");
+        let digest: [u8; 32] = Sha256::digest(&original).into();
+        let size = u64::try_from(original.len()).expect("output size");
+        let mut substituted = original.clone();
+        substituted[0] ^= 0xff;
+        {
+            let path = where_path.join("output.bin");
+            let mut file = OpenOptions::new()
+                .write(true)
+                .truncate(true)
+                .open(&path)
+                .expect("rewrite output");
+            file.write_all(&substituted).expect("write substituted");
+            file.sync_all().expect("sync substituted");
+        }
+        unix_fs::chown(
+            where_path.join("output.bin"),
+            Some(worker.uid()),
+            Some(worker.gid()),
+        )
+        .expect("restore worker owner after substitution");
+
+        let copies = RootCopyStore::open(&journal_root.join("copies"), 0).expect("copies");
+        let mut output =
+            OutputBroker::new(PathBuf::from("/run/storecore_media/jobs"), worker, copies);
+        let mut daemon = BrokerDaemon::new(
+            store,
+            ZbusSystemd::connect_system().expect("daemon bus"),
+            runtime,
+            PathBuf::from("/run/storecore_media/jobs"),
+            worker,
+        );
+        let mut adapter = pid1_adapter();
+        let claim = BrokerRequest::create(
+            BrokerOperation::ClaimOutput,
+            job_bytes,
+            terminal.revision(),
+            digest,
+            size,
+        )
+        .expect("claim");
+        let response =
+            LiveEffect::new(&mut daemon, &mut adapter, &mut output, backend, boot_id, 50)
+                .claim(claim);
+        assert_eq!(response.result(), BrokerResult::Rejected);
+        let record = daemon.store().record(job_id).expect("quarantined");
+        assert_eq!(record.state(), JobState::Quarantined);
+        assert_eq!(
+            daemon.store().admission_status(),
+            AdmissionStatus::Blocked(AdmissionBlock::ReconciliationMismatch)
+        );
+        assert!(matches!(
+            systemd.stop(UnitKind::Mount, &spec).expect("stop mount"),
+            UnitState::Inactive | UnitState::Failed
+        ));
+        drop(daemon);
+        let _ = fs::remove_dir_all(&journal_root);
+    }
+
+    #[test]
+    #[ignore = "requires root, systemd PID 1, approved Java/jar, and the system bus"]
     fn pid1_stop_kills_extra_cgroup_process() {
         assert_eq!(
             fs::read_to_string("/proc/1/comm")
@@ -5050,6 +5397,67 @@ mod tests {
                 .expect("advance");
         }
         record
+    }
+
+    fn pid1_terminal_job(
+        store: &mut BrokerStore,
+        principal: Principal,
+        job: [u8; 16],
+        boot: [u8; 16],
+    ) -> JobRecord {
+        let running = pid1_running_job(store, principal, job, boot);
+        let mut record = running;
+        for (offset, next) in [JobState::Terminating, JobState::Terminal]
+            .into_iter()
+            .enumerate()
+        {
+            record = store
+                .transition(
+                    record.job_id(),
+                    record.revision(),
+                    principal,
+                    record.boot_id(),
+                    next,
+                    10 + offset as u64,
+                )
+                .expect("advance terminal");
+        }
+        record
+    }
+
+    const ATTESTATION_PROPERTY_NAMES: &[&str] = &[
+        "User",
+        "Group",
+        "NoNewPrivileges",
+        "PrivateNetwork",
+        "PrivateTmp",
+        "PrivateDevices",
+        "RestrictAddressFamilies",
+        "KillMode",
+        "MemoryMax",
+        "MemorySwapMax",
+        "TasksMax",
+        "CPUQuotaPerSecUSec",
+        "LimitNOFILE",
+        "LimitNPROC",
+        "LimitCORE",
+        "LimitFSIZE",
+        "LimitCPU",
+        "LimitAS",
+        "LimitDATA",
+        "LimitSTACK",
+        "DynamicUser",
+        "ControlGroup",
+    ];
+
+    fn systemctl_attestation_value(name: &str, property: &str) -> String {
+        let raw = systemctl_property(name, property);
+        if property.starts_with("Limit")
+            && let Some((soft, _)) = raw.split_once(':')
+        {
+            return soft.to_owned();
+        }
+        raw
     }
 
     fn pid1_adapter() -> ProductionAdapter<ZbusSystemd> {
