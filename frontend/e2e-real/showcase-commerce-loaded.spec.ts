@@ -197,7 +197,7 @@ test('real SKU quote follows the buyer from the minimum card to the created orde
   await tile.getByRole('link',{name:result.name,exact:true}).last().click();
   const detail = (await (await detailRead).json()).data;
   const chosen = detail.variants.find((v:{sku:string})=>v.sku===second);
-  await page.getByLabel('Variante',{exact:true}).selectOption(String(chosen.id));
+  await page.getByRole('combobox',{name:'Variante',exact:true}).selectOption(String(chosen.id));
   await expect(page.locator('.sc-price--hero')).toContainText(money(chosen.price.price.effective));
   await page.getByLabel('Cantidad',{exact:true}).fill('2');
   const change = read('/api/v1/customer/cart/items','PUT');

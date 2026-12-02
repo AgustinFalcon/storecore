@@ -138,7 +138,9 @@ for (const width of [320,390,768,1440]) {
         const range = document.createRange();
         range.setStart(text,start);
         range.setEnd(text,start + '999.999.999.999,99'.length);
-        return range.getClientRects().length === 1;
+        const rects = range.getClientRects();
+        const bounds = node.getBoundingClientRect();
+        return rects.length === 1 && rects[0].left >= bounds.left - 1 && rects[0].right <= bounds.right + 1;
       })).toBe(true);
       await page.screenshot({path:info.outputPath((url==='/cart'?'cart':'order') + '-' + width + '.png'),fullPage:true});
       const axe = await new AxeBuilder({page}).analyze();
