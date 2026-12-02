@@ -1,0 +1,33 @@
+# Implementación local — despacho por orden
+
+Base documental y de código: `f170456672d226c29d7d28dd721ccb480966500f`. Este corte sólo cambia frontend y tests; no cambia Spring, PostgreSQL, CUSTOMER ni transportista. No se declara homologación ni integración externa.
+
+## RED ejecutado sobre la base
+
+Se extrajo `f170456` a un checkout temporal separado del candidato. Las aserciones nuevas se ejecutaron allí antes de atribuirles GREEN al candidato:
+
+- `npx vitest run --globals src/app/features/admin/fulfillment-red.spec.ts`: 1 test, 1 fallo esperado. Tras admitir A y B y completar A, las llamadas reales al use case fueron `['A']`; la aserción exigía `['A','B']`.
+- `npx playwright test e2e/fulfillment-red.spec.ts --grep 320px`: 1 test, 1 fallo esperado. El textbox de A no se encontró por el nombre accesible «Tracking de la orden 101».
+- `npx playwright test e2e/fulfillment-red.spec.ts`: el caso específico A/B falló porque el botón «Enviar» de B desapareció con la respuesta de A retenida. Los tres casos de tracking también fallaron. El servicio de Playwright se cerró al salir.
+
+Estas pruebas RED viven sólo en el checkout temporal para no introducir tests que deben fallar en el candidato.
+
+## GREEN del candidato
+
+- `npx vitest run --globals src/app/features/admin/fulfillment.store.spec.ts src/app/features/admin/fulfillment-operation.spec.ts src/app/core/auth/user-csrf-recovery.spec.ts`: 11/11. Incluye FIFO A/B, slot ship/RMA, guard directo, Unknown/inelegible, respuesta perdida, GET fallido y relectura, reloj virtual 30/15 s, página obsoleta, cambio de generación USER y recuperación manual de CSRF.
+- `npm run verify`: arquitectura, smoke, lint, 261/261 suites Angular con 1866/1866 pruebas y build. El build reporta la advertencia ya existente del presupuesto inicial (780,74 kB frente a 700 kB); terminó con código 0.
+- `npm run test:a11y -- e2e/fulfillment-row-dispatch.spec.ts`: 3/3 en Chromium a 320, 390 y 1440 px. Comprueba nombre accesible, foco en estado no interactivo mientras el botón sigue deshabilitado, Enter repetido, cola B, payload y conteo por orden, ausencia de desborde de página y axe sin violaciones graves/críticas. Capturas de cola y resultado: `frontend/test-results/fulfillment-row-dispatch-*/{queued,completed}-*.png` (artefactos locales ignorados por Git).
+- `npm run check:ua-real`: sintaxis, TypeScript, provider fixture y descubrimiento de tests, código 0.
+- `npm run test:ua-real -- --fulfillment-row-only`: 2/2 contra Chromium, Spring y PostgreSQL 16 reales. Dos órdenes elegibles, misma sesión USER: respuesta de A retenida tras commit y respuesta de A perdida tras commit. B sale de la cola una vez, con CSRF vigente; ambos GET finales confirman `Preparing` y el conteo durable es un evento por orden. No se expusieron cookies ni tokens.
+
+La última corrida completa `npm run test:ua-real` terminó 32/33. Falló el primer caso E01 por timeout mientras Angular mostraba un overlay transitorio `TS2339 transportError$` debido a una edición del agente durante el arranque del servidor; los dos casos nuevos y los otros 30 pasaron. Se requiere una corrida limpia completa sin ediciones para afirmar 33/33. Al intentar esa corrida, Docker Desktop respondió «manually paused»; no se reinició el servicio global. El contenedor descartable anterior fue eliminado. El gate completo y TASK-004/005/006/007 siguen pendientes hasta tener la evidencia final y las revisiones independientes.
+
+## Correspondencia con el contrato
+
+- US-1 / DD-1, DD-4: label único de tracking, transiciones cerradas y mapper existente; la pantalla no usa strings wire.
+- US-2 / DD-2, DD-6: slots por orderId, command con payload congelado, una cola FIFO USER y CSRF instalado antes de suscribir el siguiente POST.
+- US-3 / DD-3, DD-5: POST ambiguo nunca se reenvía automáticamente; GET de detalle autoritativo, plazos locales y relectura explícita.
+- US-4 / DD-4: estado textual por fila, foco no interactivo, table scroll y verificación 320/390/1440.
+- US-5 / DD-1, DD-3: guard de elegibilidad al admitir, generación de consulta y revisión de mutación, aislamiento USER y descarte de respuesta vieja.
+
+El GET de orden no se interpreta como renovación CSRF. La renovación usa un observable único de `UserCsrfRecovery`, compartido con el interceptor, con plazo propio de 15 s. Una falla deja B en cola y expone reanudación manual sin repetir A.

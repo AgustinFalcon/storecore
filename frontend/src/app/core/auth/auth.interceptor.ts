@@ -8,6 +8,7 @@ import { CustomerSession } from './customer-session';
 import { UserSession } from './user-session';
 import { AccessContext } from '../../domain/access/access-context';
 import { AccessMutationFence } from './access-mutation-fence';
+import { UserCsrfRecovery } from './user-csrf-recovery';
 
 function isMutation(method: string): boolean {
   return method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE';
@@ -55,6 +56,7 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
   const user = inject(UserSession);
   const backend = inject(HttpBackend);
   const fence = inject(AccessMutationFence);
+  const userRecovery = inject(UserCsrfRecovery);
   const path = requestPath(req.url);
   // Recovery is public and uses its own origin/token boundary, never session CSRF.
   if (/\/(?:customer|internal)\/auth\/recovery\/(?:requests|inspect|complete)$/.test(path)) {
@@ -129,7 +131,7 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
             refreshCsrf(backend, `${environment.apiBaseUrl}/customer/auth/csrf`, AccessContext.Customer, fence, (token) => customer.setCsrf(token));
           } else if (context === AccessContext.User) {
             user.setCsrf('');
-            refreshCsrf(backend, `${environment.apiBaseUrl}/internal/auth/csrf`, AccessContext.User, fence, (token) => user.setCsrf(token));
+            userRecovery.recover().subscribe({ error: () => undefined });
           }
         }
       }

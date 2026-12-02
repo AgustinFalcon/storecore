@@ -22,9 +22,19 @@ const rmaAdminEmail = 'cfe-rma-admin@example.test';
 const malformedStateAdminEmail = 'cfe-malformed-admin@example.test';
 const pickupAdminEmail = 'cfe-pickup-admin@example.test';
 
+function fulfillmentUser(): string {
+  const email = `cfe-row-${randomUUID()}@example.test`;
+  database(`INSERT INTO users(email,password_hash,first_name,last_name)
+    SELECT '${email}',password_hash,'CFE','Row' FROM users WHERE email='cfe-user-admin@example.test';
+    INSERT INTO user_roles(user_id,role_id) SELECT u.id,r.id FROM users u CROSS JOIN roles r
+    WHERE u.email='${email}' AND r.code='ADMIN';`);
+  return email;
+}
+
 interface CheckoutFixtureOptions {
   readonly userEmail?: string;
   readonly mode?: DeliveryMode;
+  readonly keepUserSession?: boolean;
 }
 
 async function mutate(page: Page, realm: RealmFixture, path: string, data: unknown, method: 'POST' | 'PUT' = 'POST'): Promise<APIResponse> {
@@ -36,7 +46,7 @@ async function mutate(page: Page, realm: RealmFixture, path: string, data: unkno
 async function checkout(page: Page, options: CheckoutFixtureOptions = {}): Promise<string> {
   const userEmail = options.userEmail ?? cfeAdminEmail;
   const mode = options.mode ?? DeliveryMode.LocalDelivery;
-  await apiLogin(page, userEmail);
+  if (!options.keepUserSession) await apiLogin(page, userEmail);
   for (const module of Object.values(FixtureModule)) {
     database(`SELECT capability_session_change_configuration(u.id,s.id,'${module}',m.config_version,'${FixtureCapabilityState.Active}',m.config,'${randomUUID()}'::uuid,'CFE browser fixture')
       FROM users u JOIN identity_sessions s ON s.user_id=u.id AND s.subject_kind='USER' AND s.revoked_at IS NULL
@@ -68,6 +78,7 @@ async function checkout(page: Page, options: CheckoutFixtureOptions = {}): Promi
   expect(delivery?.known).toBe(true);
   if (!delivery || delivery.cost === null) throw new Error(`Missing real delivery quote for ${mode.wire}`);
   if (mode === DeliveryMode.LocalDelivery) expect(delivery.cost).toBeGreaterThan(0);
+  if (options.keepUserSession) await page.evaluate(() => localStorage.removeItem('storecore.active-context'));
   await chooseExisting(page, RealmFixture.Customer);
   await page.goto('/checkout');
   const selectedMode = page.getByRole('radio', { name: new RegExp(delivery.label) });
@@ -323,6 +334,86 @@ test('CFE E06/E08: committed response loss recovers by authoritative GET and ses
   await assertRealm(page, RealmFixture.Customer);
   await page.reload();
   await expect(page).not.toHaveURL(/\/user\/orders$/);
+});
+
+test('fulfillment FIFO: two real orders use one USER session and fresh CSRF after A commits', async ({ page }) => {
+  test.setTimeout(180_000);
+  const userEmail = fulfillmentUser();
+  const a = await checkout(page, { userEmail });
+  const b = await checkout(page, { userEmail, keepUserSession: true });
+  await paid(page, a);
+  await paid(page, b);
+  let releaseA!: () => void;
+  const holdA = new Promise<void>((resolve) => { releaseA = resolve; });
+  const postOrder: string[] = [];
+  const responses: number[] = [];
+  for (const id of [a, b]) {
+    await page.route(`**/api/v1/user/orders/${id}/shipments`, async (route) => {
+      if (route.request().method() !== 'POST') { await route.continue(); return; }
+      postOrder.push(id);
+      const committed = await route.fetch();
+      responses.push(committed.status());
+      if (id === a) await holdA;
+      await route.fulfill({ response: committed });
+    });
+  }
+  await page.goto('/user/orders');
+  const rowA = page.getByRole('row').filter({ has: page.getByRole('link', { name: a, exact: true }) });
+  const rowB = page.getByRole('row').filter({ has: page.getByRole('link', { name: b, exact: true }) });
+  await expect(rowA).toBeVisible();
+  await expect(rowB).toBeVisible();
+  await rowA.getByRole('button', { name: ShipmentTransition.Packed.label, exact: true }).click();
+  await expect.poll(() => responses.length).toBe(1);
+  await rowB.getByRole('button', { name: ShipmentTransition.Packed.label, exact: true }).click();
+  await expect(rowB).toContainText('En cola');
+  expect(postOrder).toEqual([a]);
+  releaseA();
+  await expect.poll(() => responses.length).toBe(2);
+  expect(postOrder).toEqual([a, b]);
+  expect(responses).toEqual([200, 200]);
+  await expect.poll(async () => (await read(page, a)).shipmentStatus).toBe(ShipmentStatus.Preparing);
+  await expect.poll(async () => (await read(page, b)).shipmentStatus).toBe(ShipmentStatus.Preparing);
+  expect(eventCount(a)).toBe(1);
+  expect(eventCount(b)).toBe(1);
+});
+
+test('fulfillment FIFO: lost committed A response recovers CSRF and sends B once', async ({ page }) => {
+  test.setTimeout(180_000);
+  const userEmail = fulfillmentUser();
+  const a = await checkout(page, { userEmail });
+  const b = await checkout(page, { userEmail, keepUserSession: true });
+  await paid(page, a);
+  await paid(page, b);
+  const postOrder: string[] = [];
+  let csrfProbes = 0;
+  await page.route('**/api/v1/internal/auth/csrf', async (route) => {
+    ++csrfProbes;
+    await route.continue();
+  });
+  await page.route(`**/api/v1/user/orders/${a}/shipments`, async (route) => {
+    postOrder.push(a);
+    const committed = await route.fetch();
+    expect(committed.status()).toBe(200);
+    await route.abort('failed');
+  }, { times: 1 });
+  await page.route(`**/api/v1/user/orders/${b}/shipments`, async (route) => {
+    postOrder.push(b);
+    await route.continue();
+  });
+  await page.goto('/user/orders');
+  const rowA = page.getByRole('row').filter({ has: page.getByRole('link', { name: a, exact: true }) });
+  const rowB = page.getByRole('row').filter({ has: page.getByRole('link', { name: b, exact: true }) });
+  await expect(rowA).toBeVisible();
+  await expect(rowB).toBeVisible();
+  await rowA.getByRole('button', { name: ShipmentTransition.Packed.label, exact: true }).click();
+  await rowB.getByRole('button', { name: ShipmentTransition.Packed.label, exact: true }).click();
+  await expect.poll(() => postOrder.length).toBe(2);
+  expect(postOrder).toEqual([a, b]);
+  expect(csrfProbes).toBeGreaterThanOrEqual(1);
+  await expect.poll(async () => (await read(page, a)).shipmentStatus).toBe(ShipmentStatus.Preparing);
+  await expect.poll(async () => (await read(page, b)).shipmentStatus).toBe(ShipmentStatus.Preparing);
+  expect(eventCount(a)).toBe(1);
+  expect(eventCount(b)).toBe(1);
 });
 
 test('CFE E02/E07 MockHttp only: malformed future states render Unknown safely without commands', async ({ page }) => {

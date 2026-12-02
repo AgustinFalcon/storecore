@@ -1,58 +1,190 @@
 import '@angular/compiler';
 import { createEnvironmentInjector, EnvironmentInjector, runInInjectionContext } from '@angular/core';
-import { firstValueFrom, of, Subject, throwError } from 'rxjs';
-import { mapAdminOrder } from '../../data/mappers/http-mappers';
-import { ShipmentStatus, ShipmentTransition } from '../../domain/order/commerce-states';
-import { allowedShipment } from '../../domain/order/fulfillment-transition';
+import { firstValueFrom, NEVER, Observable, of, Subject } from 'rxjs';
+import { AccessMutationFence } from '../../core/auth/access-mutation-fence';
+import { UserCsrfRecovery } from '../../core/auth/user-csrf-recovery';
+import { UserSession } from '../../core/auth/user-session';
+import { AccessContext } from '../../domain/access/access-context';
+import { DeliveryDecision } from '../../domain/cart/delivery';
+import { FulfillmentEligibility, OrderStatus, PaymentStatus, RmaStatus, RmaTransition, ShipmentStatus, ShipmentTransition } from '../../domain/order/commerce-states';
 import { AdminOrder } from '../../domain/order/order.entity';
+import { OrderFactState } from '../../domain/order/order-projection';
 import { AdvanceFulfillmentUseCase } from '../../domain/order/use-cases/advance-fulfillment.usecase';
+import { GetAdminOrderUseCase } from '../../domain/order/use-cases/get-admin-order.usecase';
 import { ListAdminOrdersUseCase } from '../../domain/order/use-cases/list-admin-orders.usecase';
+import { FulfillmentOperation } from './fulfillment-operation';
 import { FulfillmentStore } from './fulfillment.store';
 
-describe('FulfillmentStore authoritative reload', () => {
-  it('reloads after ambiguous transport failure and serializes in-flight mutations', async () => {
-    const injector = createEnvironmentInjector([], null as unknown as EnvironmentInjector);
-    const response = new Subject<AdminOrder>();
-    const authoritative = mapAdminOrder({ deliveryDecision:{state:'LEGACY_MISSING_BLOCK',value:null}, id: '1', orderStatus: 'PAID', paymentStatus: 'APPROVED', payment: { state: 'KNOWN', value: 'APPROVED', reason: null }, shipmentStatus: 'PREPARING', rmaStatus: 'NONE', fulfillmentEligibility: 'ELIGIBLE', shipmentAction: 'SHIPPED' });
-    const read = vi.fn(() => of({ items: [authoritative], page: 0, size: 25, total: 1, truncated: false }));
-    const send = vi.fn(() => response);
-    const store = runInInjectionContext(injector, () => new FulfillmentStore({ execute: read } as unknown as ListAdminOrdersUseCase, { ship: send } as unknown as AdvanceFulfillmentUseCase));
+const unavailable = { state: OrderFactState.Unavailable, value: null, reason: null };
+const approved = { state: OrderFactState.Known, value: PaymentStatus.Approved, reason: null };
+function order(id: string, shipmentStatus = ShipmentStatus.Pending): AdminOrder {
+  return { deliveryDecision: DeliveryDecision.fromWire({ state: 'LEGACY_MISSING_BLOCK', value: null }), orderNumber: null, createdAt: null, updatedAt: null,
+    currency: null, subtotal: null, shippingCost: null, buyerName: unavailable, buyerEmail: unavailable, delivery: unavailable,
+    payment: approved, timeline: unavailable, returnEligibility: { state: null } as unknown as AdminOrder['returnEligibility'],
+    id, orderStatus: OrderStatus.Paid, paymentStatus: PaymentStatus.Approved, shipmentStatus, tracking: null, total: 100, lines: [],
+    rmaStatus: RmaStatus.None, fulfillmentEligibility: FulfillmentEligibility.Eligible,
+    shipmentAction: shipmentStatus === ShipmentStatus.Pending ? ShipmentTransition.Packed : null,
+    rmaAction: shipmentStatus === ShipmentStatus.Delivered ? RmaTransition.Received : null };
+}
+function page(...items: AdminOrder[]) { return { items, page: 0, size: 25, total: items.length, truncated: false }; }
+
+function setup(overrides: {
+  send?: (id: string) => Observable<AdminOrder>;
+  read?: (id: string) => Observable<AdminOrder>;
+  list?: () => Observable<ReturnType<typeof page>>;
+  recover?: () => Observable<void>;
+} = {}) {
+  const injector = createEnvironmentInjector([], null as unknown as EnvironmentInjector);
+  const a = order('A'), b = order('B');
+  const send = vi.fn((id: string) => overrides.send?.(id) ?? of(a));
+  const read = vi.fn((id: string) => overrides.read?.(id) ?? of(id === 'A' ? a : b));
+  const list = vi.fn(() => overrides.list?.() ?? of(page(a, b)));
+  const recover = vi.fn(() => overrides.recover?.() ?? of(undefined));
+  const fence = new AccessMutationFence();
+  const session = { csrf: vi.fn(() => 'csrf-1') } as unknown as UserSession;
+  const store = runInInjectionContext(injector, () => new FulfillmentStore(
+    { execute: list } as unknown as ListAdminOrdersUseCase,
+    { execute: read } as unknown as GetAdminOrderUseCase,
+    { ship: send, rma: send } as unknown as AdvanceFulfillmentUseCase,
+    { recover } as unknown as UserCsrfRecovery, fence, session,
+  ));
+  store.load();
+  return { store, send, read, list, recover, fence, injector, a, b, close: () => { store.ngOnDestroy(); injector.destroy(); } };
+}
+
+describe('FulfillmentStore per-order dispatch', () => {
+  it('admits B while A is pending, sends FIFO, and never duplicates A', async () => {
+    const aResponse = new Subject<AdminOrder>();
+    const bResponse = new Subject<AdminOrder>();
+    const t = setup({ send: (id) => id === 'A' ? aResponse : bResponse });
     try {
-      const command = { orderId: '1', status: ShipmentTransition.Packed, tracking: null };
-      store.ship(command);
-      store.ship(command);
-      expect(send).toHaveBeenCalledTimes(1);
-      response.error(new Error('transport timeout'));
-      expect(read).toHaveBeenCalledTimes(1);
-      expect(await firstValueFrom(store.orders$)).toEqual([authoritative]);
-      expect(await firstValueFrom(store.loading$)).toBe(false);
-    } finally { store.ngOnDestroy(); injector.destroy(); }
+      t.store.ship({ orderId: 'A', status: ShipmentTransition.Packed, tracking: null });
+      t.store.ship({ orderId: 'B', status: ShipmentTransition.Packed, tracking: null });
+      t.store.ship({ orderId: 'A', status: ShipmentTransition.Packed, tracking: null });
+      expect(t.send).toHaveBeenCalledTimes(1);
+      expect((await firstValueFrom(t.store.operations$))['B']).toBe(FulfillmentOperation.Queued);
+      aResponse.next(t.a);
+      expect(t.send).toHaveBeenCalledTimes(2);
+      expect(t.send.mock.calls.map((call) => call[0])).toEqual(['A', 'B']);
+      bResponse.next(t.b);
+    } finally { t.close(); }
   });
-  it('invalidates an actionable prior snapshot until an authoritative GET succeeds', async () => {
-    const injector = createEnvironmentInjector([], null as unknown as EnvironmentInjector);
-    const stale = mapAdminOrder({ deliveryDecision:{state:'LEGACY_MISSING_BLOCK',value:null}, id: '1', orderStatus: 'PAID', paymentStatus: 'APPROVED', payment: { state: 'KNOWN', value: 'APPROVED', reason: null }, shipmentStatus: 'PENDING', rmaStatus: 'NONE', fulfillmentEligibility: 'ELIGIBLE', shipmentAction: 'PACKED' });
-    const authoritative = { ...stale, shipmentStatus: ShipmentStatus.Preparing, shipmentAction: ShipmentTransition.Shipped };
-    const failedReload = new Subject<unknown>();
-    const retryReload = new Subject<unknown>();
-    const read = vi.fn().mockReturnValueOnce(of({ items: [stale], page: 0, size: 25, total: 1, truncated: false })).mockReturnValueOnce(failedReload).mockReturnValueOnce(retryReload);
-    const store = runInInjectionContext(injector, () => new FulfillmentStore({ execute: read } as unknown as ListAdminOrdersUseCase, { ship: () => throwError(() => new Error('timeout')) } as unknown as AdvanceFulfillmentUseCase));
+
+  it('keeps A blocked after an ambiguous failure, reads authority and never retries POST', async () => {
+    const aResponse = new Subject<AdminOrder>();
+    const aRead = new Subject<AdminOrder>();
+    const retryRead = new Subject<AdminOrder>();
+    let reads = 0;
+    const t = setup({ send: () => aResponse, read: () => ++reads === 1 ? aRead : retryRead });
     try {
-      store.load();
-      expect(await firstValueFrom(store.orders$)).toEqual([stale]);
-      expect(allowedShipment(stale)).toBe(ShipmentTransition.Packed);
-      store.ship({ orderId: '1', status: ShipmentTransition.Packed, tracking: null });
-      expect(await firstValueFrom(store.loading$)).toBe(true);
-      expect(await firstValueFrom(store.orders$)).toEqual([]);
-      failedReload.error(new Error('offline'));
-      expect(await firstValueFrom(store.loading$)).toBe(false);
-      expect(await firstValueFrom(store.orders$)).toEqual([]);
-      store.load();
-      expect(await firstValueFrom(store.loading$)).toBe(true);
-      expect(await firstValueFrom(store.orders$)).toEqual([]);
-      retryReload.next({ items: [authoritative], page: 0, size: 25, total: 1, truncated: false });
-      expect(await firstValueFrom(store.orders$)).toEqual([authoritative]);
-      expect(allowedShipment(authoritative)).toBe(ShipmentTransition.Shipped);
-      expect(await firstValueFrom(store.loading$)).toBe(false);
-    } finally { store.ngOnDestroy(); injector.destroy(); }
+      t.store.ship({ orderId: 'A', status: ShipmentTransition.Packed, tracking: null });
+      aResponse.error(new Error('lost response'));
+      expect(t.read).toHaveBeenCalledTimes(1);
+      expect((await firstValueFrom(t.store.operations$))['A']).toBe(FulfillmentOperation.Reading);
+      t.store.ship({ orderId: 'A', status: ShipmentTransition.Packed, tracking: null });
+      expect(t.send).toHaveBeenCalledTimes(1);
+      aRead.error(new Error('offline'));
+      expect((await firstValueFrom(t.store.operations$))['A']).toBe(FulfillmentOperation.ReadFailed);
+      t.store.retryRead('A');
+      expect(t.read).toHaveBeenCalledTimes(2);
+      retryRead.next({ ...t.a, shipmentStatus: ShipmentStatus.Preparing, shipmentAction: ShipmentTransition.Shipped });
+      expect((await firstValueFrom(t.store.operations$))['A']).toBe(FulfillmentOperation.Available);
+      expect(t.send).toHaveBeenCalledTimes(1);
+    } finally { t.close(); }
+  });
+
+  it('rejects direct cross ship/RMA commands for one order', () => {
+    const response = new Subject<AdminOrder>();
+    const t = setup({ send: () => response });
+    try {
+      t.store.ship({ orderId: 'A', status: ShipmentTransition.Packed, tracking: null });
+      t.store.rma({ orderId: 'A', status: RmaTransition.Received });
+      expect(t.send).toHaveBeenCalledTimes(1);
+      t.store.ship({ orderId: 'B', status: ShipmentTransition.Delivered, tracking: null });
+      expect(t.send).toHaveBeenCalledTimes(1);
+    } finally { t.close(); }
+  });
+
+  it('purges queued work when USER generation changes', () => {
+    const t = setup({ send: () => NEVER });
+    try {
+      t.store.ship({ orderId: 'A', status: ShipmentTransition.Packed, tracking: null });
+      t.store.ship({ orderId: 'B', status: ShipmentTransition.Packed, tracking: null });
+      t.fence.advance(AccessContext.User);
+      expect((t.store as unknown as { get(): { orders: AdminOrder[] } }).get().orders).toEqual([]);
+      expect(t.send).toHaveBeenCalledTimes(1);
+    } finally { t.close(); }
+  });
+
+  it('blocks unknown and stale commands before transport', () => {
+    const t = setup();
+    try {
+      t.store.ship({ orderId: 'missing', status: ShipmentTransition.Packed, tracking: null });
+      t.store.ship({ orderId: 'A', status: ShipmentTransition.Delivered, tracking: null });
+      expect(t.send).not.toHaveBeenCalled();
+    } finally { t.close(); }
+  });
+
+  it('starts the POST deadline only when dequeued and limits reconciliation to 15 seconds', async () => {
+    vi.useFakeTimers();
+    let reads = 0;
+    const t = setup({ send: () => NEVER, read: () => { ++reads; return NEVER; } });
+    try {
+      t.store.ship({ orderId: 'A', status: ShipmentTransition.Packed, tracking: null });
+      t.store.ship({ orderId: 'B', status: ShipmentTransition.Packed, tracking: null });
+      expect(t.send).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(29_999);
+      expect(reads).toBe(0);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(reads).toBe(1);
+      expect((await firstValueFrom(t.store.operations$))['A']).toBe(FulfillmentOperation.Reading);
+      await vi.advanceTimersByTimeAsync(14_999);
+      expect((await firstValueFrom(t.store.operations$))['A']).toBe(FulfillmentOperation.Reading);
+      await vi.advanceTimersByTimeAsync(1);
+      expect((await firstValueFrom(t.store.operations$))['A']).toBe(FulfillmentOperation.ReadFailed);
+      expect(t.send.mock.calls.filter((call) => call[0] === 'A')).toHaveLength(1);
+      t.store.retryRead('A');
+      expect(reads).toBe(2);
+    } finally { t.close(); vi.useRealTimers(); }
+  });
+
+  it('discards an old page response and does not insert a reconciled order into another page', async () => {
+    const oldPage = new Subject<ReturnType<typeof page>>();
+    const currentPage = new Subject<ReturnType<typeof page>>();
+    const aResponse = new Subject<AdminOrder>();
+    let lists = 0;
+    const t = setup({ list: () => ++lists === 1 ? of(page(order('A'), order('B'))) : lists === 2 ? oldPage : currentPage,
+      send: () => aResponse });
+    try {
+      t.store.ship({ orderId: 'A', status: ShipmentTransition.Packed, tracking: null });
+      t.store.load();
+      aResponse.next({ ...t.a, shipmentStatus: ShipmentStatus.Preparing, shipmentAction: ShipmentTransition.Shipped });
+      oldPage.next(page(t.a, t.b));
+      currentPage.next(page(t.b));
+      expect((await firstValueFrom(t.store.orders$)).map((item) => item.id)).toEqual(['B']);
+      expect(t.list).toHaveBeenCalledTimes(3);
+    } finally { t.close(); }
+  });
+
+  it('holds B after a failed CSRF probe and resumes without replaying A', () => {
+    const aResponse = new Subject<AdminOrder>();
+    const bResponse = new Subject<AdminOrder>();
+    const failedProbe = new Subject<void>();
+    let probes = 0;
+    const t = setup({ send: (id) => id === 'A' ? aResponse : bResponse,
+      read: () => NEVER,
+      recover: () => ++probes === 1 ? failedProbe : of(undefined) });
+    try {
+      t.store.ship({ orderId: 'A', status: ShipmentTransition.Packed, tracking: null });
+      t.store.ship({ orderId: 'B', status: ShipmentTransition.Packed, tracking: null });
+      aResponse.error(new Error('lost response'));
+      expect(t.send).toHaveBeenCalledTimes(1);
+      failedProbe.error(new Error('offline'));
+      expect(t.send).toHaveBeenCalledTimes(1);
+      t.store.resume();
+      expect(probes).toBe(2);
+      expect(t.send.mock.calls.map((call) => call[0])).toEqual(['A', 'B']);
+      expect((t.store as unknown as { get(): { operations: Record<string, FulfillmentOperation> } }).get().operations['A']).toBe(FulfillmentOperation.Reading);
+    } finally { t.close(); }
   });
 });

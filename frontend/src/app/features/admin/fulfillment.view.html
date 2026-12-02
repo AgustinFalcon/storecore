@@ -12,6 +12,11 @@
     emptyText="No hay órdenes pendientes."
     (retry)="retry.emit()"
   />
+  @if (transportError) {
+    <p role="alert">{{ transportError }}</p>
+    <button type="button" class="sc-btn sc-btn--ghost" (click)="resumeTransport.emit()">Reanudar la sesión</button>
+  }
+  <h2 id="fulfillment-results-title" tabindex="-1">Resultados</h2>
   @if (orders.length) {
     <div class="sc-table-wrap" tabindex="0" role="region" aria-label="Preparación y envíos de la orden">
       <table class="sc-table">
@@ -28,28 +33,32 @@
         </thead>
         <tbody>
           @for (order of orders; track order.id) {
-            <tr>
+            <tr [attr.data-order-id]="order.id">
               <td><a [routerLink]="['/user/orders', order.id]">{{ order.id }}</a><p>{{ order.orderNumber ?? 'Número no disponible' }} · {{ order.createdAt ?? 'Fecha no disponible' }}</p><span class="sc-badge">{{ order.orderStatus.label }}</span></td>
               <td>{{ order.payment.value?.label ?? order.payment.state.label }}</td>
               <td>{{ order.currency ?? 'Moneda no disponible' }} {{ order.total }}</td>
               <td><span class="sc-badge sc-badge--warn">{{ order.shipmentStatus.label }}</span></td>
               <td>
                 @if (nextShip(order)?.requiresTracking) {
-                  <input [ngModel]="trackingOf(order.id)" (ngModelChange)="tracking[order.id] = $event" [name]="'tracking-' + order.id" />
+                  <label [for]="trackingId(order.id)">Tracking de la orden {{ order.id }}</label>
+                  <input [id]="trackingId(order.id)" [ngModel]="trackingOf(order.id)" (ngModelChange)="tracking[order.id] = $event" [name]="'tracking-' + order.id" [disabled]="!operation(order.id).maySend" [attr.aria-describedby]="operationErrors[order.id] ? errorId(order.id) : null" />
                 } @else if (order.deliveryDecision?.showsTracking) {
                   {{ order.tracking || 'No disponible' }}
                 }
               </td>
               <td><span class="sc-badge">{{ order.rmaStatus.label }}</span></td>
               <td class="sc-table__actions">
+                <span [id]="statusId(order.id)" tabindex="-1" role="status">Orden {{ order.id }}: {{ operation(order.id).label }}</span>
+                @if (operationErrors[order.id]) { <span [id]="errorId(order.id)">{{ operationErrors[order.id] }}</span> }
                 @if (nextShip(order); as next) {
-                  <button type="button" class="sc-btn sc-btn--primary" (click)="ship.emit({ orderId: order.id, status: next, tracking: next.requiresTracking ? tracking[order.id] || null : null })">
+                  <button type="button" class="sc-btn sc-btn--primary" [disabled]="!operation(order.id).maySend" [attr.aria-describedby]="statusId(order.id)" (click)="emitShip($event, order.id, next)">
                     {{ shipLabel(next) }}
                   </button>
                 }
                 @if (nextReturn(order); as next) {
-                  <button type="button" class="sc-btn sc-btn--ghost" (click)="rma.emit({ orderId: order.id, status: next })">{{ returnLabel(next) }}</button>
+                  <button type="button" class="sc-btn sc-btn--ghost" [disabled]="!operation(order.id).maySend" [attr.aria-describedby]="statusId(order.id)" (click)="emitRma($event, order.id, next)">{{ returnLabel(next) }}</button>
                 }
+                @if (operation(order.id).mayRead) { <button type="button" class="sc-btn sc-btn--ghost" (click)="emitRetry($event, order.id)">Volver a consultar</button> }
               </td>
             </tr>
           }

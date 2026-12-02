@@ -1,0 +1,83 @@
+import { expect, Page, test } from '@playwright/test';
+import AxeBuilder from '@axe-core/playwright';
+
+const envelope = (data: unknown) => ({ code: 200, data, message: null, errorCode: null, retryable: null, traceId: null });
+const unavailable = { state: 'UNAVAILABLE', value: null, reason: 'SOURCE_MISSING' };
+function order(id: string, shipmentStatus = 'PREPARING') {
+  return {
+    id, orderNumber: 'ORD-' + id, createdAt: '2026-11-08T10:00:00Z', updatedAt: '2026-11-08T11:00:00Z',
+    orderStatus: 'PAID', paymentStatus: 'APPROVED', shipmentStatus, tracking: null,
+    rmaStatus: 'NONE', fulfillmentEligibility: 'ELIGIBLE', shipmentAction: shipmentStatus === 'PREPARING' ? 'SHIPPED' : 'DELIVERED',
+    rmaAction: null, currency: 'ARS', subtotal: 90, shippingCost: 10, total: 100,
+    deliveryDecision: { state: 'LEGACY_MISSING_BLOCK', value: null },
+    lines: [], buyerName: unavailable, buyerEmail: unavailable,
+    payment: { state: 'KNOWN', value: 'APPROVED', reason: null }, delivery: unavailable, timeline: unavailable,
+    returnEligibility: 'ELIGIBLE',
+  };
+}
+
+async function fixture(page: Page) {
+  const orders = new Map([['101', order('101')], ['102', order('102')]]);
+  const writes: { id: string; status: string; tracking: string | null }[] = [];
+  let releaseA: (() => void) | undefined;
+  const heldA = new Promise<void>((resolve) => { releaseA = resolve; });
+  let csrf = 'csrf-1';
+  await page.route('**/api/v1/**', async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith('/internal/me')) return route.fulfill({ json: envelope({ id: 'operator-1', roles: ['OPERATOR'] }) });
+    if (path.endsWith('/internal/auth/csrf')) return route.fulfill({ json: envelope({}), headers: { 'X-CSRF-Token': csrf } });
+    if (path.endsWith('/catalog/categories')) return route.fulfill({ json: envelope([]) });
+    if (path.endsWith('/health')) return route.fulfill({ json: envelope({ status: 'UP' }) });
+    if (path === '/api/v1/user/orders') return route.fulfill({ json: envelope({ items: [...orders.values()], page: 0, size: 25, total: 2, truncated: false }) });
+    const match = /^\/api\/v1\/user\/orders\/(101|102)(?:\/(shipments))?$/.exec(path);
+    if (match && route.request().method() === 'GET') return route.fulfill({ json: envelope(orders.get(match[1])) });
+    if (match?.[2] && route.request().method() === 'POST') {
+      const data = route.request().postDataJSON() as { status: string; tracking: string | null };
+      writes.push({ id: match[1], status: data.status, tracking: data.tracking });
+      expect(route.request().headers()['x-csrf-token']).toBe(csrf);
+      const changed = { ...orders.get(match[1])!, shipmentStatus: 'SHIPPED', shipmentAction: 'DELIVERED', tracking: data.tracking };
+      orders.set(match[1], changed);
+      csrf = 'csrf-' + (writes.length + 1);
+      if (match[1] === '101') await heldA;
+      return route.fulfill({ json: envelope(changed), headers: { 'X-CSRF-Token': csrf } });
+    }
+    return route.fulfill({ status: path.endsWith('/me') ? 401 : 503, json: {} });
+  });
+  return { writes, releaseA: () => releaseA?.() };
+}
+
+for (const width of [320, 390, 1440]) {
+  test(`USER fulfillment keeps B queued and preserves focus at ${width}px`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width, height: 900 });
+    const f = await fixture(page);
+    await page.goto('/user/orders');
+    const a = page.locator('tr[data-order-id="101"]');
+    const b = page.locator('tr[data-order-id="102"]');
+    const aButton = a.getByRole('button', { name: 'Enviar' });
+    const bButton = b.getByRole('button', { name: 'Enviar' });
+    await a.getByRole('textbox', { name: 'Tracking de la orden 101' }).fill('TRACK-A');
+    await b.getByRole('textbox', { name: 'Tracking de la orden 102' }).fill('TRACK-B');
+    await aButton.focus();
+    await page.keyboard.down('Enter');
+    await page.keyboard.press('Enter');
+    await expect(aButton).toBeDisabled();
+    await expect(a.locator('[role="status"]')).toContainText('Enviando');
+    await expect.poll(() => page.evaluate(() => document.activeElement?.id)).toBe('fulfillment-status-101');
+    await page.keyboard.up('Enter');
+    await bButton.click();
+    await expect(b.locator('[role="status"]')).toContainText('En cola');
+    await page.screenshot({ path: testInfo.outputPath(`queued-${width}.png`), fullPage: true });
+    expect(f.writes).toEqual([{ id: '101', status: 'SHIPPED', tracking: 'TRACK-A' }]);
+    await expect.poll(() => page.evaluate(() => document.activeElement?.id)).toBe('fulfillment-status-102');
+    f.releaseA();
+    await expect.poll(() => f.writes.length).toBe(2);
+    await expect.poll(() => page.evaluate(() => document.activeElement?.id)).toBe('fulfillment-status-102');
+    expect(f.writes[1]).toEqual({ id: '102', status: 'SHIPPED', tracking: 'TRACK-B' });
+    await expect(a.getByText('Enviado')).toBeVisible();
+    await expect(b.getByText('Enviado')).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath(`completed-${width}.png`), fullPage: true });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    const result = await new AxeBuilder({ page }).analyze();
+    expect(result.violations.filter((item) => item.impact === 'serious' || item.impact === 'critical')).toEqual([]);
+  });
+}

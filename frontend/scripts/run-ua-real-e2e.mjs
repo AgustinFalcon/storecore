@@ -18,6 +18,7 @@ const origin = 'https://localhost:4301';
 const children = new Set();
 const logs = [];
 const showcaseCommerce = process.argv.includes('--showcase-commerce');
+const fulfillmentRowOnly = process.argv.includes('--fulfillment-row-only');
 process.env = databaseEnvironment();
 const scratch = mkdtempSync(join(tmpdir(), 'storecore-ua-e2e-'));
 mkdirSync(results, { recursive: true });
@@ -183,7 +184,8 @@ async function run() {
   await ready(angular, `${origin}/login`, true);
   const playwrightArguments = [join(frontend, 'node_modules/@playwright/test/cli.js'), 'test', '--config', 'playwright.ua-real.config.ts'];
   playwrightArguments.push(...(showcaseCommerce ? ['showcase-commerce-loaded.spec.ts']
-    : ['commerce-fulfillment.spec.ts', 'customer-loyalty.spec.ts', 'stock-adjustment.spec.ts', 'unified-access.spec.ts']));
+    : fulfillmentRowOnly ? ['commerce-fulfillment.spec.ts', '--grep', 'fulfillment FIFO']
+      : ['commerce-fulfillment.spec.ts', 'customer-loyalty.spec.ts', 'stock-adjustment.spec.ts', 'unified-access.spec.ts']));
   const playwright = spawn(process.execPath, playwrightArguments, { cwd: frontend, env: { ...process.env,
     STORECORE_SHOWCASE_COMMERCE_RECEIPT: join(results, 'showcase-commerce-receipt.json') }, detached: process.platform !== 'win32', stdio: 'inherit' });
   children.add(playwright);
