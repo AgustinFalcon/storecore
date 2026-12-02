@@ -13,6 +13,23 @@ import { CheckoutAttemptState } from '../../domain/cart/checkout-attempt-state';
 import { AddressReadState } from '../../domain/customer/address-read-state';
 const channels = { loyaltySelection: CheckoutLoyaltySelection.None, deliveryQuote:DeliveryQuote.fromWire({mode:'LOCAL_DELIVERY',label:'Entrega local',cost:0,currency:'ARS',minDays:1,maxDays:2,requiresAddress:true,configurationVersion:2,destination:null,instructions:null}), attemptCommand:{loyaltyReservation:CheckoutLoyaltySelection.None,cartRevision:'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',addressRevision:'2026-11-14T00:00:00Z',idempotencyKey:'attempt',currency:CartCurrency.Ars,addressId:'address-1',deliveryMode:DeliveryMode.LocalDelivery,deliveryConfigurationVersion:2},attemptAddress:null, addressReadState: AddressReadState.Ready, addressErrorMessage: '', checkoutAttemptState: CheckoutAttemptState.Idle, checkoutErrorMessage: '' };
 describe('Real checkout commercial summary',()=>{
+ it('distinguishes same-name variants by their complete SKU in each payable line', () => {
+  TestBed.configureTestingModule({ imports: [CheckoutPageViewComponent], providers: [provideRouter([])] });
+  const fixture = TestBed.createComponent(CheckoutPageViewComponent);
+  const cart = mapCart({ revision: 'a'.repeat(64), currency: CartCurrency.Ars.wire, lines: [
+   { sku: 'DRILL-18V-KIT-RED', name: 'Taladro 18 V', quantity: 1, effectiveUnitPrice: 1200.25, originalUnitPrice: 1200.25, discountAmount: 0 },
+   { sku: 'DRILL-18V-KIT-BLU', name: 'Taladro 18 V', quantity: 2, effectiveUnitPrice: 950.5, originalUnitPrice: 950.5, discountAmount: 0 },
+  ] });
+  fixture.componentRef.setInput('state', { ...channels, attemptCommand: null, loading: false, errorMessage: '', cart,
+   addresses: [], addressId: '', idempotencyKey: 'test', receipt: null, failureKind: CartFailureKind.None } satisfies CartState);
+  fixture.componentRef.setInput('access', CustomerCartAccess.Ready); fixture.detectChanges();
+  const items = (fixture.nativeElement as HTMLElement).querySelectorAll('aside .sc-summary__lines li');
+  expect(items).toHaveLength(2);
+  expect(items[0].textContent).toContain('SKU DRILL-18V-KIT-RED');
+  expect(items[1].textContent).toContain('SKU DRILL-18V-KIT-BLU');
+  expect(items[0].textContent).toContain('1.200,25');
+  expect(items[1].textContent).toContain('1.901');
+ });
  it('renders the closed unknown selection label and prevents payment', () => {
   TestBed.configureTestingModule({ imports: [CheckoutPageViewComponent], providers: [provideRouter([])] });
   const fixture=TestBed.createComponent(CheckoutPageViewComponent);
@@ -64,13 +81,15 @@ describe('Real checkout commercial summary',()=>{
   const state: CartState = {
    ...channels, attemptLines: [originalLine], attemptAddress: originalAddress,
    checkoutAttemptState: CheckoutAttemptState.Retryable, loading: false, errorMessage: '',
-   cart: { revision: 'b'.repeat(64), currency: CartCurrency.Ars, deliveryOptions: [channels.deliveryQuote], lines: [{ ...originalLine, name: 'Producto actualizado', effectiveUnitPrice: 900, originalUnitPrice: 900 }] },
+   cart: { revision: 'b'.repeat(64), currency: CartCurrency.Ars, deliveryOptions: [channels.deliveryQuote], lines: [{ ...originalLine, sku: 'NEW', name: 'Producto actualizado', quantity: 3, effectiveUnitPrice: 900, originalUnitPrice: 900 }] },
    addresses: [{ ...originalAddress, street: 'Calle actualizada' }], addressId: originalAddress.id,
    idempotencyKey: 'attempt', receipt: null, failureKind: CartFailureKind.None,
   };
   fixture.componentRef.setInput('state', state); fixture.componentRef.setInput('access', CustomerCartAccess.Ready); fixture.detectChanges();
   const summary = fixture.nativeElement.querySelector('aside') as HTMLElement;
   expect(summary.textContent).toContain('Producto confirmado');
+  expect(summary.textContent).toContain('SKU A');
+  expect(summary.textContent).not.toContain('SKU NEW');
   expect(summary.textContent).toContain('Calle confirmada');
   expect(summary.textContent).not.toContain('Producto actualizado');
   expect(summary.textContent).not.toContain('Calle actualizada');

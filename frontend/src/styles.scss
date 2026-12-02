@@ -1053,9 +1053,24 @@ sc-generic-variant-selector {
 }
 
 .sc-summary__lines li {
-  display: flex;
-  justify-content: space-between;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--sc-space-3);
+}
+
+.sc-summary__product {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.sc-summary__product small {
+  display: block;
+}
+
+.sc-summary__amount {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  text-align: right;
 }
 
 .sc-result__card {
