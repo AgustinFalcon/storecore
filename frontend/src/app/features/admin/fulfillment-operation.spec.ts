@@ -9,6 +9,9 @@ describe('FulfillmentOperation', () => {
     }
     expect(FulfillmentOperation.ReadFailed.mayRead).toBe(true);
     expect(FulfillmentOperation.Reading.mayRead).toBe(false);
+    expect(FulfillmentOperation.NotApplied.label).toBe('Sin aplicar; podés volver a intentar');
+    expect(FulfillmentOperation.NotApplied.maySend).toBe(true);
+    expect(FulfillmentOperation.Applied.maySend).toBe(true);
   });
   it('acquires the same order slot for shipment and RMA in either order', () => {
     for (const first of ['shipment', 'rma']) {

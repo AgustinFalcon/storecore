@@ -38,7 +38,7 @@
               <td>{{ order.payment.value?.label ?? order.payment.state.label }}</td>
               <td>{{ order.currency ?? 'Moneda no disponible' }} {{ order.total }}</td>
               <td><span class="sc-badge sc-badge--warn">{{ order.shipmentStatus.label }}</span></td>
-              <td>
+              <td class="sc-fulfillment__tracking">
                 @if (nextShip(order)?.requiresTracking) {
                   <label [for]="trackingId(order.id)">Tracking de la orden {{ order.id }}</label>
                   <input [id]="trackingId(order.id)" [ngModel]="trackingOf(order.id)" (ngModelChange)="trackingChange.emit({ orderId: order.id, value: $event })" [name]="'tracking-' + order.id" [disabled]="!operation(order.id).maySend" [attr.aria-describedby]="operationErrors[order.id] ? errorId(order.id) : null" />
@@ -47,18 +47,20 @@
                 }
               </td>
               <td><span class="sc-badge">{{ order.rmaStatus.label }}</span></td>
-              <td class="sc-table__actions">
-                <span [id]="statusId(order.id)" tabindex="-1" role="status">Orden {{ order.id }}: {{ operation(order.id).label }}</span>
-                @if (operationErrors[order.id]) { <span [id]="errorId(order.id)">{{ operationErrors[order.id] }}</span> }
-                @if (nextShip(order); as next) {
-                  <button type="button" class="sc-btn sc-btn--primary" [disabled]="!operation(order.id).maySend" [attr.aria-describedby]="statusId(order.id)" (click)="emitShip($event, order.id, next)">
-                    {{ shipLabel(next) }}
-                  </button>
-                }
-                @if (nextReturn(order); as next) {
-                  <button type="button" class="sc-btn sc-btn--ghost" [disabled]="!operation(order.id).maySend" [attr.aria-describedby]="statusId(order.id)" (click)="emitRma($event, order.id, next)">{{ returnLabel(next) }}</button>
-                }
-                @if (operation(order.id).mayRead) { <button type="button" class="sc-btn sc-btn--ghost" [attr.aria-describedby]="statusId(order.id) + ' ' + errorId(order.id)" (click)="emitRetry($event, order.id)">Volver a consultar</button> }
+              <td>
+                <div class="sc-table__actions">
+                  <span [id]="statusId(order.id)" tabindex="-1" role="status">Orden {{ order.id }}: {{ operation(order.id).label }}</span>
+                  @if (operationErrors[order.id]) { <span [id]="errorId(order.id)">{{ operationErrors[order.id] }}</span> }
+                  @if (nextShip(order); as next) {
+                    <button type="button" class="sc-btn sc-btn--primary" [disabled]="!operation(order.id).maySend" [attr.aria-describedby]="statusId(order.id)" (click)="emitShip($event, order.id, next)">
+                      {{ shipLabel(next) }}
+                    </button>
+                  }
+                  @if (nextReturn(order); as next) {
+                    <button type="button" class="sc-btn sc-btn--ghost" [disabled]="!operation(order.id).maySend" [attr.aria-describedby]="statusId(order.id)" (click)="emitRma($event, order.id, next)">{{ returnLabel(next) }}</button>
+                  }
+                  @if (operation(order.id).mayRead) { <button type="button" class="sc-btn sc-btn--ghost" [attr.aria-describedby]="statusId(order.id) + ' ' + errorId(order.id)" (click)="emitRetry($event, order.id)">Volver a consultar</button> }
+                </div>
               </td>
             </tr>
           }

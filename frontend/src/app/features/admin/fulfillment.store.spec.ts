@@ -89,7 +89,7 @@ describe('FulfillmentStore per-order dispatch', () => {
       t.store.retryRead('A');
       expect(t.read).toHaveBeenCalledTimes(2);
       retryRead.next({ ...t.a, shipmentStatus: ShipmentStatus.Preparing, shipmentAction: ShipmentTransition.Shipped });
-      expect((await firstValueFrom(t.store.operations$))['A']).toBe(FulfillmentOperation.Available);
+      expect((await firstValueFrom(t.store.operations$))['A']).toBe(FulfillmentOperation.Applied);
       expect(t.send).toHaveBeenCalledTimes(1);
     } finally { t.close(); }
   });
@@ -216,7 +216,7 @@ describe('FulfillmentStore per-order dispatch', () => {
       t.store.setTracking({ orderId: 'A', value: 'TRACK-A' });
       t.store.ship({ orderId: 'A', status: ShipmentTransition.Shipped, tracking: 'TRACK-A' });
       expect((await firstValueFrom(t.store.drafts$))['A']).toBe('TRACK-A');
-      expect((await firstValueFrom(t.store.operations$))['A']).toBe(FulfillmentOperation.Available);
+      expect((await firstValueFrom(t.store.operations$))['A']).toBe(FulfillmentOperation.NotApplied);
     } finally { t.close(); }
   });
 
@@ -229,5 +229,55 @@ describe('FulfillmentStore per-order dispatch', () => {
       t.fence.advance(AccessContext.User);
       expect(await firstValueFrom(t.store.drafts$)).toEqual({});
     } finally { t.close(); }
+  });
+
+  it('removes stale rows on an operator page change, including a failed read, without releasing A', async () => {
+    const pageRead = new Subject<ReturnType<typeof page>>();
+    const aResponse = new Subject<AdminOrder>();
+    const bResponse = new Subject<AdminOrder>();
+    let lists = 0;
+    const t = setup({ list: () => ++lists === 1 ? of(page(order('A'), order('B'))) : pageRead,
+      send: (id) => id === 'A' ? aResponse : bResponse });
+    try {
+      t.store.ship({ orderId: 'A', status: ShipmentTransition.Packed, tracking: null });
+      t.store.changeQuery({ ...firstOrderPage, page: 1 });
+      expect(await firstValueFrom(t.store.orders$)).toEqual([]);
+      t.store.ship({ orderId: 'B', status: ShipmentTransition.Packed, tracking: null });
+      pageRead.error(new Error('offline'));
+      t.store.ship({ orderId: 'B', status: ShipmentTransition.Packed, tracking: null });
+      aResponse.next({ ...t.a, shipmentStatus: ShipmentStatus.Preparing, shipmentAction: ShipmentTransition.Shipped });
+      expect(t.send.mock.calls.map(([id]) => id)).toEqual(['A']);
+      expect(await firstValueFrom(t.store.orders$)).toEqual([]);
+    } finally { t.close(); }
+  });
+
+  it('keeps current-page rows mounted during a background refresh', async () => {
+    const background = new Subject<ReturnType<typeof page>>();
+    let lists = 0;
+    const t = setup({ list: () => ++lists === 1 ? of(page(order('A'), order('B'))) : background });
+    try {
+      t.store.load();
+      expect((await firstValueFrom(t.store.orders$)).map((item) => item.id)).toEqual(['A', 'B']);
+      background.next(page(t.b));
+      expect((await firstValueFrom(t.store.orders$)).map((item) => item.id)).toEqual(['B']);
+    } finally { t.close(); }
+  });
+
+  it('shows an explicit unapplied outcome after a fast authoritative GET for shipment and RMA', async () => {
+    for (const [snapshot, sendCommand] of [
+      [order('A'), (store: FulfillmentStore) => store.ship({ orderId: 'A', status: ShipmentTransition.Packed, tracking: null })],
+      [order('A', ShipmentStatus.Delivered), (store: FulfillmentStore) => store.rma({ orderId: 'A', status: RmaTransition.Received })],
+    ] as const) {
+      const t = setup({ list: () => of(page(snapshot)),
+        send: () => throwError(() => new Error('lost response')),
+        read: () => of(snapshot) });
+      try {
+        sendCommand(t.store);
+        expect((await firstValueFrom(t.store.operations$))['A'].label).toBe('Sin aplicar; podés volver a intentar');
+        expect((await firstValueFrom(t.store.operations$))['A'].maySend).toBe(true);
+        sendCommand(t.store);
+        expect(t.send).toHaveBeenCalledTimes(2);
+      } finally { t.close(); }
+    }
   });
 });

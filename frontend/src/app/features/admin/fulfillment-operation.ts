@@ -1,6 +1,7 @@
 import { Observable } from 'rxjs';
 import { allowedRma, allowedShipment } from '../../domain/order/fulfillment-transition';
 import { AdminOrder, RmaTransition, ShipmentTransition } from '../../domain/order/order.entity';
+import { RmaStatus, ShipmentStatus } from '../../domain/order/commerce-states';
 import { AdvanceFulfillmentUseCase } from '../../domain/order/use-cases/advance-fulfillment.usecase';
 
 /** Local presentation state. Wire order states are translated by mapAdminOrder. */
@@ -12,6 +13,9 @@ export class FulfillmentOperation {
   static readonly Sending = new FulfillmentOperation('Enviando', false, false);
   static readonly Reading = new FulfillmentOperation('Consultando el estado', false, false);
   static readonly ReadFailed = new FulfillmentOperation('No se pudo consultar el estado', false, true);
+  static readonly NotApplied = new FulfillmentOperation('Sin aplicar; podés volver a intentar', true, false);
+  static readonly Applied = new FulfillmentOperation('Cambio aplicado; estado actualizado', true, false);
+  static readonly Unconfirmed = new FulfillmentOperation('Estado actualizado; revisá la orden', true, false);
 }
 
 /** One operation per order, shared by shipment and RMA commands. */
@@ -43,6 +47,15 @@ export class FulfillmentCommand {
   }
   allowed(order: AdminOrder): boolean {
     return this.shipment !== null ? allowedShipment(order) === this.shipment : this.returnStep !== null && allowedRma(order) === this.returnStep;
+  }
+  applied(order: AdminOrder): boolean {
+    if (this.returnStep === RmaTransition.Received) return order.rmaStatus === RmaStatus.ReturnReceived;
+    if (this.shipment === ShipmentTransition.Packed) return order.shipmentStatus === ShipmentStatus.Preparing;
+    if (this.shipment === ShipmentTransition.Shipped) return order.shipmentStatus === ShipmentStatus.Shipped;
+    if (this.shipment === ShipmentTransition.Delivered) return order.shipmentStatus === ShipmentStatus.Delivered;
+    if (this.shipment === ShipmentTransition.ReadyForPickup) return order.shipmentStatus === ShipmentStatus.ReadyForPickup;
+    if (this.shipment === ShipmentTransition.PickedUp) return order.shipmentStatus === ShipmentStatus.PickedUp;
+    return false;
   }
   send(advance: AdvanceFulfillmentUseCase): Observable<AdminOrder> {
     if (this.shipment !== null) return advance.ship(this.orderId, this.shipment, this.tracking);

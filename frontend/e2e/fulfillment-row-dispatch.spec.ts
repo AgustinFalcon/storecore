@@ -1,6 +1,6 @@
 import { expect, Page, test } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
-import { RmaTransition, ShipmentStatus, ShipmentTransition } from '../src/app/domain/order/commerce-states';
+import { RmaStatus, RmaTransition, ShipmentStatus, ShipmentTransition } from '../src/app/domain/order/commerce-states';
 
 const envelope = (data: unknown) => ({ code: 200, data, message: null, errorCode: null, retryable: null, traceId: null });
 const unavailable = { state: 'UNAVAILABLE', value: null, reason: 'SOURCE_MISSING' };
@@ -56,8 +56,22 @@ for (const width of [320, 390, 1440]) {
     const b = page.locator('tr[data-order-id="102"]');
     const aButton = a.getByRole('button', { name: 'Enviar' });
     const bButton = b.getByRole('button', { name: 'Enviar' });
-    await a.getByRole('textbox', { name: 'Tracking de la orden 101' }).fill('TRACK-A');
-    await b.getByRole('textbox', { name: 'Tracking de la orden 102' }).fill('TRACK-B');
+    const trackingA = a.getByRole('textbox', { name: 'Tracking de la orden 101' });
+    const trackingB = b.getByRole('textbox', { name: 'Tracking de la orden 102' });
+    await trackingA.fill('TRACK-A');
+    await trackingB.fill('TRACK-B');
+    for (const input of [trackingA, trackingB]) {
+      expect((await input.boundingBox())?.width).toBeGreaterThanOrEqual(160);
+      expect(await input.inputValue()).toMatch(/^TRACK-[AB]$/);
+    }
+    await trackingB.scrollIntoViewIfNeeded();
+    const regionBox = (await page.locator('.sc-table-wrap').boundingBox())!;
+    for (const input of [trackingA, trackingB]) {
+      const box = (await input.boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(regionBox.x);
+      expect(box.x + box.width).toBeLessThanOrEqual(regionBox.x + regionBox.width);
+    }
+    await page.screenshot({ path: testInfo.outputPath(`tracking-${width}.png`), fullPage: true });
     await aButton.focus();
     await page.keyboard.down('Enter');
     await page.keyboard.press('Enter');
@@ -89,12 +103,16 @@ test('Packed and RMA read failures describe the retry control until recovery', a
   const returned = { ...order('102', ShipmentStatus.Delivered.wire), shipmentAction: null, rmaAction: RmaTransition.Received.wire };
   const rows = new Map([['101', packed], ['102', returned]]);
   const detailReads = new Map<string, number>();
+  const writes = new Map<string, number>();
   await page.route(url => url.pathname === '/api/v1/user/orders', route => route.fulfill({
     json: envelope({ items: [...rows.values()], page: 0, size: 25, total: 2, truncated: false }),
   }));
   await page.route(url => /^\/api\/v1\/user\/orders\/(101|102)(?:\/(?:shipments|rma))?$/.test(url.pathname), route => {
-    if (route.request().method() === 'POST') return route.fulfill({ status: 503, json: {} });
     const id = new URL(route.request().url()).pathname.split('/')[5];
+    if (route.request().method() === 'POST') {
+      writes.set(id, (writes.get(id) ?? 0) + 1);
+      return route.fulfill({ status: 503, json: {} });
+    }
     const count = (detailReads.get(id) ?? 0) + 1;
     detailReads.set(id, count);
     return count === 1 ? route.fulfill({ status: 503, json: {} })
@@ -109,5 +127,68 @@ test('Packed and RMA read failures describe the retry control until recovery', a
     await retry.click();
     await expect(retry).toHaveCount(0);
     await expect(row.getByText('Error del API. Intentá de nuevo.')).toHaveCount(0);
+    await expect(row.locator('[role="status"]')).toContainText('Sin aplicar; podés volver a intentar');
+    expect(writes.get(id)).toBe(1);
+    await row.getByRole('button', { name: action }).click();
+    expect(writes.get(id)).toBe(2);
   }
+});
+
+test('a fast authoritative GET reports an already applied shipment and RMA without another POST', async ({ page }) => {
+  await fixture(page);
+  const rows = new Map([
+    ['101', { ...order('101', ShipmentStatus.Pending.wire), shipmentAction: ShipmentTransition.Packed.wire, rmaAction: null }],
+    ['102', { ...order('102', ShipmentStatus.Delivered.wire), shipmentAction: null, rmaAction: RmaTransition.Received.wire }],
+  ]);
+  const writes = new Map<string, number>();
+  await page.route(url => url.pathname === '/api/v1/user/orders', route => route.fulfill({
+    json: envelope({ items: [...rows.values()], page: 0, size: 25, total: 2, truncated: false }),
+  }));
+  await page.route(url => /^\/api\/v1\/user\/orders\/(101|102)(?:\/(?:shipments|rma))?$/.test(url.pathname), route => {
+    const id = new URL(route.request().url()).pathname.split('/')[5];
+    if (route.request().method() === 'POST') {
+      writes.set(id, (writes.get(id) ?? 0) + 1);
+      const prior = rows.get(id)!;
+      rows.set(id, id === '101'
+        ? { ...prior, shipmentStatus: ShipmentStatus.Preparing.wire, shipmentAction: ShipmentTransition.Shipped.wire }
+        : { ...prior, rmaStatus: RmaStatus.ReturnReceived.wire, rmaAction: null });
+      return route.fulfill({ status: 503, json: {} });
+    }
+    return route.fulfill({ json: envelope(rows.get(id)) });
+  });
+  await page.goto('/user/orders');
+  for (const [id, action] of [['101', ShipmentTransition.Packed.label], ['102', RmaTransition.Received.label]] as const) {
+    const row = page.locator(`tr[data-order-id="${id}"]`);
+    await row.getByRole('button', { name: action }).click();
+    await expect(row.locator('[role="status"]')).toContainText('Cambio aplicado; estado actualizado');
+    expect(writes.get(id)).toBe(1);
+    await expect(row.getByRole('button', { name: action })).toHaveCount(0);
+  }
+  await expect(page.locator('tr[data-order-id="101"]').getByRole('button', { name: ShipmentTransition.Shipped.label })).toBeVisible();
+});
+
+test('a new page never exposes old B while A is pending, even if the page GET fails', async ({ page }) => {
+  const f = await fixture(page);
+  let releasePage!: () => void;
+  const heldPage = new Promise<void>((resolve) => { releasePage = resolve; });
+  await page.route(url => url.pathname === '/api/v1/user/orders', async route => {
+    const selectedPage = new URL(route.request().url()).searchParams.get('page');
+    if (selectedPage === '1') { await heldPage; return route.fulfill({ status: 503, json: {} }); }
+    return route.fulfill({ json: envelope({
+      items: [order('101'), order('102')], page: 0, size: 25, total: 26, truncated: true,
+    }) });
+  });
+  await page.goto('/user/orders');
+  await page.locator('tr[data-order-id="101"]').getByRole('button', { name: ShipmentTransition.Shipped.label }).click();
+  const pageRequest = page.waitForRequest(request => new URL(request.url()).pathname === '/api/v1/user/orders'
+    && new URL(request.url()).searchParams.get('page') === '1');
+  await page.getByRole('button', { name: 'Siguiente' }).click();
+  await pageRequest;
+  await expect(page.locator('tr[data-order-id="102"]')).toHaveCount(0);
+  releasePage();
+  await expect(page.getByText('Error del API. Intentá de nuevo.')).toBeVisible();
+  await expect(page.locator('tr[data-order-id="102"]')).toHaveCount(0);
+  f.releaseA();
+  await expect.poll(() => f.writes.length).toBe(1);
+  expect(f.writes.map((write) => write.id)).toEqual(['101']);
 });

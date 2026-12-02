@@ -66,7 +66,12 @@ export class FulfillmentStore extends ComponentStore<FulfillmentState> {
   readonly drafts$ = this.select((s) => s.drafts);
   readonly empty$ = this.select((s) => !s.loading && s.orders.length === 0);
 
-  changeQuery(query: OrderQuery): void { this.patchState({ query }); this.load(); }
+  changeQuery(query: OrderQuery): void {
+    // A user-selected query has no authority to display or act on the old page.
+    // Pending mutations remain in their independent slots until reconciliation.
+    this.patchState({ query, orders: [], total: 0, truncated: false });
+    this.load();
+  }
 
   load(): void {
     const generation = ++this.queryGeneration;
@@ -157,7 +162,7 @@ export class FulfillmentStore extends ComponentStore<FulfillmentState> {
       next: (order) => {
         if (!this.current(item)) return;
         if (order.id !== item.command.orderId) { this.readFailed(item, 'La respuesta no corresponde a esta orden.'); return; }
-        this.confirm(item, order);
+        this.confirm(item, order, true);
       },
       error: (error: unknown) => this.readFailed(item, getApiErrorMessage(error)),
     });
@@ -169,7 +174,7 @@ export class FulfillmentStore extends ComponentStore<FulfillmentState> {
     this.setOperation(item.command.orderId, FulfillmentOperation.ReadFailed, message);
   }
 
-  private confirm(item: Pending, order: AdminOrder): void {
+  private confirm(item: Pending, order: AdminOrder, reconciled = false): void {
     if (!this.current(item)) return;
     this.pending.delete(item.command.orderId);
     this.slots.release(item.command.orderId, item.token);
@@ -178,7 +183,11 @@ export class FulfillmentStore extends ComponentStore<FulfillmentState> {
     const drafts = { ...this.get().drafts };
     if (!item.command.allowed(order)) delete drafts[order.id];
     this.patchState({ orders, drafts });
-    this.setOperation(order.id, FulfillmentOperation.Available);
+    const operation = reconciled
+      ? item.command.applied(order) ? FulfillmentOperation.Applied
+        : item.command.allowed(order) ? FulfillmentOperation.NotApplied : FulfillmentOperation.Unconfirmed
+      : FulfillmentOperation.Available;
+    this.setOperation(order.id, operation);
     this.load();
   }
 
