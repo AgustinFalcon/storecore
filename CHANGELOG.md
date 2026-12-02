@@ -4,6 +4,7 @@
 
 ### Added
 
+- Add a session-safe, read-only CUSTOMER points page with explicit balance and sign-in states ([#571](https://github.com/AgustinFalcon/storecore/issues/571)).
 - Show the authenticated customer's private, read-only points wallet summary in checkout, with strict wire translation and session fencing ([#536](https://github.com/AgustinFalcon/storecore/issues/536)).
 
 ### Changed

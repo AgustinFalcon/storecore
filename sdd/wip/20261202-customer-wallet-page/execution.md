@@ -38,3 +38,8 @@ La suite wallet completa se ejecuta con --retries=0 (6 casos), no depende de URL
 PCC-016 permanece partial, movimientos/ADMIN NO-GO. Sin push/PR/merge.
 
 Resultado final posterior a fixture/aserciones: Playwright wallet 6/6 passed, --retries=0, 11.7 s. Puerto 4338 sin listeners al finalizar.
+
+## Trazabilidad y revisión preliminar
+
+- Issue #571 acota el corte CUSTOMER de solo lectura; `CHANGELOG.md` registra el alcance. Master base final de esta preparación: `f9b165da36ad32a413f895992caad1144cd9df1c`; el rebase local no tuvo conflictos.
+- Dos revisores independientes solicitados con GPT-6.1 Sol/medium volvieron a inspeccionar el HEAD con el fixture corregido y dieron aprobación preliminar sin P0–P3. Seguridad ejecutó 6/6 browser sin retries; UX revisó el delta test/SDD y las correcciones previas. El runtime no expone una identidad verificable de modelo/esfuerzo. Esto no reemplaza los dos recibos obligatorios del PR ni el Verify alojado.
