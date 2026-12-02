@@ -8,7 +8,7 @@
 
 ### Changed
 
-- Allocate forward migration ownership for V56, V57, and V58 in the commercial coordination SDD ([#537](https://github.com/AgustinFalcon/storecore/issues/537)).
+- Record published V56 and allocate forward migration ownership for V57 and V58 in the commercial coordination SDD ([#537](https://github.com/AgustinFalcon/storecore/issues/537)).
 
 ### Fixed
 
