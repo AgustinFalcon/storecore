@@ -42,3 +42,11 @@ La corrección de código corresponde a `b6a1b14b2d7ca1c87686d3af1f843d45562562c
 - **Gates focalizados.** RED de 2/2 Angular y del caso Chromium de SKU. GREEN de 2/2 Angular y 9/9 Chromium. `npm run check:ua-real` pasó y descubrió 38 pruebas. En esta corrección se verificó estáticamente el E2E real. No se inició Docker.
 - **F6.** La comprobación de voz por lector de pantalla sigue pendiente. Las trazas DOM previas continúan siendo evidencia de actualización de la región live y foco.
 - **Verify del frontend.** `npm run verify` terminó con código 0. Pasaron arquitectura, lint, smoke y 1863 pruebas en 263 archivos. El build de producción midió 781,76 kB iniciales y conserva el aviso de presupuesto de 700 kB.
+
+## Rebase sobre master · 2 de diciembre de 2026
+
+- El código rebasado y la adaptación del fixture cerrado de moneda llegaron a `fe048bbb34a95bbe337650a021f28128d652c5df` sobre `f9b165da36ad32a413f895992caad1144cd9df1c`. El conflicto de fulfillment conservó la operación y el foco ya integrados en master y añadió el formateo histórico del importe.
+- `npm run verify` pasó: arquitectura, smoke, lint, 267 archivos / 1922 pruebas y build de producción. El bundle inicial midió 788,11 kB, con aviso no bloqueante del umbral de 700 kB.
+- Los 31 E2E focalizados de catálogo, precios, carrito y postventa pasaron. La primera suite completa encontró 237/239 correctos: dos pruebas del cercado de sesión aún buscaban el número sin formato. Se cambió el marcador para comprobar el importe comercial visible y mantener la exigencia de que desaparezca al cerrar sesión. Sus 6 E2E pasaron y la repetición completa de `npm run test:a11y -- --workers=4 --reporter=line` pasó **239/239** en Chromium sobre `c4b0e1214a01ef7960b2d27c101c1464aae81c92`.
+- Dos revisores GPT-6.1 Sol independientes examinaron el diff rebasado hasta `fe048bbb`: arquitectura/UX aprobó sin P0-P3 tras 45 pruebas focalizadas; seguridad/integridad aprobó sin P0-P3 y ejecutó `npm run check:ua-real`. La última corrección de un selector de E2E es posterior a esas revisiones y requiere comprobación final del delta.
+- **F6 y F7 siguen abiertos.** El registro audible de un lector de pantalla real y la ejecución del recorrido con backend/base descartables no se sustituyen por estas suites de navegador ni por la comprobación estática del runner.
