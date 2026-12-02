@@ -3588,11 +3588,7 @@ mod tests {
             systemd.attest(UnitKind::Worker, &spec),
             Err(SystemdError::NotLoaded)
         );
-        let mut adapter = Pid1AbsentUnits {
-            systemd: &mut systemd,
-            spec: &spec,
-        };
-        let report = reconcile(&mut restored, &mut adapter, 2).expect("reconcile");
+        let report = reconcile(&mut restored, &mut pid1_adapter(), 2).expect("reconcile");
         assert_eq!(report.status(), ReconcileStatus::Clean);
         assert_eq!(restored.admission_status(), AdmissionStatus::Open);
         assert_eq!(
@@ -3673,11 +3669,7 @@ mod tests {
             systemd.attest(UnitKind::Worker, &spec),
             Err(SystemdError::NotLoaded)
         );
-        let mut adapter = Pid1AbsentUnits {
-            systemd: &mut systemd,
-            spec: &spec,
-        };
-        let report = reconcile(&mut restored, &mut adapter, 3).expect("reconcile");
+        let report = reconcile(&mut restored, &mut pid1_adapter(), 3).expect("reconcile");
         assert_eq!(report.status(), ReconcileStatus::Clean);
         assert_eq!(restored.admission_status(), AdmissionStatus::Open);
         assert_eq!(
@@ -3768,11 +3760,7 @@ mod tests {
             systemd.attest(UnitKind::Worker, &spec),
             Err(SystemdError::NotLoaded)
         );
-        let mut adapter = Pid1AbsentUnits {
-            systemd: &mut systemd,
-            spec: &spec,
-        };
-        let report = reconcile(&mut restored, &mut adapter, 4).expect("reconcile");
+        let report = reconcile(&mut restored, &mut pid1_adapter(), 4).expect("reconcile");
         assert_eq!(report.status(), ReconcileStatus::AdmissionBlocked);
         assert_eq!(
             restored.admission_status(),
@@ -3866,11 +3854,7 @@ mod tests {
             systemd.attest(UnitKind::Worker, &spec),
             Err(SystemdError::NotLoaded)
         );
-        let mut adapter = Pid1AbsentUnits {
-            systemd: &mut systemd,
-            spec: &spec,
-        };
-        let report = reconcile(&mut restored, &mut adapter, 5).expect("reconcile");
+        let report = reconcile(&mut restored, &mut pid1_adapter(), 5).expect("reconcile");
         assert_eq!(report.status(), ReconcileStatus::AdmissionBlocked);
         assert_eq!(
             restored.admission_status(),
@@ -4973,11 +4957,7 @@ mod tests {
             systemd.attest(UnitKind::Worker, &spec),
             Err(SystemdError::NotLoaded)
         );
-        let mut adapter = Pid1AbsentUnits {
-            systemd: &mut systemd,
-            spec: &spec,
-        };
-        let report = reconcile(store, &mut adapter, now_ms).expect("reconcile");
+        let report = reconcile(store, &mut pid1_adapter(), now_ms).expect("reconcile");
         assert_eq!(report.status(), ReconcileStatus::Clean);
         assert_eq!(store.admission_status(), AdmissionStatus::Open);
         assert_eq!(store.record(job_id).expect("record").state(), expected);
@@ -5000,11 +4980,7 @@ mod tests {
             systemd.attest(UnitKind::Worker, &spec),
             Err(SystemdError::NotLoaded)
         );
-        let mut adapter = Pid1AbsentUnits {
-            systemd: &mut systemd,
-            spec: &spec,
-        };
-        let report = reconcile(store, &mut adapter, now_ms).expect("reconcile");
+        let report = reconcile(store, &mut pid1_adapter(), now_ms).expect("reconcile");
         assert_eq!(report.status(), ReconcileStatus::AdmissionBlocked);
         assert_eq!(
             store.admission_status(),
@@ -5149,27 +5125,6 @@ mod tests {
             JobState::Quarantined
         );
         pid1_assert_mount_retained_then_removed(systemd, spec, job_id);
-    }
-
-    struct Pid1AbsentUnits<'a> {
-        systemd: &'a mut ZbusSystemd,
-        spec: &'a TransientUnits,
-    }
-
-    impl RuntimeAdapter for Pid1AbsentUnits<'_> {
-        fn enumerate(&mut self) -> Result<Vec<ObservedJob>, AdapterError> {
-            match (
-                self.systemd.attest(UnitKind::Mount, self.spec),
-                self.systemd.attest(UnitKind::Worker, self.spec),
-            ) {
-                (Err(SystemdError::NotLoaded), Err(SystemdError::NotLoaded)) => Ok(Vec::new()),
-                _ => Err(AdapterError::Unavailable),
-            }
-        }
-
-        fn terminate(&mut self, _job_id: JobId) -> Result<RuntimeState, AdapterError> {
-            Err(AdapterError::Unavailable)
-        }
     }
 
     fn pid1_single_job_store(journal_name: &str) -> (PathBuf, BrokerStore) {

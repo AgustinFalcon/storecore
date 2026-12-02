@@ -57,7 +57,10 @@ pub(crate) fn bind_for_daemon(socket_path: &Path) -> Result<OwnedFd, ListenError
     bind_with_owner(socket_path, ROOT_OWNER)
 }
 
-fn bind_with_owner(socket_path: &Path, expected_owner: u32) -> Result<OwnedFd, ListenError> {
+pub(crate) fn bind_with_owner(
+    socket_path: &Path,
+    expected_owner: u32,
+) -> Result<OwnedFd, ListenError> {
     let (parent, name) = split_socket(socket_path)?;
     let directory = config::open_trusted_directory(&parent, expected_owner).map_err(from_config)?;
     let bound = create_bound(&directory, &name)?;
