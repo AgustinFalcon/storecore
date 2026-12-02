@@ -33,3 +33,4 @@ storecore:
       api-base-url: ""
       access-token-ref: ""
       webhook-secret-ref: ""
+      stuck-marker-backoff-ms: 30000
