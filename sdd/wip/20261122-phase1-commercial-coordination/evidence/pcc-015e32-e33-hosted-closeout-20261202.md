@@ -46,7 +46,7 @@ PR Verify run `46801575130` on head `09ad5f54` concluded `cancelled` when the PR
 
 So the PR tip is **not** claimed as a finished 7/7 green Verify. Six required jobs succeeded; `media-broker-pid1` was cancelled by the merge, not failed.
 
-Post-merge Verify on merge `31abf95d` is run `46806702406` (push to `master`). This closeout treats that run as the durable hosted evidence for the landed tree; the SDD close-out PR records its terminal conclusion when available and does not invent a green `media-broker-pid1` on the cancelled PR run.
+Post-merge Verify on merge `31abf95d` is run `46806702406` (push to `master`): **7/7 success** (repository-hygiene, backend, frontend, media-broker, media-broker-pid1, productive-routes-real-e2e, unified-access-real-e2e). That is the durable hosted evidence for the landed tree. The cancelled PR tip run is not rewritten as green.
 
 Earlier backend failure on tip `0a2361f9` (run `46797341587`) was test-only: latest-schema pin still expected 55, and wire-parity table regex `[a-z_]+` rejected `*_e30`. Fixed in `09ad5f54`.
 
