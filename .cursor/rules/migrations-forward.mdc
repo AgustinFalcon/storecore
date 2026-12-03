@@ -1,0 +1,12 @@
+---
+description: Preserve published Flyway migrations and require forward-only allocation and real-role evidence.
+alwaysApply: true
+---
+
+# Migraciones StoreCore
+
+- No renombrar, borrar, editar ni reparar un SQL publicado. Comparar nombre y SHA de blob con `origin/master`; un checkout que se prueba a sí mismo no demuestra inmutabilidad.
+- Reservar versión contigua en el registro activo del SDD antes de crear SQL. No asumir que V58, V59 u otra versión está libre; una colisión se resuelve con amendment revisado antes de publicar.
+- Corregir una migración publicada con una nueva migración forward-only. Mantener compatibilidad con instalaciones existentes y evidencia de upgrade desde datos previos.
+- Validar instalación PostgreSQL 16 limpia, upgrade con datos, `flyway validate`, restricciones y permisos con el rol runtime real (`SET ROLE` donde corresponda). Registrar comandos, SHA y límites; no declarar que CI ejecutó PostgreSQL si sólo usó mocks.
+- Funciones con privilegios fijan `search_path` estrecho; grants incluyen sólo lo requerido por writers reales. No activar DDL de integraciones diferidas.

@@ -1,0 +1,12 @@
+---
+description: Keep identity, ownership, database privileges and external integration boundaries fail-closed.
+alwaysApply: true
+---
+
+# Seguridad StoreCore
+
+- CUSTOMER y USER conservan cookies, sesiones, CSRF, permisos y guards separados. Resolver actor y ownership en el servidor antes de leer, publicar o mutar datos protegidos.
+- Atar respuestas asíncronas a la generación vigente del principal; limpiar snapshots privados al cambiar actor o cerrar sesión. Unknown, sesión vieja y falta de permiso fallan cerrado.
+- Ejercitar privilegios mínimos con el rol runtime real, no sólo con el dueño de la base. Proteger `search_path` en funciones elevadas y mantener auditabilidad de efectos.
+- No incluir credenciales, tokens, PII ni datos de producción en repositorios, logs, fixtures o recibos. Separar evidencia sintética, local y real.
+- Integraciones StoreCore↔BlackStore, fiscal, pagos y envíos sólo se activan con el contrato y GO de homologación correspondientes; esta regla no los concede.

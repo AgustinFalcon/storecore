@@ -1,0 +1,11 @@
+---
+description: Model every finite domain state as a closed type with one fail-closed wire translator.
+alwaysApply: true
+---
+
+# Dominio cerrado y flujos
+
+- Kotlin/Java: `enum` o `sealed class`. TypeScript: constructor privado, instancias estáticas y un único `fromWire` en el borde. Wire/DB desconocido produce el caso `Unknown`; nunca se muestra texto crudo como estado válido.
+- Vista, store y tests consumen el tipo. Etiquetas, permisos y transiciones viven en él; no duplicar literales ni switches de strings en otras capas.
+- Agregar un caso exige tests del traductor y tipo y revisar paridad con consumidores UI, HTTP, persistencia y restricciones `CHECK` antes del merge. Un cambio de enum aislado no basta.
+- Cada paso del flujo es un objeto con una responsabilidad; el orquestador ordena los pasos sin reescribirlos al extender el recorrido. El dominio no importa framework, HTTP ni UI.

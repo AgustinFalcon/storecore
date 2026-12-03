@@ -4,6 +4,14 @@ Repositorio SDD-only. El baseline vigente es una instalación single-tenant por 
 
 Leer `sdd/STATUS.md`, `sdd/PROJECT.md`, `sdd/PATTERNS.md` y el WIP activo antes de actuar. El WIP tenancy anterior es histórico/superseded. Universal Tools es un perfil de configuración/fixtures importable; nunca hardcodear un cliente, dominio, credencial, SKU, precio o comportamiento.
 
+## Contratos permanentes de cambio
+
+- Migraciones: un SQL publicado conserva versión, nombre y bytes. Reservar la siguiente versión en el SDD vigente antes de escribirla; resolver colisiones mediante amendment revisado. Ver `.cursor/rules/migrations-forward.mdc`.
+- Dominio: estados, roles, pagos y pasos finitos son tipos cerrados; un traductor de borde produce `Unknown` para wire desconocido. Ver `.cursor/rules/domain-closed-types.mdc`.
+- Seguridad: respetar realm, ownership, generación de sesión, CSRF y privilegios reales. Ver `.cursor/rules/security-boundaries.mdc`.
+- Evidencia: registrar base/head exactos, modelo solicitado y runtime verificable, pruebas y límites en cada PR. Dos reviews independientes y CI real antes de merge. Ver `.cursor/rules/pr-dual-sol-review.mdc`.
+- Estas reglas no aprueban un WIP, activan conectores ni reemplazan homologación; los gates abiertos siguen abiertos.
+
 ## Reglas críticas
 
 - USER y CUSTOMER son identidades/rutas separadas.
