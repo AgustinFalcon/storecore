@@ -105,8 +105,8 @@
       <ul class="sc-summary__lines">
         @for (line of summaryLines; track line.sku) {
           <li>
-            <span>{{ line.name }} × {{ line.quantity }}</span>
-            <strong class="sc-price">{{ amount(line.effectiveUnitPrice * line.quantity) }}</strong>
+            <span class="sc-summary__product">{{ line.name }} × {{ line.quantity }}<small class="sc-price__meta">SKU {{ line.sku }}</small></span>
+            <strong class="sc-price sc-summary__amount">{{ amount(line.effectiveUnitPrice * line.quantity) }}</strong>
           </li>
         }
       </ul>
