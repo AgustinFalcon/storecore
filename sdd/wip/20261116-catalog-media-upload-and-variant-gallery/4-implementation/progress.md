@@ -1,5 +1,21 @@
 # Progreso
 
+## 2026-12-02 — TASK-006 envelope filter (multipart limits)
+
+- Primer corte GREEN de TASK-006: `OncePerRequestFilter` anterior al
+  `DispatcherServlet` sobre `POST /api/v1/user/catalog/media-drafts/{draftId}/uploads`.
+  Valida Origin, envelope de sesión USER, Content-Length y reserva cuota
+  global/actor (concurrencia 1) antes de `getParts()`. Chunked se corta con
+  contador de stream; las partes se parsean de esos mismos bytes contados
+  (Tomcat `getParts()` no relee un CoyoteInputStream ya consumido). 413 tamaño, 429 cuota con `Retry-After`, 401/403
+  sesión/origen, 400 envelope. Una sola parte file y longitudes de campos/
+  headers. Spool dedicado `0700` (sin read/write/execute de grupo/otros;
+  symlink rechazado). Spring `multipart.location` usa el mismo directorio.
+  `max-file-size` / `max-request-size` son `10MB` (Spring `DataSize.parse` en
+  6.2.12 rechaza `MiB`; `10MB` enlaza 10485760).
+- No hay API de drafts/uploads (TASK-007), `Ready`, factory, capability,
+  instalador D3, Cloudinary ni deploy. `plan.md` y `tasks.json` no se marcan.
+
 ## 2026-12-02 — D4 helper workspace y D5 TTL unacked
 
 - D4: `storecore-media-broker-client` vive en el mismo workspace Rust. Binario

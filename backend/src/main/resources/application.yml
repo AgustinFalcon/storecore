@@ -1,6 +1,12 @@
 spring:
   application:
     name: storecore-backend
+  servlet:
+    multipart:
+      max-file-size: 10MB
+      max-request-size: 10MB
+      file-size-threshold: 0
+      location: ${STORECORE_MEDIA_SPOOL:${java.io.tmpdir}/storecore-media-spool}
   datasource:
     url: ${STORECORE_DB_URL:jdbc:postgresql://localhost:5434/storecore}
     username: ${STORECORE_DB_USERNAME:storecore}
@@ -15,6 +21,8 @@ management:
         include: health,info
 
 storecore:
+  media:
+    spool-dir: ${STORECORE_MEDIA_SPOOL:${java.io.tmpdir}/storecore-media-spool}
   identity:
     trusted-proxies: ${STORECORE_TRUSTED_PROXIES:}
     delivery:
