@@ -2,8 +2,8 @@ import { NotFoundRecovery, SurfaceIdentity, SurfaceTarget } from './surface-iden
 
 describe('canonical surface identity', () => {
   it('round trips every closed surface and excludes the remaining Demo-only Real routes', () => {
-    expect(SurfaceIdentity.all).toHaveLength(36);
-    expect(new Set(SurfaceIdentity.all.map(surface => surface.wire)).size).toBe(36);
+    expect(SurfaceIdentity.all).toHaveLength(37);
+    expect(new Set(SurfaceIdentity.all.map(surface => surface.wire)).size).toBe(37);
     for (const surface of SurfaceIdentity.all) {
       expect(SurfaceIdentity.fromWire(surface.wire)).toBe(surface);
       expect(SurfaceIdentity.fromMatchedPath(surface.path, SurfaceTarget.Demo)).toBe(surface.demo ? surface : SurfaceIdentity.Unknown);

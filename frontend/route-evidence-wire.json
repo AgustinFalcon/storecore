@@ -1,4 +1,6 @@
 {
+  "productiveRouteCount": 38,
+  "productiveViewportWidths": [390, 768, 1440],
   "routeActor": {
     "anonymous": "ANONYMOUS",
     "customer": "CUSTOMER",

@@ -7,6 +7,7 @@ export class ReturnDestination {
   static readonly Cart = new ReturnDestination('CART', '/cart', AccessContext.Customer);
   static readonly Checkout = new ReturnDestination('CHECKOUT', '/checkout', AccessContext.Customer);
   static readonly CustomerProfile = new ReturnDestination('CUSTOMER_PROFILE', '/customer/profile', AccessContext.Customer);
+  static readonly CustomerLoyalty = new ReturnDestination('CUSTOMER_LOYALTY', '/customer/loyalty', AccessContext.Customer);
   static readonly CustomerOrders = new ReturnDestination('CUSTOMER_ORDERS', '/customer/orders', AccessContext.Customer);
   static readonly UserOrders = new ReturnDestination('USER_ORDERS', '/user/orders', AccessContext.User);
   static readonly UserAccount = new ReturnDestination('USER_ACCOUNT', '/user/account', AccessContext.User);
@@ -25,12 +26,13 @@ export class ReturnDestination {
   }
 }
 const KNOWN = [ReturnDestination.Home, ReturnDestination.Catalog, ReturnDestination.Cart, ReturnDestination.Checkout,
-  ReturnDestination.CustomerProfile, ReturnDestination.CustomerOrders, ReturnDestination.UserOrders, ReturnDestination.UserAccount,
+  ReturnDestination.CustomerProfile, ReturnDestination.CustomerLoyalty, ReturnDestination.CustomerOrders, ReturnDestination.UserOrders, ReturnDestination.UserAccount,
   ReturnDestination.UserNotifications, ReturnDestination.UserCommercialCalendar];
 const DESTINATIONS = new Map<unknown, ReturnDestination>(KNOWN.map((destination) => [destination.wire, destination]));
 const PATHS = new Map<unknown, ReturnDestination>([
   ['/', ReturnDestination.Home], ['/user', ReturnDestination.Home], ['/user/home', ReturnDestination.Home],
   ['/catalog', ReturnDestination.Catalog], ['/cart', ReturnDestination.Cart], ['/checkout', ReturnDestination.Checkout],
+  ['/customer/loyalty', ReturnDestination.CustomerLoyalty],
   ['/customer/profile', ReturnDestination.CustomerProfile],
   ['/customer/orders', ReturnDestination.CustomerOrders], ['/user/orders', ReturnDestination.UserOrders],
   ['/user/account', ReturnDestination.UserAccount], ['/user/notifications', ReturnDestination.UserNotifications],

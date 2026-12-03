@@ -4,6 +4,7 @@ import { catchError, map, Observable, of, throwError } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { readApiBody } from '../../core/api/base-response';
 import { LoyaltyCommand, LoyaltyOperation, LoyaltyReceipt, LoyaltyWallet, walletFromWire } from '../../domain/loyalty/customer-loyalty';
+import { InvalidLoyaltyWalletError } from '../../domain/loyalty/customer-wallet-state';
 import { CustomerLoyaltyRepository } from '../../domain/loyalty/customer-loyalty.repository';
 @Injectable()
 export class CustomerLoyaltyHttpRepository implements CustomerLoyaltyRepository {
@@ -11,7 +12,7 @@ export class CustomerLoyaltyHttpRepository implements CustomerLoyaltyRepository 
   constructor(private readonly http: HttpClient) {}
   wallet(): Observable<LoyaltyWallet> { return this.http.get<unknown>(this.base).pipe(map(body => {
     const wallet = walletFromWire(readApiBody<unknown>(body));
-    if (!wallet) throw new Error('Wallet no disponible');
+    if (!wallet) throw new InvalidLoyaltyWalletError('Wallet no disponible');
     return wallet;
   })); }
   execute(command: LoyaltyCommand): Observable<LoyaltyReceipt> {
