@@ -1,6 +1,6 @@
 # Contrato funcional
 
-AC1: /customer/loyalty exige CUSTOMER activo y dispone de enlace Puntos desde cuenta. Login conserva destino cerrado.
+AC1: /customer/loyalty exige CUSTOMER activo y dispone de enlace Puntos desde cuenta. Login debe conservar destino cerrado tanto en ingreso CUSTOMER simple como en selección dual. Un ingreso USER hacia esa ruta termina en HOME. Este criterio está pendiente: el backend vigente traduce el destino a HOME.
 AC2: presenta disponibles, retenidos y próximo vencimiento sólo desde wallet admitida. Identificadores/revisión/recovery no son contenido de pantalla. Cero disponible se distingue de error y acceso denegado.
 AC3: estados cerrados Idle/Loading/Ready/Empty/Denied/Unavailable/Unknown con etiqueta y regla en el tipo. Refresh explícito, foco conservado, región accesible y sin overflow a 390/1440.
 AC4: cambios actor/época/contexto/revocación limpian sincrónicamente datos; cancelan solicitudes y descartan éxito/error tardíos. No persiste browser ni infiere autorización de saldo.

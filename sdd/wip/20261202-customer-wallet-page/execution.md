@@ -1,5 +1,7 @@
 # Evidencia local — CUSTOMER wallet (PCC-016 partial)
 
+**Corrección de alcance 2026-12-03:** la afirmación histórica de AC1 implementado abajo cubre ruta y frontend con HTTP sintético, no el retorno de login real. El backend vigente resuelve `/customer/loyalty` como HOME y V20 no admite `CUSTOMER_LOYALTY` en challenge. AC1 permanece abierto y #572 NO-GO hasta migración forward coordinada después de V58, pruebas reales, reviews y CI en base final. No se ejecutó esa homologación en este corte documental.
+
 Base: `7e03e54e5f12c7a9a2de3a731a15e05976d2bbf8` (#561). Rama aislada `feat/storecore-customer-wallet-page`.
 
 Implementado AC1–AC5: ruta guardada, retorno cerrado de login, enlace, página read-only; clasificación cerrada y walletFromWire; fence exacto de actor/época/contexto/revocación, cancelación y control antes de dispatch/publicación. El refresh elimina el snapshot anterior. Se reutiliza adapter/use case GET existentes, sin storage de wallet, endpoint nuevo ni comando.
