@@ -14,7 +14,9 @@ describe('LoginViewComponent purchase continuation links', () => {
     fixture.detectChanges();
     const host = fixture.nativeElement as HTMLElement;
     expect(host.querySelector('a[href^="/customer/register"]')?.getAttribute('href')).toBe('/customer/register?returnTo=CATALOG&resume=opaque-flow');
+    expect(host.querySelector('a[href^="/recover"]')?.getAttribute('href')).toBe('/recover?returnTo=CATALOG&resume=opaque-flow');
     fixture.componentRef.setInput('resume', null); fixture.detectChanges();
     expect(host.querySelector('a[href^="/customer/register"]')?.getAttribute('href')).toBe('/customer/register?returnTo=CATALOG');
+    expect(host.querySelector('a[href^="/recover"]')?.getAttribute('href')).toBe('/recover?returnTo=CATALOG');
   });
 });

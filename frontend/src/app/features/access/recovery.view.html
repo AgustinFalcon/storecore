@@ -31,5 +31,9 @@
     <button class="sc-btn" type="button" [disabled]="!state.canRetry" (click)="retryRequest.emit()">{{ reset ? 'Volver a comprobar enlace' : 'Corregir email o solicitar de nuevo' }}</button>
   }
   @if (reset && state.outcome?.terminal && state.outcome !== outcomes.Completed) { <p><a routerLink="/recover" [queryParams]="{ returnTo: destination.wire }">Solicitar un nuevo enlace</a></p> }
-  <p><a routerLink="/login" [queryParams]="loginQuery">Volver a ingresar</a></p>
+  @if (reset) {
+    <p><a routerLink="/login" [queryParams]="loginQuery">Volver a ingresar</a></p>
+  } @else {
+    <p><a [attr.href]="'/login?returnTo=' + destination.wire" (click)="onReturnToLogin($event)">Volver a ingresar</a></p>
+  }
 </div></section>

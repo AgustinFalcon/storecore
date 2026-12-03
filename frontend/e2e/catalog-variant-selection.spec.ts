@@ -1,5 +1,9 @@
 import { expect, test } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
+import { AccessContext } from '../src/app/domain/access/access-context';
+import { AccessHome } from '../src/app/domain/access/access-home';
+import { LoginResolution } from '../src/app/domain/access/login-resolution';
+import { ReturnDestination } from '../src/app/domain/access/return-destination';
 
 const absentSchema = { revision: 1, state: 'ABSENT', cause: null, axes: [] };
 
@@ -128,8 +132,8 @@ for (const width of [390, 768, 1440]) {
   });
 }
 
-test('simple product stays purchasable without a redundant selector and creates an explicit continuation', async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 900 });
+for (const width of [320, 390, 1440]) test('simple product recovery continuation at ' + width, async ({ page }) => {
+  await page.setViewportSize({ width, height: 900 });
   const envelope = (data: unknown) => ({ code: 200, data, message: null });
   let customer = false;
   const cartWrites: Array<Record<string, unknown>> = [];
@@ -151,6 +155,12 @@ test('simple product stays purchasable without a redundant selector and creates 
       ? route.fulfill({ json: envelope({ id: '1', email: 'buyer@example.test', firstName: 'Buyer', lastName: 'Test', phone: '' }) })
       : route.fulfill({ status: 401, json: {} });
     if (path.endsWith('/internal/me')) return route.fulfill({ status: 401, json: {} });
+    if (path.endsWith('/auth/login')) {
+      customer = true;
+      return route.fulfill({ headers: { 'X-CSRF-Token': 'csrf' }, json: envelope({ kind: LoginResolution.Authenticated.wire,
+        context: AccessContext.Customer.wire, home: AccessHome.forContext(AccessContext.Customer).wire,
+        destination: { kind: ReturnDestination.Catalog.wire } }) });
+    }
     if (path.endsWith('/customer/auth/csrf')) return route.fulfill({ json: envelope({}), headers: { 'X-CSRF-Token': 'csrf' } });
     if (path.endsWith('/customer/cart/items') && request.method() === 'PUT') {
       const body = request.postDataJSON() as Record<string, unknown>; cartWrites.push(body);
@@ -182,9 +192,18 @@ test('simple product stays purchasable without a redundant selector and creates 
   expect(stored.intent.variantSku).toBe('DRILL-SIMPLE');
   expect(stored.intent.quantity).toBe(3);
 
-  customer = true;
-  await page.goto(`/catalog/DRILL-SIMPLE?resume=${stored.intent.flowId}`);
+  await page.getByRole('link', { name: 'Olvidé mi contraseña' }).click();
+  await expect(page).toHaveURL(new RegExp(`/recover\\?.*resume=${stored.intent.flowId}`));
+  await expect(page.getByLabel('Acceso', { exact: true })).toHaveValue('customer');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.getByRole('link', { name: 'Volver a ingresar' }).click();
+  await expect(page).toHaveURL(new RegExp(`/login\\?.*resume=${stored.intent.flowId}`));
+  await page.getByLabel('Email', { exact: true }).fill('buyer@example.test');
+  await page.getByLabel('Contraseña', { exact: true }).fill('password-long-enough');
+  await page.getByRole('button', { name: 'Ingresar', exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`/catalog/DRILL-SIMPLE\\?resume=${stored.intent.flowId}`));
   await expect(page.locator('input[name="quantity"]')).toHaveValue('3');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await expect(page.getByRole('button', { name: 'Confirmar cantidad final' })).toBeEnabled();
   expect(cartWrites).toHaveLength(0);
   await page.getByRole('button', { name: 'Confirmar cantidad final' }).click();
