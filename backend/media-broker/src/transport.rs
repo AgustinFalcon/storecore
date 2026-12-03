@@ -77,6 +77,26 @@ pub fn send_request<Fd: AsFd>(
     Ok(())
 }
 
+/// Sends one request frame with no file descriptor.
+///
+/// Lifecycle and claim/ack frames carry identity in the body. The daemon
+/// rejects ancillary data on those opcodes.
+///
+/// # Errors
+///
+/// Returns [`TransportError`] for socket or partial-write failures.
+pub fn send_request_frame<Fd: AsFd>(
+    socket: Fd,
+    request: BrokerRequest,
+) -> Result<(), TransportError> {
+    let bytes = request.encode();
+    let written = send(socket, &bytes, SendFlags::NOSIGNAL).map_err(|_| TransportError::Io)?;
+    if written != REQUEST_LENGTH {
+        return Err(TransportError::PartialWrite);
+    }
+    Ok(())
+}
+
 /// Authenticates the Unix peer and receives one request plus one descriptor.
 ///
 /// # Errors

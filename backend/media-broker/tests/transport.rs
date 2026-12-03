@@ -1,6 +1,6 @@
 use rustix::net::{
     AddressFamily, Protocol, RecvFlags, SendAncillaryBuffer, SendAncillaryMessage, SendFlags,
-    SocketFlags, SocketType, send, sendmsg, socketpair,
+    SocketFlags, SocketType, sendmsg, socketpair,
 };
 use rustix::process::{getgid, getuid};
 use std::fs::File;
@@ -11,7 +11,7 @@ use std::os::fd::AsRawFd;
 use std::process::Command;
 use storecore_media_broker::protocol::{BrokerOperation, BrokerRequest};
 use storecore_media_broker::transport::{
-    ExpectedPeer, TransportError, receive_request, send_request,
+    ExpectedPeer, TransportError, receive_request, send_request, send_request_frame,
 };
 
 #[test]
@@ -58,11 +58,7 @@ fn assert_descriptor_is_not_inherited(raw_fd: i32) {
 #[test]
 fn request_without_descriptor_is_rejected() {
     let (client, broker) = sockets();
-    let bytes = request().encode();
-    assert_eq!(
-        send(&client, &bytes, SendFlags::NOSIGNAL).expect("send frame"),
-        bytes.len()
-    );
+    send_request_frame(&client, request()).expect("send frame");
 
     assert_eq!(
         receive_request(&broker, current_peer()).map(|_| ()),

@@ -243,6 +243,21 @@ Decisiones del usuario para `003B-4B-3` (2026-12-01; detalle y slices en
   Se introduce con una migración de journal que no altera las ya publicadas, y
   hasta entonces el presupuesto se retiene tras el cleanup.
 
+Decisiones del usuario para D4 y D5 (2026-12-02):
+
+- Helper `storecore-media-broker-client`: vive en el mismo workspace Rust
+  (`backend/media-broker`, binario `src/bin/storecore-media-broker-client.rs`).
+  Argv cerrado: exactamente una ruta absoluta de socket. Stdin es el frame v1
+  más, sólo para `SealInput`, los bytes de ingress que se convierten en un FD
+  regular. Los demás opcodes envían el frame sin datos ancillares. No habilita
+  `Ready`, factory ni capability.
+- TTL de trabajo terminal sin ACK: clave root-owned `unacked_ttl_ms` (cerrada,
+  distinta de cero). En el reconcile de arranque, un job `Terminal` sin ACK
+  cuya terminación/unmount está probada (`Absent` o `Terminal`) y cuyo
+  `updated_at_ms` ya cumplió el TTL cierra admisión con `AckLost` durable. Un
+  mount `Retained` no se desaloja. `Released` sigue exigiendo ACK; este corte
+  no libera presupuesto.
+
 ## Contexto
 
 Los bytes son controlados por un usuario y un decoder en el mismo proceso no

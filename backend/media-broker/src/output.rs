@@ -472,8 +472,10 @@ impl<Copies: CopyStore> OutputBroker<Copies> {
 }
 
 /// Raises the durable `AckLost` latch for a `Claimed` job whose client never
-/// acknowledged. There is no TTL: the caller supplies the evidence. The job and its
-/// copy stay retained and the gate survives restarts.
+/// acknowledged. Boot reconcile applies the root-configured unacked TTL (D5)
+/// for `Terminal` jobs whose terminate/unmount is proven; this helper remains
+/// the explicit caller-supplied path. The job and its copy stay retained and
+/// the gate survives restarts.
 ///
 /// # Errors
 ///

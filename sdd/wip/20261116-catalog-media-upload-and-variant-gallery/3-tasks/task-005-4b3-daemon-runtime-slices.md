@@ -8,10 +8,10 @@ Base: `master b3c1de44e0b9fa2cbd02eaf58d3cbe7f456b7865` (TASK-005 slices A/B/C
 integrados: #501 plan, #507 slice A, #512 slice B, #513 slice C).
 
 Decisiones del usuario, 2026-12-01: D1, D2, D3 y D6 quedaron decididas, las
-cuatro con la opción (a) recomendada. Se registran abajo en cada decisión y en
-las dependencias de los slices. D4 y D5 siguen abiertas y fuera de este plan.
-Registrar una decisión no marca ninguna casilla ni autoriza HTTP, secretos,
-deploy, Cloudinary, `Ready`, 4C ni `TASK-006` a `TASK-015`.
+cuatro con la opción (a) recomendada. D4 y D5 quedaron decididas el 2026-12-02
+(helper en el mismo workspace; TTL `unacked_ttl_ms` root-owned). Se registran
+abajo en cada decisión. Registrar una decisión no marca ninguna casilla ni
+autoriza HTTP, secretos, deploy, Cloudinary, `Ready` ni `TASK-006` a `TASK-015`.
 
 ## Por qué
 
@@ -79,11 +79,11 @@ Verificado en `backend/media-broker/src` al crear este plan:
 5. La reconciliación de arranque (`reconcile` + `finish_reconciliation`) no está
    cableada al binario ni alimentada por un adapter real.
 
-## Decisiones (D1, D2, D3 y D6 decididas; D4 y D5 abiertas)
+## Decisiones (D1, D2, D3, D4, D5 y D6 decididas)
 
 D1, D2, D3 y D6 fueron respondidas por el usuario el 2026-12-01, todas con la
-opción (a). D4 y D5 requieren respuesta explícita antes del slice que las use y
-no se resuelven por defecto.
+opción (a). D4 y D5 fueron respondidas el 2026-12-02: el helper vive en el
+mismo workspace y el TTL es una clave root-owned `unacked_ttl_ms`.
 
 - **D1 — DECIDIDA 2026-12-01: (a).** Los opcodes de ciclo de vida se añaden al
   protocolo del socket en un corte propio (4B-3e1), antes del cableado (4B-3e2),
@@ -127,12 +127,14 @@ no se resuelven por defecto.
   slice C y de este plan), o un archivo root-owned aparte con su propio loader.
   Bloqueaba 4B-3a. La especificación de 4B-3a asumía la primera opción, que es la
   decidida; la alternativa de archivo aparte queda descartada.
-- **D4 — ¿Dónde vive `storecore-media-broker-client`?** El ADR lo pone en el
-  mismo workspace, pero el plan de slice C lo dejó fuera. Este documento no lo
-  incluye. Requiere decisión antes de 4B-4.
-- **D5 — TTL del trabajo terminal sin ACK.** El ADR lo exige "root-configured".
-  Este plan no lo implementa. Retener indefinidamente es el comportamiento seguro
-  por defecto; un TTL es un GO separado.
+- **D4 — DECIDIDA 2026-12-02: mismo workspace.** `storecore-media-broker-client`
+  vive en `backend/media-broker` (ADR). Argv cerrado: ruta absoluta del socket.
+  Stdin acotado; `SealInput` construye un FD regular y usa `SCM_RIGHTS`; el
+  resto envía el frame sin descriptor. No habilita `Ready`.
+- **D5 — DECIDIDA 2026-12-02: TTL root-configured.** Clave cerrada
+  `unacked_ttl_ms` (≠ 0). En reconcile, trabajo `Terminal` sin ACK con
+  terminación/unmount probada y plazo vencido cierra admisión con `AckLost`.
+  `Retained` no se desaloja. No libera presupuesto.
 - **D6 — DECIDIDA 2026-12-01: (a).** Estado durable nuevo `Released`, alcanzable
   sólo desde `Terminal` tras ACK durable y ausencia probada;
   `BudgetUsage::from_records` no lo cuenta. Requiere una migración de journal que
@@ -505,10 +507,8 @@ RED primero: se escribe al abrir el slice, sobre los opcodes ya fijados en
   traducción wire única (`003B-4B-4`).
 - Harness Linux UID A/UID B real (`003B-4C`) y cierre de `003B-4`, TASK-005,
   MEDIA-NORMALIZE-004 e issue #7.
-- Helper `storecore-media-broker-client` (decisión D4).
 - Unidad systemd de instalación y escritura de las claves de runtime en la
-  configuración root-owned (D3).
-- TTL del trabajo terminal sin ACK (D5).
+  configuración root-owned (D3, el instalador sigue fuera).
 - Codec Kotlin de los opcodes de ciclo de vida (D1, entra en 4B-4).
 - Cambio de `Ready`, de la factory o de la capability de media.
 

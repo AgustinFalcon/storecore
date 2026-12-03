@@ -1,5 +1,24 @@
 # Progreso
 
+## 2026-12-02 — D4 helper workspace y D5 TTL unacked
+
+- D4: `storecore-media-broker-client` vive en el mismo workspace Rust. Binario
+  `src/bin/storecore-media-broker-client.rs`. Argv cerrado (ruta absoluta de
+  socket). Stdin = frame v1; `SealInput` construye un FD regular y usa
+  `SCM_RIGHTS`; el resto envía el frame sin descriptor. No cablea `Ready`,
+  factory ni capability. Kotlin `BrokeredMediaByteNormalizer` no arranca los
+  opcodes de ciclo de vida.
+- D5: clave root-owned `unacked_ttl_ms` (cerrada, ≠ 0). El reconcile de arranque
+  aplica `UnackedTtl::ExpireAfter`. Trabajo `Terminal` sin ACK con
+  terminación/unmount probada y plazo vencido cierra admisión con `AckLost`
+  durable y retiene el job/presupuesto. Un mount `Retained` no se desaloja.
+  `Released` sigue exigiendo ACK.
+- `plan.md` y `tasks.json` no se marcan. Fuera: TASK-006..015, instalador D3,
+  Cloudinary, deploy, HTTP.
+- Validación local: `cargo +1.100.0 fmt --check`, `clippy --locked --all-targets
+  -D warnings`, `test --locked --all-targets` (323 lib + bins client/daemon,
+  54 pid1 ignorados) y `test --locked --doc`.
+
 ## 2026-12-02 — PR #542: admisión cerrada antes del sellado live
 
 - Tras integrar el wiring `LiveEffect` de #547, una revisión independiente

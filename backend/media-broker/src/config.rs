@@ -26,7 +26,7 @@ use crate::runtime::{ApprovedRuntime, RuntimeError};
 pub const ROOT_OWNER: u32 = 0;
 
 const MAX_CONFIG_BYTES: usize = 4096;
-const KEYS: [&str; 17] = [
+const KEYS: [&str; 18] = [
     "backend_uid",
     "backend_gid",
     "worker_uid",
@@ -44,6 +44,7 @@ const KEYS: [&str; 17] = [
     "java_sha256",
     "jar_path",
     "jar_sha256",
+    "unacked_ttl_ms",
 ];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -81,6 +82,7 @@ pub struct DaemonConfig {
     mount_root: PathBuf,
     limits: BudgetLimits,
     runtime: ApprovedRuntime,
+    unacked_ttl_ms: u64,
 }
 
 impl DaemonConfig {
@@ -142,6 +144,7 @@ impl DaemonConfig {
             mount_root: parsed.mount_root,
             limits,
             runtime,
+            unacked_ttl_ms: parsed.unacked_ttl_ms,
         })
     }
 
@@ -190,6 +193,12 @@ impl DaemonConfig {
     pub const fn runtime(&self) -> &ApprovedRuntime {
         &self.runtime
     }
+
+    /// Root-configured TTL for terminal work that never received an ACK (D5).
+    #[must_use]
+    pub const fn unacked_ttl_ms(&self) -> u64 {
+        self.unacked_ttl_ms
+    }
 }
 
 /// Opens the approved Java and jar named by the config. Leaves must be owned by
@@ -224,6 +233,7 @@ struct Parsed {
     java_digest: [u8; 32],
     jar_path: PathBuf,
     jar_digest: [u8; 32],
+    unacked_ttl_ms: u64,
 }
 
 pub(crate) fn open_trusted_directory(
@@ -420,6 +430,7 @@ fn parse(text: &str) -> Result<Parsed, ConfigError> {
         java_digest: parse_digest(values["java_sha256"])?,
         jar_path: parse_path(values["jar_path"])?,
         jar_digest: parse_digest(values["jar_sha256"])?,
+        unacked_ttl_ms: parse_ttl(values["unacked_ttl_ms"])?,
     })
 }
 
@@ -457,6 +468,14 @@ fn check_identity(
         return Err(ConfigError::WorkerIsBackend);
     }
     Ok(())
+}
+
+fn parse_ttl(value: &str) -> Result<u64, ConfigError> {
+    let ttl = parse_u64(value)?;
+    if ttl == 0 {
+        return Err(ConfigError::Parse);
+    }
+    Ok(ttl)
 }
 
 fn parse_u32(value: &str) -> Result<u32, ConfigError> {
@@ -808,6 +827,7 @@ mod tests {
             config.limits(),
             crate::budget::BudgetLimits::create(1, 1, 1, 1, 1, 1).expect("limits")
         );
+        assert_eq!(config.unacked_ttl_ms(), 86_400_000);
     }
 
     #[test]
@@ -826,6 +846,37 @@ mod tests {
             <[u8; 32]>::from(Sha256::digest(JAR_BYTES))
         );
         assert_eq!(runtime.confirm(), Ok(()));
+    }
+
+    #[test]
+    fn a_zero_or_missing_unacked_ttl_is_rejected() {
+        let fixture = Fixture::new();
+        let text = fs::read_to_string(&fixture.config).expect("read").replacen(
+            "unacked_ttl_ms=86400000\n",
+            "unacked_ttl_ms=0\n",
+            1,
+        );
+        fs::remove_file(&fixture.config).expect("remove");
+        write_config(&fixture.config, 0o600, &text);
+        assert_eq!(
+            DaemonConfig::open_with_owner(&fixture.config, fixture.owner),
+            Err(ConfigError::Parse)
+        );
+
+        let missing = Fixture::new();
+        let text = fs::read_to_string(&missing.config)
+            .expect("read")
+            .lines()
+            .filter(|line| !line.starts_with("unacked_ttl_ms="))
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n";
+        fs::remove_file(&missing.config).expect("remove");
+        write_config(&missing.config, 0o600, &text);
+        assert_eq!(
+            DaemonConfig::open_with_owner(&missing.config, missing.owner),
+            Err(ConfigError::Parse)
+        );
     }
 
     #[test]
@@ -1058,7 +1109,7 @@ mod tests {
     ) -> String {
         let runtime = socket.parent().expect("socket parent");
         format!(
-            "backend_uid={backend_uid}\nbackend_gid={backend_gid}\nworker_uid={worker_uid}\nworker_gid={worker_gid}\nsocket_path={}\njournal_path={}\nmount_root={}\njobs=1\nmounts=1\nbytes=1\ninodes=1\nquarantine_bytes=1\nquarantine_inodes=1\njava_path={}\njava_sha256={}\njar_path={}\njar_sha256={}\n",
+            "backend_uid={backend_uid}\nbackend_gid={backend_gid}\nworker_uid={worker_uid}\nworker_gid={worker_gid}\nsocket_path={}\njournal_path={}\nmount_root={}\njobs=1\nmounts=1\nbytes=1\ninodes=1\nquarantine_bytes=1\nquarantine_inodes=1\njava_path={}\njava_sha256={}\njar_path={}\njar_sha256={}\nunacked_ttl_ms=86400000\n",
             socket.display(),
             journal.display(),
             mounts.display(),
