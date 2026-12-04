@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fixture, decode, identity } from './catalog-effective-acl.fixture.mjs';
-import { IdentityKind, ObjectIdentity, ArtifactStatus } from './catalog-artifact.mjs';
+import { IdentityKind, ObjectIdentity, ArtifactStatus, ExactIdentityIndex, ArtifactVerifier, CatalogBoundary } from './catalog-artifact.mjs';
 import { Privilege, Result, Coverage } from './catalog-acl.mjs';
 import { EffectiveAcl, AuthorityContext } from './catalog-effective-acl.mjs';
 
@@ -157,4 +157,41 @@ test('a genuine artifact constructor cannot mint caller-fabricated verified inst
   const source = artifact();
   assert.throws(() => new source.constructor({ bytes: Buffer.from('forged'), digest: source.digest, provenance: {} },
     { raw: source.rawCatalog() }, source.index), TypeError);
+});
+test('protected lookup ignores an exported index prototype changed before decoding', () => {
+  const original = ExactIdentityIndex.prototype.lookup;
+  let source;
+  try {
+    ExactIdentityIndex.prototype.lookup = function (target) {
+      const binding = original.call(this, target);
+      return binding.row ? { ...binding, row: { ...binding.row, aclRaw: '{observer=r/owner}' } } : binding;
+    };
+    source = artifact();
+  } finally { ExactIdentityIndex.prototype.lookup = original; }
+  assert.equal(source.rawCatalog().catalog.relations[0].acl, null);
+  assert.equal(evaluate(source).result, Result.Unknown);
+  assert.equal(evaluate(source, column()).result, Result.Unknown);
+});
+test('decoder protected evidence ignores public verification and boundary prototype overrides', () => {
+  const verify = ArtifactVerifier.prototype.verify, decodeBoundary = CatalogBoundary.prototype.decode;
+  let source;
+  try {
+    CatalogBoundary.prototype.decode = function (...args) {
+      const decoded = decodeBoundary.apply(this, args);
+      decoded.catalog.relations[0].acl = '{observer=r/owner}';
+      return decoded;
+    };
+    ArtifactVerifier.prototype.verify = function (input) {
+      const verified = verify.call(this, input);
+      const raw = JSON.parse(verified.bytes);
+      raw.catalog.relations[0].acl = '{observer=r/owner}';
+      return { ...verified, bytes: Buffer.from(JSON.stringify(raw)) };
+    };
+    source = artifact();
+  } finally {
+    ArtifactVerifier.prototype.verify = verify;
+    CatalogBoundary.prototype.decode = decodeBoundary;
+  }
+  assert.equal(source.rawCatalog().catalog.relations[0].acl, null);
+  assert.equal(evaluate(source).result, Result.Unknown);
 });

@@ -158,7 +158,9 @@ function parseCatalog(bytes) {
 // This verifier checks consistency with a receipt authenticated by the caller.
 // Neither the artifact nor its checksum sidecar can authenticate that receipt.
 export class ArtifactVerifier {
-  verify(input) {
+  verify(input) { return verifyArtifactInput(input); }
+}
+function verifyArtifactInput(input) {
     requireThat(receipts.has(input?.trustedReceipt) && input.trustedReceipt !== ArtifactReceipt.Unknown, ArtifactProblem.MissingProvenance);
     const bytes = copyBytes(input.catalogBytes, MAX_CATALOG), checksum = copyBytes(input.checksumBytes, 128);
     const receipt = input.trustedReceipt.wire, actual = hash(bytes);
@@ -174,7 +176,6 @@ export class ArtifactVerifier {
       digest(receipt.migrationExecutor.executableSha256), provenance);
     requireThat(hash(copyBytes(input.executorBytes, MAX_BLOB)) === receipt.migrationExecutor.executableSha256, ArtifactProblem.Integrity);
     return { bytes, digest: actual, provenance: freeze(receipt) };
-  }
 }
 
 class RelationKind extends ClosedValue {
@@ -252,7 +253,9 @@ function rows(catalog, key) {
   const result = catalog[key] ?? []; requireThat(result.length <= 100000 && result.every(object)); return result;
 }
 export class CatalogBoundary {
-  decode(bytes, provenance) {
+  decode(bytes, provenance) { return decodeCatalogBytes(bytes, provenance); }
+}
+function decodeCatalogBytes(bytes, provenance) {
     const raw = parseCatalog(bytes), catalog = raw?.catalog;
     requireThat(object(raw) && object(catalog));
     requireThat(raw.commit === provenance.sourceCommit, ArtifactProblem.MissingProvenance);
@@ -296,7 +299,6 @@ export class CatalogBoundary {
         dependency.referenced_object.length > 0 && DependencyKind.fromWire(dependency.deptype) !== DependencyKind.Unknown);
     }
     return { raw, catalog, collections, roles };
-  }
 }
 
 function verifyMigrations(raw, input) {
@@ -326,6 +328,7 @@ function verifyMigrations(raw, input) {
 
 // Identity binding is deliberately separate from ACL evaluation. Recognized
 // irrelevant relation kinds are retained with ObjectKind.Unknown, never grants.
+const protectedIndexLookups = new WeakMap();
 export class ExactIdentityIndex {
   #rows = new Map();
   constructor(key, decoded, digest) {
@@ -368,9 +371,11 @@ export class ExactIdentityIndex {
         (Array.isArray(raw.proconfig) && raw.proconfig.every(text))));
       add(IdentityKind.Function, raw, `$.catalog.functions[${i}]`, ObjectKind.Function);
     });
+    protectedIndexLookups.set(this, identity => this.#lookup(identity));
     Object.freeze(this);
   }
-  lookup(identity) {
+  lookup(identity) { return this.#lookup(identity); }
+  #lookup(identity) {
     const row = identities.has(identity) && identity.key !== null ? this.#rows.get(identity.key) : null;
     return Object.freeze({ status: row ? BindingStatus.Bound : BindingStatus.Unknown,
       problem: row ? null : ArtifactProblem.MissingIdentity, coverage: Coverage.Unknown, row: row ?? null });
@@ -378,8 +383,8 @@ export class ExactIdentityIndex {
 }
 
 // Identity, not caller-supplied status/prototype, authenticates decoder output.
-// Capture the lookup method here so consumers never call an overridden public
-// rawCatalog/lookup method on an otherwise genuine artifact instance.
+// Protected lookup closes over the index's private rows; no public prototype
+// method is captured or consulted while producing trusted composition evidence.
 const verifiedArtifacts = new WeakMap();
 export function verifiedArtifactEvidence(artifact) { return verifiedArtifacts.get(artifact) ?? null; }
 class VerifiedArtifact {
@@ -390,7 +395,7 @@ class VerifiedArtifact {
     this.status = ArtifactStatus.ConsistentSource; this.problem = null; this.coverage = Coverage.Unknown;
     this.digest = verified.digest; this.provenance = verified.provenance; this.index = index;
     verifiedArtifacts.set(this, Object.freeze({ digest: verified.digest, raw: this.#raw,
-      lookup: index.lookup.bind(index) }));
+      lookup: protectedIndexLookups.get(index) }));
     Object.freeze(this);
   }
   originalBytes() { return Buffer.from(this.#bytes); }
@@ -399,8 +404,8 @@ class VerifiedArtifact {
 export class ArtifactDecoder {
   decode(input) {
     try {
-      const verified = new ArtifactVerifier().verify(input);
-      const decoded = new CatalogBoundary().decode(verified.bytes, verified.provenance);
+      const verified = verifyArtifactInput(input);
+      const decoded = decodeCatalogBytes(verified.bytes, verified.provenance);
       verifyMigrations(decoded.raw, input);
       return new VerifiedArtifact(token, verified, decoded, new ExactIdentityIndex(token, decoded, verified.digest));
     } catch (error) {
