@@ -17,6 +17,16 @@ Only conflict: adjacent Added entries in CHANGELOG; preserved checkout SKU and b
 
 Raw local logs and temporary runner config were moved out of the repository to sibling workspace folder `work/buyer-559-local-checks-20261204/` for diagnosis. No committed test configuration change.
 
+### Bounded unit-test diagnosis and completed serial rerun
+
+On exact local head `1b19fe87e81dba4d86a5c77c8e512ebe84e69ac7`, a focused sandboxed retry again failed during esbuild ancestor-directory access (`Acceso denegado`); the same focused command outside the sandbox passed. This is a confirmed environment restriction. A temporary external reporter then showed steady suite start/end progress with one worker. A successful focused run also remained silent between `RUN` and its final summary, so silence alone did not establish a hung suite. No concrete product/test-code failure was found or fixed.
+
+- Focused command: `npm test -- --runner-config='../../buyer-559-local-checks-20261204/diagnostic-single-worker.mts' --include='**/*order-history*.spec.ts' --include='**/customer-order-empty-state.spec.ts' --include='**/order-facts.component.spec.ts' --include='**/customer-orders-session-fence.store.spec.ts' --include='**/customer-order-detail.store.spec.ts' --include='**/app.route-coverage.spec.ts'`: **PASS 10 suites / 70 tests**, exit 0, 14.65s. External runner configuration: `test.maxWorkers = 1`.
+- Complete command: `npm test -- --runner-config='../../buyer-559-local-checks-20261204/diagnostic-single-worker.mts'`, outside the sandbox, with `test.maxWorkers = 1`, the default reporter and temporary module-progress hooks: **PASS 272 suites / 1947 tests**, exit 0, 384.65s. Build preparation took 12.036s; execution started 2026-12-04 17:49:35 America/Buenos_Aires. The full run completed within its eight-minute bound.
+- Raw complete-run log: sibling workspace `work/buyer-559-local-checks-20261204/buyer-559-full-serial-20261204.log`; diagnostic notes: `diagnosis-20261204.md`. Temporary runner configuration was removed after execution. Only the diagnostic runner process trees were stopped for the earlier interrupted attempts; the complete and focused runs exited normally. No browser, NVDA or audio was invoked during this diagnosis.
+
+The current-head unit gate is now green under the recorded serial runner configuration. This does not claim a successful default-concurrency run, a completed `npm run verify`, a production build, hosted execution or any remaining gate below.
+
 ## Pending gates — remains draft / NO-GO to publish or merge
 
 1. #545 must close audible reader F6 with actual evidence, hosted/final-base gates and merge. Its current F6 NO-GO is unchanged.
