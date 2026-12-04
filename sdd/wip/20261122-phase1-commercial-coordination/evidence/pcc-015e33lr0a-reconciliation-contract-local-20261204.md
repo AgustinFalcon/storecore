@@ -1,7 +1,8 @@
 # R0A reconciliation contract — local documentary receipt
 
-Base: `d296c203e4407bace88d0e839af6f5eb053110e3` (#585 head).
-Branch: `docs/storecore-r0a-reconciliation-contract-20261204`.
+Initial base: `d296c203e4407bace88d0e839af6f5eb053110e3` (#585 head).
+Rebased base: merged `master` `a1f44f5f50c33a5d544a081e46e90307392c4355`.
+Branch: `chore/storecore-r0a-reconciliation-contract-20261204`.
 Worktree: `work/storecore-r0a-reconciliation-contract`.
 Scope: [proposed contract](../3-tasks/e33l-r0a-artifact-reconciliation.md),
 parent manifest reference, plan, pending task, STATUS and this receipt only.
@@ -23,8 +24,13 @@ This matches the candidate recorded in the earlier static-census receipt, but
 is not a validator PASS. The first current-base run was interrupted after its
 bounded review window. A second baseline run completed on #585 head
 `d296c203e4407bace88d0e839af6f5eb053110e3` with exit 1 and the same sole
-candidate, `ENTITY: the` at the same path. This branch did not introduce that
-candidate. Neither run is a validator PASS; no kit or unrelated spec was edited.
+candidate, `ENTITY: the` at the same path. The #585 premerge branch did not
+introduce that candidate. Neither run is a validator PASS; no kit or unrelated
+spec was edited. After the rebase, the checker ran again to completion on exact
+merged `master` `a1f44f5f50c33a5d544a081e46e90307392c4355` and this
+documentary branch. Both again exited 1 with the same sole `ENTITY: the`
+candidate at the same checkout-line-identity spec path. The rebase introduced
+no new checker finding.
 
 The base-to-branch diff changes no `1-functional/spec.md` or `2-technical/spec.md`.
 The completed baseline comparison above is the conflict-check evidence; the

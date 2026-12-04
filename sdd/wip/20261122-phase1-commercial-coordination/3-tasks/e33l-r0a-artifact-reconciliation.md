@@ -10,8 +10,9 @@ runtime cutover, application execution or connector activation is authorized.
 
 ## Baseline and immutable input
 
-The documentary branch starts at #585 head
-`d296c203e4407bace88d0e839af6f5eb053110e3`; its master base is
+The documentary branch starts at merged #585 master
+`a1f44f5f50c33a5d544a081e46e90307392c4355`. Its source capture ran on
+#585 head `d296c203e4407bace88d0e839af6f5eb053110e3`, whose master base was
 `1b2f391a960e3ff969531a4f70e966014026614b`. The coordinator reports successful
 fresh PG16 observation in [run 47424025882](https://github.com/AgustinFalcon/storecore/actions/runs/47424025882),
 artifact `15888473398`, synthetic merge
@@ -24,7 +25,8 @@ this documentary cut. A future reconciler must independently verify those
 identities and bytes before accepting a reconciliation result.
 The [local capture receipt](../evidence/pcc-015e33lr0a-pristine-capture-local-20261204.md)
 records an earlier run; its checksum must not be substituted for this artifact.
-Neither raw capture success nor this proposal establishes final Verify status.
+Neither raw capture success nor this proposal establishes postmerge Verify or
+runtime readiness.
 
 Future reconciliation consumes existing files only. It must verify the JSON
 bytes against `catalog.sha256`, reject an unsupported format, and preserve the
