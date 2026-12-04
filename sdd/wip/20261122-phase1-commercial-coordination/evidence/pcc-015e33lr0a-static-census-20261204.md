@@ -274,13 +274,19 @@ column/lock dependencies must still be reconciled separately before an ACL cut.
   the named source gaps above, not the whole-datasource least-privilege manifest.
 - R0A remains pending; R0B/R0C/R1, migration allocation, reviews, real-login
   fresh/upgrade/lifecycle tests, E33-L GREEN and activation gates are unchanged.
-  No tasks.json status or implementation approval is modified.
+  The R0A task remains `pending`; its evidence pointer now links to the
+  dedicated R0A manifest. No implementation approval is modified.
 
 ## Check results — local documentary validation
 
 - PASS: `git diff --check` (rerun after the final documentary edits).
-- PASS: changed/untracked path allowlist contains only this receipt and the
-  parent manifest; no SQL/Kotlin/test/tasks.json changes.
+- PASS at the original static-census check (before the later evidence-pointer
+  edit): changed/untracked path allowlist contained only this receipt and the
+  parent manifest. The final documentary diff also changes the R0A evidence
+  pointer in `tasks.json`; no SQL, Kotlin or test files are changed.
+- PASS on the final base-to-head scope: `git diff --name-only
+  005bfe855770ef7216a87cb18e26d6cce5bc79f6` lists five paths, all under
+  `sdd/`: this receipt, the R0A manifest, two review receipts and `tasks.json`.
 - PASS: four relative Markdown links in the two changed documents resolve.
 - PASS: all 18 V48-V57 CREATE TABLE names occur as relation inventory rows.
 - PASS: 64 distinct V48-V57 function declarations/replacements have final
