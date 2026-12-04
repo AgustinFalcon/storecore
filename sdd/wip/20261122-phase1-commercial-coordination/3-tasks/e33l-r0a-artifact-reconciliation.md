@@ -62,6 +62,64 @@ not authority inherited from the capture-only implementation of #585.
 
 ## Closed result model and responsibility boundaries
 
+### REC-02B bounded local artifact decoder (in progress)
+
+Coordinator authorization on 2026-12-04 permits this isolated local slice from
+`4e996e9a350075d493f8c683bc5d25e54402b099`, with SDD-kit and ub-mode. No parent
+task closes. Source verification and exact binding are distinct from ACL
+authority and coverage. The observable result is either ConsistentSource with a
+read-only exact identity index, or blocking Unknown with no usable index.
+Coverage remains Unknown in both cases. No Denied or runtime GO is emitted.
+ConsistentSource means consistency conditional on the caller's attestation,
+not authenticity established by this module. `ArtifactReceipt.fromWire` requires
+the explicit closed `ReceiptTrust.CallerAttestedExternalVerification` assertion;
+its public constant is an API precondition, not cryptographic evidence. Plain
+receipts, default trust and wire fields claiming trust return Unknown. A caller
+unable to establish external trust must not provide that assertion.
+
+The pure input boundary accepts original catalog bytes, exact catalog.sha256
+sidecar bytes, an EXTERNALLY authenticated run/artifact/merge-parent receipt,
+supplied migration blobs and the supplied offline-executor executable blob.
+The caller owns receipt authentication; a JSON field claiming trust does not
+provide authentication. The receipt must independently bind the original digest,
+source/synthetic merge, ordered base/head parents, run/artifact IDs and distinct
+offline executor identity/executable digest. The collector supplies none of the
+run/artifact or executor provenance: absent external receipt blocks acceptance.
+The decoder does not download or authenticate hosted receipts itself.
+
+Separate digest/provenance verification, collector decoding and identity binding.
+Verify byte hashes before bounded strict UTF-8 JSON decoding; reject duplicate
+JSON keys, excessive depth/size, NUL and malformed Unicode. Preserve original
+bytes, metadata, raw NULL/empty ACLs, digest and JSON paths defensively. Normalize
+collector nullable json_agg fields to empty collections only when explicitly
+present. Verify supplied migration inventory/hash equality and one successful SQL
+Flyway row per supplied script; preserve Flyway checksums without claiming a
+Flyway checksum recomputation or historical execution proof.
+
+Exact identities: database(name), schema(name), relation(schema,name), live column
+(schema,relation,attnum,name), function(schema,name,identity arguments opaque).
+No splitting or normalizing argument text, qualified names or delimiters. Missing
+and invalid lookup identities yield Unknown; duplicate identities, conflicting
+column ordinal/name identities and orphan columns block the artifact. PG16/read
+only is required. Recognized ordinary/partitioned tables and sequences retain
+ObjectKind; indexes/composite/toast are explicitly irrelevant to ACL evaluation.
+Views, foreign tables, unsupported relation/function kinds stay blocking Unknown.
+No schema completeness, grant, membership, RLS, dependency interpretation or
+function-body safety is inferred from raw metadata.
+
+Ordered local tasks and gates:
+
+1. Add this scope and behavior tests; observe RED before production code.
+2. Implement bounded verification, closed boundary types and immutable exact index;
+   observe GREEN on source/provenance, malformed/adversarial and tuple binding cases.
+3. Run ACL/collector/hygiene regressions, syntax/whitespace/SDD JSON checks and the
+   Desktop conflict validator against candidate and unchanged baseline. Record
+   tooling failures as limitations. Persist evidence before local commit.
+
+Evidence: `../evidence/pcc-015e33lr0a-rec02b-local-20261204.md`. No CLI, file I/O,
+SQL, DB, process or network adapter; only Node's built-in cryptographic hash.
+REC-02 as a whole, REC-03/04/05, historical provenance and PG16 oracle remain open.
+
 ### REC-02A local preparatory task (in progress)
 
 Observable acceptance: pure Node modules decode ACL text without executing SQL,
