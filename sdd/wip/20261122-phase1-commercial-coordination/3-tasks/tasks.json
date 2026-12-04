@@ -3,6 +3,7 @@
   "status": "approved_for_bounded_implementation",
   "deliveryOrder": ["notifications", "calendar", "reporting", "loyalty"],
   "tasks": [
+    {"id":"PCC-015E33LR0A-REC02A","slice":"r0a-local-acl-preparation","status":"in_progress","title":"Prepare pure ACL parser/defaults and independent INHERIT/SET graph traversal; REC-02 remains pending","evidence":"evidence/pcc-015e33lr0a-rec02a-local-20261204.md"},
     {"id":"PCC-001","slice":"notifications","status":"completed","title":"Close domain vocabularies, transitions and source fingerprint rules"},
     {"id":"PCC-002","slice":"notifications","status":"completed","title":"Add constrained PostgreSQL schema, repositories and command receipts"},
     {"id":"PCC-003A","slice":"notifications","status":"completed","title":"Add USER API, permissions, CSRF, pagination and receipt recovery"},
