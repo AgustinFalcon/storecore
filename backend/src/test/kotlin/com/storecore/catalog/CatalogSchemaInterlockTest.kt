@@ -59,6 +59,37 @@ class CatalogSchemaInterlockTest {
         }
     }
 
+    @Test fun `offline migration requires its own complete unambiguous environment`() {
+        linuxOnly()
+        val jar = artifact("current.jar", "3\n")
+        for (name in listOf("STORECORE_MIGRATION_DB_URL", "STORECORE_MIGRATION_DB_USERNAME", "STORECORE_MIGRATION_DB_PASSWORD")) {
+            Files.deleteIfExists(temporary.resolve("java.log"))
+            val result = migrate(jar, mapOf(name to ""))
+            assertEquals(78, result.exitCode, name)
+            assertFalse(Files.exists(temporary.resolve("java.log")), name)
+        }
+        for (name in listOf("STORECORE_DB_URL", "STORECORE_DB_USERNAME", "STORECORE_DB_PASSWORD",
+            "LOADER_PATH", "LOADER_MAIN", "SPRING_APPLICATION_JSON", "SPRING_FLYWAY_URL", "FLYWAY_URL")) {
+            Files.deleteIfExists(temporary.resolve("java.log"))
+            val result = migrate(jar, mapOf(name to "override-secret-fixture"))
+            assertEquals(78, result.exitCode, name)
+            assertFalse(Files.exists(temporary.resolve("java.log")), name)
+            assertFalse(result.output.contains("override-secret-fixture"))
+        }
+    }
+
+    @Test fun `offline migration denies URL credentials and query properties`() {
+        linuxOnly()
+        val jar = artifact("current.jar", "3\n")
+        for (url in listOf("jdbc:postgresql://user:secret@localhost/db", "jdbc:postgresql://localhost/db?sslmode=require")) {
+            Files.deleteIfExists(temporary.resolve("java.log"))
+            val result = migrate(jar, mapOf("STORECORE_MIGRATION_DB_URL" to url))
+            assertEquals(78, result.exitCode)
+            assertFalse(Files.exists(temporary.resolve("java.log")))
+            assertFalse(result.output.contains(url))
+        }
+    }
+
     @Test fun `mismatch missing corrupt or unreachable database marker never launches java`() {
         linuxOnly()
         val jar = artifact("current.jar", "3\n")
@@ -185,11 +216,13 @@ done > "${temporary.resolve("java.log")}"
         val process = ProcessBuilder("sh", "scripts/migrate-catalog-schema.sh", jar.toString())
             .directory(Path.of(".").toAbsolutePath().normalize().toFile())
             .redirectErrorStream(true).apply {
-                listOf("JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS")
+                environment().keys.filter { it.startsWith("STORECORE_DB_") || it.startsWith("STORECORE_MIGRATION_DB_") ||
+                    it.startsWith("SPRING_") || it.startsWith("FLYWAY_") || it.startsWith("LOADER_") ||
+                    it in listOf("JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS") }.toList()
                     .forEach(environment()::remove)
-                environment()["STORECORE_DB_URL"] = "jdbc:postgresql://database/storecore"
-                environment()["STORECORE_DB_USERNAME"] = "storecore"
-                environment()["STORECORE_DB_PASSWORD"] = "secret"
+                environment()["STORECORE_MIGRATION_DB_URL"] = "jdbc:postgresql://database/storecore"
+                environment()["STORECORE_MIGRATION_DB_USERNAME"] = "offline-fixture"
+                environment()["STORECORE_MIGRATION_DB_PASSWORD"] = "secret"
                 environment()["STORECORE_JAVA_BIN"] = java.toString()
                 environment().putAll(extraEnvironment)
             }.start()

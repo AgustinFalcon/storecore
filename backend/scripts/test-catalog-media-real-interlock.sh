@@ -40,7 +40,14 @@ export STORECORE_DB_USERNAME=${STORECORE_DB_USERNAME:-storecore}
 export STORECORE_DB_PASSWORD=${STORECORE_DB_PASSWORD:-storecore}
 psql_url=${STORECORE_PSQL_URL:-postgresql://storecore:storecore@127.0.0.1:5434/storecore}
 
-sh backend/scripts/migrate-catalog-schema.sh "$current_jar"
+# Disposable CI owner fixture only: this does not prove production separation.
+(
+  export STORECORE_MIGRATION_DB_URL="$STORECORE_DB_URL"
+  export STORECORE_MIGRATION_DB_USERNAME="$STORECORE_DB_USERNAME"
+  export STORECORE_MIGRATION_DB_PASSWORD="$STORECORE_DB_PASSWORD"
+  unset STORECORE_DB_URL STORECORE_DB_USERNAME STORECORE_DB_PASSWORD
+  sh backend/scripts/migrate-catalog-schema.sh "$current_jar"
+)
 psql "$psql_url" -X -v ON_ERROR_STOP=1 <<'SQL'
 INSERT INTO users(email,password_hash,first_name,last_name)
 VALUES ('media-interlock@example.test','$argon2id$fixture','Media','Interlock');
