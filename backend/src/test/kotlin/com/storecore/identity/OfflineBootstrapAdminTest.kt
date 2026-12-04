@@ -31,7 +31,7 @@ class OfflineBootstrapAdminTest {
     @Test fun `bootstrap refuses runtime migration and process authority overrides without revealing values`() {
         for (key in listOf("STORECORE_DB_PASSWORD", "STORECORE_MIGRATION_DB_PASSWORD", "SPRING_DATASOURCE_URL",
             "SPRING_FLYWAY_URL", "SPRING_CONFIG_IMPORT", "SPRING_APPLICATION_JSON", "FLYWAY_URL", "LOADER_PATH",
-            "LOADER_MAIN", "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS")) {
+            "LOADER_MAIN", "loader_path", "loader.config.location", "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS")) {
             for (value in listOf("", "override-secret-fixture")) {
                 val failure = assertThrows(IllegalArgumentException::class.java) {
                     BootstrapDatabaseConfiguration.fromEnvironment(environment + (key to value))

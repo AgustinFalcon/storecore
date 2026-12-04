@@ -7,8 +7,8 @@ provisioning, migration execution, deployment or E33-L GREEN.
 The shell wrapper and direct `CatalogSchemaMigrationRunner` require all three
 `STORECORE_MIGRATION_DB_URL`, `STORECORE_MIGRATION_DB_USERNAME` and
 `STORECORE_MIGRATION_DB_PASSWORD` values. Missing or blank values fail before
-connection. Any ambient `STORECORE_DB_*` variable, including an empty one,
-is rejected. Neither path falls back to runtime credentials.
+connection. Any ambient `STORECORE_DB_*` or `STORECORE_BOOTSTRAP_DB_*` variable,
+including an empty one, is rejected. Neither path falls back to runtime credentials.
 
 The offline URL accepts only a plain PostgreSQL JDBC host/optional-port/database
 form. Userinfo, query parameters, fragments and alternate URL forms are denied.
@@ -38,3 +38,8 @@ The existing media-interlock CI fixture deliberately reuses its disposable owner
 credential in an isolated subshell, with the runtime namespace unset. Passwords
 are exported by shell builtins rather than passed as external-command arguments.
 That fixture verifies compatibility admission, not production role separation.
+
+The combined [fixed-entry packaging correction](e33l-r0b-offline-packaged.md)
+replaces the earlier configurable launcher with a dedicated executable jar.
+The initial namespace-only approval is historical and does not approve this
+correction; two new independent reviews and hosted Verify remain required.

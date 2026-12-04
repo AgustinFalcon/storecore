@@ -43,7 +43,7 @@ class CatalogSchemaInterlockTest {
         val result = migrate(jar)
         assertEquals(0, result.exitCode, result.output)
         assertEquals(
-            "-Dloader.main=com.storecore.catalog.CatalogSchemaMigrationRunner|-cp|$jar|org.springframework.boot.loader.launch.PropertiesLauncher",
+            "-jar|$jar",
             Files.readString(temporary.resolve("java.log")).trim(),
         )
     }
@@ -152,6 +152,11 @@ class CatalogSchemaInterlockTest {
     private fun artifact(name: String, version: String?): Path {
         val path = temporary.resolve(name)
         JarOutputStream(Files.newOutputStream(path)).use { jar ->
+            jar.putNextEntry(JarEntry("META-INF/MANIFEST.MF"))
+            jar.write(("Manifest-Version: 1.0\r\n" +
+                "Main-Class: org.springframework.boot.loader.launch.JarLauncher\r\n" +
+                "Start-Class: com.storecore.catalog.CatalogSchemaMigrationRunner\r\n\r\n").toByteArray())
+            jar.closeEntry()
             if (version != null) {
                 jar.putNextEntry(JarEntry("BOOT-INF/classes/catalog-schema-compatibility-version.txt"))
                 jar.write(version.toByteArray())
@@ -216,7 +221,7 @@ done > "${temporary.resolve("java.log")}"
         val process = ProcessBuilder("sh", "scripts/migrate-catalog-schema.sh", jar.toString())
             .directory(Path.of(".").toAbsolutePath().normalize().toFile())
             .redirectErrorStream(true).apply {
-                environment().keys.filter { it.startsWith("STORECORE_DB_") || it.startsWith("STORECORE_MIGRATION_DB_") ||
+                environment().keys.filter { it.startsWith("STORECORE_DB_") || it.startsWith("STORECORE_MIGRATION_DB_") || it.startsWith("STORECORE_BOOTSTRAP_DB_") ||
                     it.startsWith("SPRING_") || it.startsWith("FLYWAY_") || it.startsWith("LOADER_") ||
                     it in listOf("JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS") }.toList()
                     .forEach(environment()::remove)

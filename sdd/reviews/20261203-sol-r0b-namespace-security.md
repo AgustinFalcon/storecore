@@ -1,6 +1,11 @@
 VERDICT: APPROVED
 
-# R0B offline migration namespace — security review
+# R0B offline migration namespace — historical security review
+
+Historical receipt for the exact implementation head below only. It does not
+approve this combined packaging change. An ambient PropertiesLauncher P1 was
+subsequently identified; new independent architecture/security reviews are
+required after the fixed-entry implementation.
 
 - Requested independent lane: GPT-6.1 Sol, medium; exact runtime provider/model/effort identity is not independently attested, and no GitHub approval click is claimed.
 - Exact reviewed base: `cd420f8d479566087b17b3de2000646b83a82172`.

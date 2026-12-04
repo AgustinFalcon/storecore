@@ -25,11 +25,12 @@ class CatalogSchemaMigrationEnvironmentTest {
     }
 
     @Test fun `runtime namespace is rejected even with a complete offline configuration`() {
-        for (name in listOf("STORECORE_DB_URL", "STORECORE_DB_USERNAME", "STORECORE_DB_PASSWORD")) {
+        for (name in listOf("STORECORE_DB_URL", "STORECORE_DB_USERNAME", "STORECORE_DB_PASSWORD",
+            "STORECORE_BOOTSTRAP_DB_URL", "STORECORE_BOOTSTRAP_DB_USERNAME", "STORECORE_BOOTSTRAP_DB_PASSWORD")) {
             for (value in listOf("", "runtime-secret-fixture")) {
                 val result = run(offline + (name to value))
                 assertTrue(result.first != 0)
-                assertTrue(result.second.contains("Runtime database environment is not supported"), result.second)
+                assertTrue(result.second.contains("Runtime or bootstrap database environment is not supported"), result.second)
                 assertFalse(result.second.contains("runtime-secret-fixture"))
             }
         }
@@ -37,7 +38,7 @@ class CatalogSchemaMigrationEnvironmentTest {
 
     @Test fun `offline runner rejects configuration and loader overrides before connecting`() {
         for (name in listOf("SPRING_DATASOURCE_URL", "SPRING_FLYWAY_URL", "SPRING_CONFIG_IMPORT",
-            "SPRING_APPLICATION_JSON", "FLYWAY_URL", "LOADER_PATH", "LOADER_MAIN")) {
+            "SPRING_APPLICATION_JSON", "FLYWAY_URL", "LOADER_PATH", "LOADER_MAIN", "loader_path", "loader.config.location")) {
             val result = run(offline + (name to "override-secret-fixture"))
             assertTrue(result.first != 0)
             assertTrue(result.second.contains("Migration configuration overrides are not supported"), result.second)
@@ -70,7 +71,7 @@ class CatalogSchemaMigrationEnvironmentTest {
         val classpath = System.getProperty("surefire.test.class.path") ?: System.getProperty("java.class.path")
         val process = ProcessBuilder(java, "-cp", classpath,
             "com.storecore.catalog.CatalogSchemaMigrationRunner").redirectErrorStream(true).redirectOutput(outputFile.toFile()).apply {
-            environment().keys.filter { it.startsWith("STORECORE_DB_") || it.startsWith("STORECORE_MIGRATION_DB_") ||
+            environment().keys.filter { it.startsWith("STORECORE_DB_") || it.startsWith("STORECORE_MIGRATION_DB_") || it.startsWith("STORECORE_BOOTSTRAP_DB_") ||
                 it.startsWith("SPRING_") || it.startsWith("FLYWAY_") || it.startsWith("LOADER_") ||
                 it in listOf("JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS") }.toList()
                 .forEach(environment()::remove)

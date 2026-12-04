@@ -9,8 +9,8 @@ object CatalogSchemaMigrationRunner {
     fun main(args: Array<String>) {
         require(args.isEmpty()) { "Catalog migration does not accept arguments" }
         val environment = System.getenv()
-        require(environment.keys.none { it.startsWith("STORECORE_DB_") }) {
-            "Runtime database environment is not supported"
+        require(environment.keys.none { it.startsWith("STORECORE_DB_") || it.startsWith("STORECORE_BOOTSTRAP_DB_") }) {
+            "Runtime or bootstrap database environment is not supported"
         }
         require(environment.keys.none { isOverride(it) }) {
             "Migration configuration overrides are not supported"
@@ -40,6 +40,6 @@ object CatalogSchemaMigrationRunner {
     private fun isOverride(name: String): Boolean =
         name.startsWith("SPRING_DATASOURCE_") || name.startsWith("SPRING_FLYWAY_") ||
             name.startsWith("SPRING_CONFIG_") || name == "SPRING_APPLICATION_JSON" ||
-            name.startsWith("FLYWAY_") || name.startsWith("LOADER_") ||
+            name.startsWith("FLYWAY_") || name.uppercase().replace('.', '_').startsWith("LOADER_") ||
             name in setOf("JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS")
 }

@@ -310,6 +310,9 @@ role switch prove current production confinement or full runtime privileges.
   The [bounded offline-bootstrap cut](e33l-r0b-offline-bootstrap.md) removes
   privileged initial-admin bootstrap from runtime component scanning only;
   it does not close the remaining R0B or runtime cutover gates.
+  The [fixed-entry packaging correction](e33l-r0b-offline-packaged.md) combines
+  those two cuts with dedicated executable artifacts; independent review and
+  hosted Verify remain required.
 - **PCC-015E33LR0C — pending identity safety**: refactor/guard identity and
   recovery FOR SHARE membership reads without broad roles/user_roles UPDATE
   grants or weaker revocation/session issuance serialization. Real-login
