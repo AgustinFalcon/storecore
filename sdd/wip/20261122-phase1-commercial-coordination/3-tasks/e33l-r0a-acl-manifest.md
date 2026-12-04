@@ -186,7 +186,8 @@ still reconcile them with the whole-datasource manifest.
 | `calendar_events` | S/I; U(revision,definition_revision,lifecycle,snapshot) | H | V36:260-265 |
 | `calendar_definitions`, `calendar_reminder_rules`, `calendar_preflights`, `calendar_command_receipts`, `calendar_audit`, `calendar_command_bindings`, `calendar_preflight_requests` | S/I; no U/D | H | V36:260-265 |
 | `calendar_reminder_occurrences` | S/I; no direct U/D; lease/handoff through named functions | H | V36:261; V38:173; V39:214 |
-| `calendar_reminder_switch`, `calendar_switch_command_receipts`, `calendar_switch_audit`, `calendar_occurrence_handoffs` | S; no direct I/U/D | H | V36:264; V37:168-170; V39:212-214 |
+| `calendar_reminder_switch`, `calendar_switch_command_receipts`, `calendar_switch_audit` | S; no direct I/U/D | H | V36:264; V37:168-170 |
+| `calendar_occurrence_handoffs` | S; no direct I/U/D | M, V39:206 | V39:206,212-214 |
 
 ## Loyalty and dormant authority
 
@@ -248,7 +249,7 @@ Preserve exact overload identity; name-prefix grants are prohibited.
 | `calendar_exhaust_occurrence(UUID,UUID,INTEGER,TIMESTAMPTZ)` | X; M | same |
 | `calendar_settle_occurrence_failure(UUID,UUID,INTEGER,TEXT,TIMESTAMPTZ)` | X; M | same |
 | `calendar_lock_occurrence(UUID)`, `calendar_skip_leased_occurrence(UUID,UUID,INTEGER,TEXT,TIMESTAMPTZ)`, `calendar_complete_occurrence_handoff(UUID,UUID,INTEGER,UUID,TIMESTAMPTZ)` | X; M | V39:209-219 |
-| `calendar_reminder_runtime_admission()` | X; owner verification remains open | V40:42-43 |
+| `calendar_reminder_runtime_admission()` | X; M; deployed owner verification remains open | V40:41-43 |
 | `loyalty_admin_authorized(BIGINT,UUID)` | X; M | V41 final owner/ACL block |
 | `loyalty_admission_context(TEXT)` | X; M | V46:69-71 |
 | `loyalty_customer_read_wallet(BIGINT,UUID)`, `loyalty_customer_read_reservation(BIGINT,UUID,UUID)`, `loyalty_customer_record_rejection(BIGINT,UUID,UUID,BIGINT,VARCHAR,VARCHAR)` | X; M | V46:388-395 |
