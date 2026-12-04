@@ -1,21 +1,23 @@
 import { CommercialAmountPipe } from '../../shared/commercial-amount';
+import { OrderHistoryDatePipe } from '../../shared/order-history-date';
 import { ChangeDetectionStrategy, Component, Input } from '@angular/core';
 import { CustomerOrder } from '../../domain/order/order.entity';
 
 /** Both realms render only the allowlisted, already translated read projection. */
 @Component({
   selector: 'sc-order-facts',
-  imports: [CommercialAmountPipe],
+  imports: [CommercialAmountPipe, OrderHistoryDatePipe],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styles: [':host { display: block; min-width: 0; } .sc-panel, dd { min-width: 0; overflow-wrap: anywhere; }'],
   template: `
     @if (order; as value) {
       <section class="sc-panel" aria-label="Datos históricos de la orden">
         <h2>Datos de la orden</h2>
+        <p>Hora de Argentina</p>
         <dl>
           <dt>Número</dt><dd>{{ value.orderNumber ?? 'No disponible' }}</dd>
-          <dt>Creación</dt><dd>{{ value.createdAt ?? 'No disponible' }}</dd>
-          <dt>Actualización</dt><dd>{{ value.updatedAt ?? 'No disponible' }}</dd>
+          <dt>Creación</dt><dd>{{ value.createdAt | orderHistoryDate }}</dd>
+          <dt>Actualización</dt><dd>{{ value.updatedAt | orderHistoryDate }}</dd>
           <dt>Moneda</dt><dd>{{ value.currency.label }}</dd>
           <dt>Subtotal de productos</dt><dd>{{ value.subtotal | commercialAmount:value.currency }}</dd>
           <dt>Costo de envío</dt><dd>{{ value.shippingCost | commercialAmount:value.currency }}</dd>
@@ -47,7 +49,7 @@ import { CustomerOrder } from '../../domain/order/order.entity';
         <h3>Historial</h3>
         @if (value.timeline.value; as events) {
           <ol>
-            @for (event of events; track event.id) { <li>{{ event.kind.label }} · {{ event.occurredAt ?? 'Fecha no disponible' }}</li> }
+            @for (event of events; track event.id) { <li>{{ event.kind.label }} · {{ event.occurredAt | orderHistoryDate }}</li> }
           </ol>
           @if (!events.length) { <p>Sin eventos registrados.</p> }
         } @else { <p>{{ value.timeline.state.label }} @if (value.timeline.reason) { · {{ value.timeline.reason.label }} }</p> }

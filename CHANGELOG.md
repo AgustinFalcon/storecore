@@ -5,6 +5,7 @@
 ### Added
 
 - Identify same-name variants by SKU in checkout summaries and keep long lines readable with enlarged text ([#556](https://github.com/AgustinFalcon/storecore/issues/556)).
+- Present buyer order history with public order numbers, Argentina-time instants and typed empty states ([#558](https://github.com/AgustinFalcon/storecore/issues/558)).
 - Present truthful SKU prices, positive offers, cart amounts and historical order totals with accessible responsive states ([#544](https://github.com/AgustinFalcon/storecore/issues/544)).
 - Show the authenticated customer's private, read-only points wallet summary in checkout, with strict wire translation and session fencing ([#536](https://github.com/AgustinFalcon/storecore/issues/536)).
 

@@ -1,13 +1,13 @@
 <section class="sc-page" aria-labelledby="orders-title">
   <header class="sc-page-head">
-    <p class="sc-kicker">Cuenta customer</p>
-    <h1 id="orders-title">Mis órdenes</h1>
-    <p class="sc-page__lede">Sólo las órdenes de esta cuenta customer.</p>
+    <p class="sc-kicker">Mi cuenta</p>
+    <h1 id="orders-title">Mis pedidos</h1>
+    <p class="sc-page__lede">Consultá tus compras, pagos y entregas registradas.</p>
   </header>
   @if (authority !== Authority.Ready) {
     <p class="sc-callout" role="status">{{ authority.label }}</p>
   } @else {
-  <sc-order-list-controls [query]="query" [total]="total" [truncated]="truncated" [loading]="loading" [phase]="phase" (queryChange)="queryChange.emit($event)" />
+  <sc-order-list-controls [query]="query" [total]="total" [truncated]="truncated" [loading]="loading" [phase]="phase" [showResultCount]="!loading && !error" (queryChange)="queryChange.emit($event)" />
   @if (phase === Phase.Idle) {
     <p class="sc-callout" role="status">{{ phase.label }}</p>
     <button type="button" class="sc-btn sc-btn--secondary" (click)="retry.emit()">Consultar pedidos</button>
@@ -15,25 +15,25 @@
   <sc-feature-status
     [loading]="loading"
     [error]="error"
-    [empty]="phase === Phase.Loaded && orders.length === 0"
-    emptyText="Este customer no tiene órdenes."
+    [empty]="phase === Phase.Loaded && emptyState.visible"
+    [emptyText]="emptyState.label"
     (retry)="retry.emit()"
   />
-  @if (orders.length) {
+  @if (phase === Phase.Loaded && orders.length) {
     <ul class="sc-order-list">
       @for (order of orders; track order.id) {
         <li class="sc-card sc-order-card">
           <p>
-            <a [routerLink]="['/customer/orders', order.id]">{{ order.id }}</a>
+            <a [routerLink]="['/customer/orders', order.id]">{{ identity.listLabel(order) }}</a>
             <span class="sc-badge">orden {{ order.orderStatus.label }}</span>
             <span class="sc-badge sc-badge--info">pago {{ order.payment.value?.label ?? order.payment.state.label }}</span>
-            <span class="sc-badge sc-badge--warn">entrega {{ order.shipmentStatus.label }}</span>
+            <span class="sc-badge">entrega {{ order.shipmentStatus.label }}</span>
           </p>
-          <p>{{ order.orderNumber ?? 'Número no disponible' }} · {{ order.createdAt ?? 'Fecha no disponible' }}</p>
+          <p>{{ order.createdAt | orderHistoryDate }} · Hora de Argentina</p>
           <p class="sc-price"><span class="sc-price__kind">Total</span> {{ order.total | commercialAmount:order.currency }}</p>
           <ul class="sc-order-card__lines">
             @for (line of order.lines; track line.sku) {
-              <li>{{ line.name }} × {{ line.quantity }} · {{ line.effectiveUnitPrice | commercialAmount:order.currency }}</li>
+              <li>{{ line.name }} × {{ line.quantity }} · {{ line.effectiveUnitPrice | commercialAmount:order.currency }} c/u</li>
             }
           </ul>
         </li>
