@@ -1,0 +1,79 @@
+name: Pristine PostgreSQL 16 catalog
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/pristine-catalog.yml'
+      - 'backend/scripts/capture-pristine-catalog*'
+      - 'backend/scripts/migrate-catalog-schema.sh'
+      - 'backend/src/main/resources/db/migration/**'
+      - 'backend/src/main/kotlin/com/storecore/catalog/CatalogSchemaMigrationRunner.kt'
+      - 'backend/pom.xml'
+
+permissions:
+  contents: read
+
+jobs:
+  raw-pristine-observation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: pristine_catalog
+          POSTGRES_USER: offline_observer
+          POSTGRES_PASSWORD: disposable-ci-only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U offline_observer -d pristine_catalog"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '22.22.3'
+      - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
+        with:
+          distribution: temurin
+          java-version: '21.0.13+9.0.LTS'
+          check-latest: false
+          cache: maven
+          cache-dependency-path: backend/pom.xml
+      - name: Test capture boundaries without a database
+        run: node --test backend/scripts/capture-pristine-catalog.test.mjs
+      - name: Install observer prerequisites
+        run: sudo apt-get update && sudo apt-get install -y postgresql-client unzip
+      - name: Package fixed offline migration entry without starting tests or Spring
+        working-directory: backend
+        run: mvn -B -Dmaven.test.skip=true package
+      - name: Migrate empty disposable database with published migrations only
+        working-directory: backend
+        env:
+          STORECORE_MIGRATION_DB_URL: jdbc:postgresql://127.0.0.1:5432/pristine_catalog
+          STORECORE_MIGRATION_DB_USERNAME: offline_observer
+          STORECORE_MIGRATION_DB_PASSWORD: disposable-ci-only
+        run: sh scripts/migrate-catalog-schema.sh target/storecore-backend-0.1.0-SNAPSHOT-migration.jar
+      - name: Observe raw catalog in read-only transaction
+        env:
+          STORECORE_CATALOG_DISPOSABLE: pristine-pg16
+          STORECORE_CATALOG_PGHOST: 127.0.0.1
+          STORECORE_CATALOG_PGPORT: '5432'
+          STORECORE_CATALOG_PGDATABASE: pristine_catalog
+          STORECORE_CATALOG_PGUSER: offline_observer
+          STORECORE_CATALOG_PGPASSWORD: disposable-ci-only
+        run: node backend/scripts/capture-pristine-catalog.mjs "$RUNNER_TEMP/pristine-catalog"
+      - name: Record exact migration executable hash
+        working-directory: backend
+        run: sha256sum target/storecore-backend-0.1.0-SNAPSHOT-migration.jar > "$RUNNER_TEMP/pristine-catalog/migration-artifact.sha256"
+      - name: Preserve successful raw observation, without a runtime GO verdict
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pristine-catalog-${{ github.sha }}
+          path: ${{ runner.temp }}/pristine-catalog/
+          if-no-files-found: error
+          retention-days: 14

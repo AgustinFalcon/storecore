@@ -1,5 +1,39 @@
 # Migración e inicio del backend
 
+## Observación pristine PostgreSQL 16 (R0A pendiente)
+
+El workflow independiente `pristine-catalog.yml` empaqueta la entrada offline,
+migra un servicio descartable vacío y captura metadatos sin iniciar Spring,
+tests de integración, bootstrap ni fixtures. El collector no concede permisos,
+cambia propietarios ni crea roles; sólo las migraciones publicadas conservan
+sus efectos originales. El administrador offline del servicio no representa
+el principal runtime ni una instalación histórica de ownership mixto.
+
+`node scripts/capture-pristine-catalog.mjs /ruta/nueva/fuera/del/repo` requiere
+checkout limpio, `psql`, `STORECORE_CATALOG_DISPOSABLE=pristine-pg16` y las cinco
+variables `STORECORE_CATALOG_PGHOST`, `STORECORE_CATALOG_PGPORT`,
+`STORECORE_CATALOG_PGDATABASE`, `STORECORE_CATALOG_PGUSER` y
+`STORECORE_CATALOG_PGPASSWORD`, exclusivamente de un recurso descartable
+autorizado. La contraseña viaja por entorno, nunca por argumentos ni recibo.
+La etiqueta pristine depende del ciclo de vida documentado del recurso; el
+collector no consulta filas de negocio para intentar demostrar ausencia de datos.
+
+Usa `psql -X`, entorno libpq aislado y una transacción repeatable-read/read-only.
+Rechaza PostgreSQL distinto de 16 antes de leer el catálogo y publica sólo tras
+terminar con éxito. La única lectura fuera de `pg_catalog` es la metadata de
+`public.flyway_schema_history`. No lee cuerpos de funciones, hashes de password
+ni filas de usuarios; no llama writers o secuencias. `catalog.json` conserva SHA,
+hashes de migraciones, endpoint/observer, snapshot, ACL crudas, owners y objetos
+de `public`; `catalog.sha256` permite verificar sus bytes. Snapshot e identidad
+de ejecución varían: orden determinista no significa artefactos idénticos entre
+instancias. El workflow adjunta también el hash del ejecutable de migración.
+
+La captura raw no expande defaults/PUBLIC/herencia ni calcula privilegios
+efectivos por columna o caminos SET/INHERIT. No prueba mínimos legítimos,
+ownership histórico, autoridad de transferencia, runtime login, R0C ni GO.
+Campos ausentes/inaccesibles y diferencias requieren reconciliación separada.
+Test local sin base: `node --test scripts/capture-pristine-catalog.test.mjs`.
+
 En Linux, cada despliegue se ejecuta en este orden estricto:
 
 ```sh

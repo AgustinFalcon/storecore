@@ -5,6 +5,7 @@
 !/.github/
 !/.github/workflows/
 !/.github/workflows/verify.yml
+!/.github/workflows/pristine-catalog.yml
 !/.github/scripts/
 !/.github/scripts/**
 !/GOVERNANCE.md
