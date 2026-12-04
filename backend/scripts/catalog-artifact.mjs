@@ -162,7 +162,7 @@ export class ArtifactVerifier {
     requireThat(receipts.has(input?.trustedReceipt) && input.trustedReceipt !== ArtifactReceipt.Unknown, ArtifactProblem.MissingProvenance);
     const bytes = copyBytes(input.catalogBytes, MAX_CATALOG), checksum = copyBytes(input.checksumBytes, 128);
     const receipt = input.trustedReceipt.wire, actual = hash(bytes);
-    requireThat(new TextDecoder('utf-8', { fatal: true }).decode(checksum) === `${actual}  catalog.json\n`, ArtifactProblem.Integrity);
+    requireThat(checksum.equals(Buffer.from(`${actual}  catalog.json\n`, 'utf8')), ArtifactProblem.Integrity);
     requireThat(digest(receipt.artifactSha256) && receipt.artifactSha256 === actual, ArtifactProblem.Integrity);
     const provenance = ArtifactProblem.MissingProvenance;
     requireThat(numericId(receipt.runId) && numericId(receipt.artifactId) &&

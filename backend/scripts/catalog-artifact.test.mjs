@@ -248,3 +248,15 @@ test('numeric catalog lexemes cannot round into column ordinals, Flyway ranks or
     assert.equal(decode(input).status, ArtifactStatus.ConsistentSource);
   }
 });
+test('checksum sidecar bytes must match exactly, including any leading BOM', () => {
+  const { input } = fixture();
+  for (const checksumBytes of [Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), input.checksumBytes]),
+    Buffer.from(input.checksumBytes.toString('utf8').replace('\n', '\r\n')),
+    Buffer.concat([input.checksumBytes, Buffer.from('\n')])]) {
+    const result = decode({ ...input, checksumBytes });
+    assert.equal(result.status, ArtifactStatus.Unknown);
+    assert.equal(result.problem, ArtifactProblem.Integrity);
+    assert.equal(result.index, null);
+  }
+  assert.equal(decode(input).status, ArtifactStatus.ConsistentSource);
+});
