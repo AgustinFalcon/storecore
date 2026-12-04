@@ -12,11 +12,14 @@ The earlier architecture APPROVED was revoked for a missed P1 in configurable
 launch selection. Imported receipts refer only to their historical heads and
 do not approve the combined implementation. The previous architecture reviewer
 now implements this correction and cannot provide an independent review of it.
-Two new independent reviews and hosted Verify on the final head remain required.
+Two new independent reviews approved the implementation head `2a4cb9f2`
+without P0-P3 findings; see the architecture and security receipts in
+`sdd/reviews/20261204-sol-r0b-offline-packaged-*.md`. Hosted Verify on the
+final documentation head remains required.
 
 No SQL, grant, role, runtime Flyway/launcher or catalog compatibility version
 was changed. No alternate-main reproduction, real credential, PostgreSQL
-connection, migration, deployment, push, PR or merge was performed.
+connection, migration or deployment was performed during local validation.
 
 ## Behavioral RED
 
