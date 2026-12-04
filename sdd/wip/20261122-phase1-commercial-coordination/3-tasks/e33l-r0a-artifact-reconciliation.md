@@ -1,0 +1,184 @@
+# PCC-015E33LR0A — raw artifact reconciliation contract
+
+Status: **proposed documentary refinement; implementation pending approval**.
+This contract specifies follow-on work, not its implementation or GO. The
+[catalog observation contract](e33l-r0a-runtime-catalog-proof.md),
+[named manifest](e33l-r0a-acl-manifest.md) and
+[effective-role prerequisite](e33l-effective-role-precondition.md) remain gates.
+No SQL, grants, role provisioning, owner transfer, migration allocation,
+runtime cutover, application execution or connector activation is authorized.
+
+## Baseline and immutable input
+
+The documentary branch starts at #585 head
+`d296c203e4407bace88d0e839af6f5eb053110e3`; its master base is
+`1b2f391a960e3ff969531a4f70e966014026614b`. The coordinator reports successful
+fresh PG16 observation in [run 47424025882](https://github.com/AgustinFalcon/storecore/actions/runs/47424025882),
+artifact `15888473398`, synthetic merge
+`c0fcf5d645cb8c7c48c18b20328e61ed37afbab3` with those base/head parents,
+catalog SHA-256
+`d40dd8cd7088624a743ceeccdfc9d72b75180b84e7ea7a07a3583b24085d5a19`,
+57 successful Flyway records and 57 matching migration blobs.
+These are attributed coordination inputs, not a new artifact inspection in
+this documentary cut. A future reconciler must independently verify those
+identities and bytes before accepting a reconciliation result.
+The [local capture receipt](../evidence/pcc-015e33lr0a-pristine-capture-local-20261204.md)
+records an earlier run; its checksum must not be substituted for this artifact.
+Neither raw capture success nor this proposal establishes final Verify status.
+
+Future reconciliation consumes existing files only. It must verify the JSON
+bytes against `catalog.sha256`, reject an unsupported format, and preserve the
+original files unchanged. Record full source commit, actual synthetic/base/head
+identities, run/artifact IDs, artifact digest, migration executable hash,
+published migration hashes, Flyway success/checksums and PG16/read-only snapshot
+identity. Compare migration blobs to the exact source checkout; do not equate
+the observer, offline executor and runtime principal. A checksum checks byte
+integrity; trusted run provenance is a separate requirement. Missing provenance
+blocks acceptance, even if exploratory rows can be marked Unknown.
+
+## Proposed tasks before implementation
+
+- REC-01: freeze and review this input/output and privilege-semantics contract;
+  record unresolved source fields and acceptance tests. Documentary scope only.
+- REC-02: after separate bounded implementation approval, implement an offline
+  artifact decoder and ACL/reachability evaluator, with no database connection,
+  shell execution, environment repair or mutation commands in generated output.
+- REC-03: reconcile every named manifest object and exact overload with the
+  artifact, including unexpected objects and negative signatures. Emit a named
+  discrepancy worksheet, preserving unknowns rather than approving an allowlist.
+- REC-04: produce a separately reviewed statement/column worksheet for identity
+  and the local E33-L MP path first, then explicitly queue remaining callers.
+  Partial coverage cannot freeze the full datasource grant manifest.
+- REC-05: specify historical mixed-owner provenance and executor evidence in a
+  separate reviewed fixture contract before any historical fixture execution.
+
+All REC tasks remain pending. REC-02 through REC-05 are proposed future work,
+not authority inherited from the capture-only implementation of #585.
+
+## Closed result model and responsibility boundaries
+
+The future domain owns finite privilege, object-kind, consumer-kind, evidence
+source and result vocabularies. Use closed types with an Unknown case and a
+single boundary translator; no raw status strings in worksheet consumers.
+Separate artifact decoding, role traversal, ACL evaluation and discrepancy
+reconciliation, each with one responsibility. The domain must not import
+database, HTTP, UI or process-launch adapters.
+
+Distinguish ACL result Granted, Denied and Unknown from coverage Complete or
+Unknown, and from review disposition. Denied means the captured, complete
+authority model denies a named privilege; it never means a behavioral operation
+was executed. An observed positive grant can remain Granted while unresolved
+escape paths keep confinement coverage Unknown. Missing rows, fields, identities,
+unrecognized enum/ACL tokens, unsupported semantics or unresolved dependencies
+cannot become Denied. Unknown blocks any completeness or minimum-grant claim.
+
+## Proposed PG16 evaluation algorithm
+
+1. Decode objects by schema-qualified names, live column identity and exact
+   function identity arguments. Preserve the source JSON path, raw value and
+   checksum on each derived row. Never match overloads by name alone or derive
+   a sequence name from a naming convention. Classify irrelevant relation kinds
+   explicitly; unsupported kinds stay Unknown. Detect duplicates and missing
+   manifest objects as blocking discrepancies.
+2. Decode PostgreSQL ACL arrays and ACL items with their actual quoting/escaping,
+   grantor, grantee, privilege and grant-option semantics. Preserve NULL and an
+   explicit empty ACL distinctly. NULL uses PG16 object-kind defaults; it does
+   not mean no access. PUBLIC is a pseudo-principal, not a membership edge.
+   Current creator/schema `pg_default_acl` policy describes object creation;
+   do not add it again to existing objects or infer past policy from it.
+3. Build directed member-to-role graphs from captured PG16 membership options.
+   Compute INHERIT and SET reachability separately with complete edge paths,
+   cycle protection and every relevant option. For each SET-reachable identity,
+   calculate its inherited privileges separately; SET access is an escape path,
+   not an ordinary current-user grant. Record ADMIN edges and provisioning
+   hazards separately rather than treating ADMIN as table access. Account for
+   implicit `pg_database_owner` membership from the captured database owner.
+   Missing predefined-role semantics or external authorities remain Unknown.
+4. Union applicable direct, PUBLIC and inherited ACL grants for each identity.
+   Report grant options separately. Report ownership, superuser and other role
+   flags as independent structural/security authority; do not equate ownership
+   with an unconditional DML grant. Owner ALTER/DROP and grant-option authority
+   remain confinement failures even if an ordinary ACL privilege was revoked.
+   Freeze and validate PG16 special cases before marking coverage Complete.
+5. Evaluate database CONNECT/TEMP/CREATE and schema USAGE/CREATE separately.
+   For each live column calculate SELECT, INSERT, UPDATE and REFERENCES as the
+   union of applicable relation and column ACLs. A NULL column ACL does not
+   cancel a relation grant. Retain relation-only privileges separately, including
+   DELETE/TRUNCATE/TRIGGER; column grants cannot manufacture them. Distinguish
+   object ACL access from namespace prerequisites and actual usable operation.
+6. For each captured sequence evaluate USAGE/SELECT/UPDATE and attach the exact
+   dependency evidence for its identity/default column. Expand historical broad
+   sequence grants into final named rows. An ACL or dependency alone cannot
+   establish whether a legitimate INSERT requires a sequence grant; runtime
+   sequence UPDATE/setval remains forbidden by the parent contract.
+7. For functions evaluate exact-signature EXECUTE, including default PUBLIC and
+   inherited/SET routes. Attach owner, security mode and captured search_path.
+   Compare both approved and denied signatures, especially helpers, triggers,
+   dormant writers and V48-V57 replacements. SECURITY DEFINER metadata does not
+   prove a safe body or confer its owner's direct table rights to the caller.
+   Do not call functions or regrant trigger-function EXECUTE to repair a probe.
+8. Reconcile each result against manifest expectation and reviewed caller need.
+   Emit excess, missing, owner discrepancy, absent object and Unknown evidence
+   with exact supporting paths. Current authority is observation, not legitimate
+   minimum need; no output row may become an executable grant recommendation.
+
+Before trusting this evaluator, a separately approved validation cut must compare
+its semantics to catalog privilege/reachability results on disposable PG16.
+No such oracle, fixture provisioning or SQL execution is included here. Required
+cases include NULL/empty ACLs, quoted names, PUBLIC/default EXECUTE, grant options,
+relation-to-column coverage, owner self-revocation, implicit database-owner role,
+multiple/cyclic memberships, SET without INHERIT and INHERIT without SET. Unknown
+fields/tokens and unsupported object kinds require explicit fail-closed cases.
+
+## Worksheet and source-use acceptance
+
+Produce deterministic output keyed by object/column/signature, runtime identity,
+operation, raw/default ACL source, effective result, authority path, manifest
+expectation, caller classification, discrepancy and unresolved evidence. Keep
+fresh and historical datasets separate and bind every derived file to the raw
+digest and evaluator version. Never overwrite the raw receipt.
+
+For every reviewed caller record source revision/path/statement, SELECT
+expressions, predicates, joins, RETURNING reads, INSERT/defaults, UPDATE targets,
+ON CONFLICT reads/writes, row locks and trigger/deferred effects. Expand SELECT *
+against the captured schema. Track ordinary, offline and dormant consumers
+separately; unreviewed external/dynamic callers remain Unknown. Initial identity
+and MP coverage is explicitly partial. Identity membership and commerce locking
+stay subject to [R0C](e33l-r0c-identity-lock-contract.md); no invented UPDATE(id),
+role-table writes or weakened locking may resolve a worksheet discrepancy.
+
+## Capture gaps and historical proof boundary
+
+The current collector observes `public` application objects, global role rows,
+database identity and selected dependencies. It does not capture every schema
+or built-in function ACL, view security options, procedural body, RLS policy or
+external caller. Human-readable dependency descriptions are supporting evidence,
+not a guaranteed machine-readable dependency graph. Do not infer confinement
+outside this scope, view/trigger operational behavior or absence of escapes from
+omitted fields. Required enrichment needs its own reviewed capture contract.
+
+Historical acceptance requires an authorized fixture specification identifying
+the original checkpoint, provisioning/executor provenance, named owners/roles,
+published upgrade path through V57 and retained historical rows/checksums. List
+the actual current owner and authorized offline executor for every proposed
+owner operation, including its preconditions and inability to run as runtime.
+A pristine all-owner install, arbitrary role memberships, GRANT ALL, a migrator
+name or manufactured ownership distribution cannot substitute for that proof.
+No blanket REASSIGN OWNED or customer dump is needed or authorized. Until the
+fixture provenance exists, report historical proof unavailable, separately from
+whatever fresh-artifact reconciliation establishes.
+
+## Review and exit gates
+
+Documentary acceptance requires local whitespace/path/link/JSON/status checks,
+the Desktop SDD-kit conflict-check result with baseline comparison, and honest
+recording of tooling limitations. Publishing and merging are outside this local
+cut. Any later PR requires two independent GPT-6.1 Sol medium architecture and
+security reviews, exact base/head attribution and real hosted CI under repository
+rules. Documentary approval does not authorize REC implementation or migration.
+
+R0A remains pending until the full reviewed manifest and authorized historical
+offline upgrade proof exist. Direct-runtime-login positive/negative operations,
+pool/reconnect identity, R0C races, R0B separation and R1 stages remain separate
+gates. This contract changes no migration reservation, grants no runtime GO,
+closes no parent task and does not declare E33-L GREEN or activation.
