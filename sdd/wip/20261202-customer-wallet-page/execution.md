@@ -1,6 +1,6 @@
 # Evidencia local — CUSTOMER wallet (PCC-016 partial)
 
-**Corrección de alcance 2026-12-03:** la afirmación histórica de AC1 implementado abajo cubre ruta y frontend con HTTP sintético, no el retorno de login real. El backend vigente resuelve `/customer/loyalty` como HOME y V20 no admite `CUSTOMER_LOYALTY` en challenge. AC1 permanece abierto y #572 NO-GO hasta migración forward coordinada después de V58, pruebas reales, reviews y CI en base final. No se ejecutó esa homologación en este corte documental.
+**Corrección de alcance 2026-12-03, coordinación actualizada 2026-12-04:** la afirmación histórica de AC1 implementado abajo cubre ruta y frontend con HTTP sintético, no el retorno de login real. El backend vigente resuelve `/customer/loyalty` como HOME y V20 no admite `CUSTOMER_LOYALTY` en challenge. AC1 permanece abierto y #572 NO-GO hasta asignación forward revisada y fusionada, predecesores publicados/verificados, pruebas reales, reviews y CI en base final. V58 sigue reservada para E33-L por #531; la alternativa R0 V58/E33-L V59/wallet V60 es propuesta no aprobada, con wallet sin asignar. No se ejecutó esa homologación en este corte documental.
 
 Base: `7e03e54e5f12c7a9a2de3a731a15e05976d2bbf8` (#561). Rama aislada `feat/storecore-customer-wallet-page`.
 
@@ -59,3 +59,16 @@ Resultado final posterior a fixture/aserciones: Playwright wallet 6/6 passed, --
 La matriz Playwright real terminó con exit 0, pero el job `productive-routes-real-e2e` falló al publicar el censo: `Unknown published surface` para `PCC-016-WALLET`. El publicador seguía aceptando únicamente SC-SURF-01..34 y las dos superficies RD. Se agrega la nueva superficie a `PublishedSurface`, tipo cerrado del borde de publicación con `fromWire` y `Unknown`; valores ajenos siguen rechazados antes de escribir `route-census.json`. Una fixture positiva exige que la ruta wallet se publique con identidad exacta y la negativa conserva el rechazo de una superficie futura. `npm run check:psd-real` pasó localmente (seguridad/redacción, 15 pruebas Node, TS, lint y 150 escenarios descubiertos). Falta revisión dual y Verify alojado del nuevo SHA; esta evidencia no cierra PCC-016 ni acredita aún 7/7.
 
 Las dos revisiones independientes detectaron además que la decisión final del runner todavía exigía 111 aceptaciones del censo histórico, mientras la ruta nueva lleva la matriz a 38 × 3 = 114. El contrato de evidencia ahora declara cantidad de rutas y anchos, el runner deriva el total esperado y una prueba contrasta ese contrato con el manifiesto productivo. Se repite el check local y ambas revisiones sobre el SHA corregido antes de publicar.
+
+## Amendment SDD-only de coordinación — 2026-12-04
+
+Preparado sobre HEAD `11bb419d`, sin rebase ni cambio de código. Se consultaron los blobs de coordinación de master `4d703ee1f6f036c09cc147040a06f1c560f50dbc`: SQL publicado hasta V57; reserva vinculante #531 V58 E33-L; propuesta no aprobada V58 R0 → V59 E33-L → V60 wallet, con wallet sin asignar. Se retira la sugerencia obsoleta de V59 y se vincula el gate de asignación/censo/ownership con el plan de migración forward y pruebas futuras. No se reserva V60/V61 ni se declara GO. Cambian únicamente `meta.md`, `plan.md`, `2-technical/spec.md` y esta evidencia.
+
+Validación local de este corte:
+
+- Leídos AGENTS y sdd-kit Desktop v1.8.0 (`README.md`, `commands/sdd.spec.md`, `commands/sdd.check.md` y validador de conflictos). Se conserva el formato existente del WIP; no se archiva ni se marca ninguna aceptación completada.
+- `validate-spec-conflicts.sh sdd/wip/20261202-customer-wallet-page blocking`: exit 0, sin conflictos detectados por su análisis heurístico de los specs presentes en esta rama. No acredita la asignación ni reemplaza el contraste manual con los blobs master citados. El intento anterior con `--json` falló porque Git Bash no tiene `jq`; el modo texto blocking terminó correctamente, sin instalar dependencias ni modificar el kit.
+- `node --test .github/scripts/repository-hygiene.test.mjs`: 11/11 passed. `node .github/scripts/repository-hygiene.mjs`: PASS (3053 tracked files). `git diff --check`: passed.
+- Diff de backend/frontend respecto de `11bb419d`: vacío; ningún SQL cambiado. No se ejecutan tests backend/browser porque no hay implementación nueva. PG16, Flyway, login real, reviews del amendment, Verify alojado y revisión de base final siguen pendientes.
+
+Commit local únicamente; sin push, merge ni despliegue. AC1 y #572 permanecen NO-GO; PCC-016 partial y abierto, movimientos/ADMIN y activación fuera de este corte.
