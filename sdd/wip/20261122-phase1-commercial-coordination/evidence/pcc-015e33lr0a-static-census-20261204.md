@@ -285,7 +285,7 @@ column/lock dependencies must still be reconciled separately before an ACL cut.
   parent manifest. The final documentary diff also changes the R0A evidence
   pointer in `tasks.json`; no SQL, Kotlin or test files are changed.
 - PASS on the final base-to-head scope: `git diff --name-only
-  0930bc76a11deb758952d9a01f14ed698316969e` lists five paths, all under
+  af67cd5f817adb5b5e47960e679744dea695a8bc` lists five paths, all under
   `sdd/`: this receipt, the R0A manifest, two review receipts and `tasks.json`.
 - PASS: four relative Markdown links in the two changed documents resolve.
 - PASS: all 18 V48-V57 CREATE TABLE names occur as relation inventory rows.
