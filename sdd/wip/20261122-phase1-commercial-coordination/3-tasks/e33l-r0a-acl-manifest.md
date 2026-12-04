@@ -18,6 +18,9 @@ real-catalog gate.
 The proposed [next catalog proof](e33l-r0a-runtime-catalog-proof.md) freezes
 the observation boundary; its linked readiness receipt records the local
 PostgreSQL 16 blocker. It does not approve grants or implementation.
+The proposed [artifact reconciliation contract](e33l-r0a-artifact-reconciliation.md)
+defines the next raw-input/ACL/Unknown and caller-worksheet work. It does not
+replace this manifest or close historical mixed-owner and runtime gates.
 Identity serialization is a separate prerequisite:
 [`e33l-r0c-identity-lock-contract.md`](e33l-r0c-identity-lock-contract.md).
 

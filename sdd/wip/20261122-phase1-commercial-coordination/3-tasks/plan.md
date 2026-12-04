@@ -300,6 +300,11 @@ role switch prove current production confinement or full runtime privileges.
   grants/migrator name alone do not establish ownership authority. The
   [static ACL and ownership census](e33l-r0a-acl-manifest.md) records observed
   consumers and unresolved owner/column items; it is not a grant manifest.
+  The proposed [raw-artifact reconciliation contract](e33l-r0a-artifact-reconciliation.md)
+  records REC-01 through REC-05 before implementation: immutable input, PG16 ACL
+  and membership semantics, Unknown results, partial caller worksheets and
+  separate historical provenance. PCC-015E33LR0A-REC stays pending. This is
+  documentary refinement only, without implementation GO or migration authority.
 - **PCC-015E33LR0B — pending offline boundary**: only after bounded GO,
   separate offline migration credential namespace, runtime Flyway/launcher
   identity validation and non-Spring initial-admin bootstrap. Preserve the
