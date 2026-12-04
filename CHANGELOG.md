@@ -4,6 +4,7 @@
 
 ### Added
 
+- Capture raw pristine PostgreSQL 16 catalog evidence in a disposable hosted workflow, without granting R0A or runtime readiness ([#584](https://github.com/AgustinFalcon/storecore/issues/584)).
 - Identify same-name variants by SKU in checkout summaries and keep long lines readable with enlarged text ([#556](https://github.com/AgustinFalcon/storecore/issues/556)).
 - Show the authenticated customer's private, read-only points wallet summary in checkout, with strict wire translation and session fencing ([#536](https://github.com/AgustinFalcon/storecore/issues/536)).
 
