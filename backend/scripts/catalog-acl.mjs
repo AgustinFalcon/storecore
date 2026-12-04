@@ -1,5 +1,9 @@
 // Preparatory, unvalidated ACL semantics. No database/process/file adapters.
 const construction = Symbol('closed vocabulary');
+// PG text cannot contain NUL; synthetic JS/JSON strings may also carry lone
+// UTF-16 surrogates that cannot represent a valid UTF-8 catalog identity.
+const postgresText = value => typeof value === 'string' && !value.includes('\0') && value.isWellFormed();
+const identifierText = value => postgresText(value) && value.length > 0;
 class ClosedValue {
   constructor(token, label) {
     if (token !== construction) throw new TypeError('Closed vocabulary');
@@ -61,10 +65,11 @@ export class Acl {
   static fromWire(wire, kind, owner) {
     let entries = [], known = false;
     try {
-      if (!allowed.has(kind) || typeof owner !== 'string' || !owner.length) throw new Error('Unknown kind/owner');
+      if (!allowed.has(kind) || !identifierText(owner)) throw new Error('Unknown kind/owner');
       if (wire === null) {
         entries = defaults(kind, owner);
       } else {
+        if (!postgresText(wire)) throw new Error('Invalid PostgreSQL text');
         entries = parseArray(wire).flatMap(item => parseItem(item, kind));
       }
       known = true;
@@ -73,7 +78,7 @@ export class Acl {
   }
   evaluate(identities, privilege) {
     if (!this.#known || !allowed.get(this.#kind)?.includes(privilege) ||
-        !Array.isArray(identities) || !identities.length || identities.some(i => typeof i !== 'string' || !i.length)) {
+        !Array.isArray(identities) || !identities.length || identities.some(i => !identifierText(i))) {
       return { result: Result.Unknown, coverage: Coverage.Unknown, grantOption: null, paths: [] };
     }
     const paths = this.#entries.filter(entry => entry.privilege === privilege &&
@@ -187,7 +192,8 @@ export class Reachability {
   }
   static fromWire(wire) {
     const valid = Array.isArray(wire) && wire.every(edge => edge &&
-      ['member_name', 'role_name'].every(key => typeof edge[key] === 'string' && edge[key].length) &&
+      ['member_name', 'role_name'].every(key => identifierText(edge[key])) &&
+      (edge.grantor_name === undefined || identifierText(edge.grantor_name)) &&
       ['inherit_option', 'set_option', 'admin_option'].every(key => typeof edge[key] === 'boolean'));
     const edges = valid ? wire.map(edge => ({ member_name: edge.member_name,
       role_name: edge.role_name, grantor_name: edge.grantor_name,
@@ -197,7 +203,7 @@ export class Reachability {
     return new Reachability(construction, edges);
   }
   forIdentity(identity) {
-    if (!this.#edges || typeof identity !== 'string' || !identity.length) {
+    if (!this.#edges || !identifierText(identity)) {
       return { inherited: [], settable: [], coverage: Coverage.Unknown };
     }
     const traverse = option => {

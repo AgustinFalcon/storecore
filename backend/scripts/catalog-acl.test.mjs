@@ -3,6 +3,28 @@ import assert from 'node:assert/strict';
 import { Acl, ObjectKind, Privilege, Result, Coverage, Reachability } from './catalog-acl.mjs';
 
 const acl = (wire, kind = ObjectKind.Table) => Acl.fromWire(wire, kind, 'owner');
+const pgArray = item => '{"' + item.replaceAll('\\', '\\\\').replaceAll('"', '\\"') + '"}';
+test('impossible PostgreSQL text in ACL identifiers and owners cannot yield grants', () => {
+  for (const invalid of ['own\0er', 'own\uD800er', 'own\uDC00er']) {
+    assert.equal(acl(pgArray('=r/"' + invalid + '"')).evaluate(['runtime'], Privilege.Select).result, Result.Unknown);
+    assert.equal(acl(pgArray('"' + invalid + '"=r/owner')).evaluate([invalid], Privilege.Select).result, Result.Unknown);
+    assert.equal(Acl.fromWire(null, ObjectKind.Table, invalid).evaluate([invalid], Privilege.Select).result, Result.Unknown);
+    assert.equal(acl('{=r/owner}').evaluate([invalid], Privilege.Select).result, Result.Unknown);
+  }
+  const valid = 'new\nline\u{1F600}';
+  assert.equal(acl(pgArray('"' + valid + '"=r/owner')).evaluate([valid], Privilege.Select).result, Result.Granted);
+  assert.equal(acl('{=r/owner}').evaluate(['runtime'], Privilege.Select).result, Result.Granted);
+});
+test('impossible role text invalidates graph input and requested identities', () => {
+  const edge = { member_name: 'runtime', role_name: 'reader', grantor_name: 'owner',
+    inherit_option: true, set_option: true, admin_option: false };
+  for (const invalid of ['bad\0role', 'bad\uD800role', 'bad\uDC00role']) {
+    for (const key of ['member_name', 'role_name', 'grantor_name']) {
+      assert.deepEqual(Reachability.fromWire([{ ...edge, [key]: invalid }]).forIdentity('runtime').inherited, []);
+    }
+    assert.deepEqual(Reachability.fromWire([edge]).forIdentity(invalid).inherited, []);
+  }
+});
 test('closed vocabularies translate known cases and reject unrecognized wire', () => {
   for (const vocabulary of [ObjectKind, Privilege, Result, Coverage]) {
     for (const value of Object.values(vocabulary)) assert.equal(vocabulary.fromWire(value.label), value);

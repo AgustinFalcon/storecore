@@ -74,6 +74,8 @@ or malformed input returns Unknown and never a confinement/manifest verdict.
 An absent ACL grant also returns Unknown because complete authority is outside
 this slice; no Denied result is emitted. Explicit `*` supports grantOption true;
 all unresolved grant options are null, including implicit owner authority.
+Reject NUL and malformed UTF-16 at the boundary for ACL wire and supplied
+identities/owners/graph names; valid quoted newline and Unicode remain allowed.
 Use guarded closed JavaScript classes (module-private constructor token, static
 instances and one fromWire per vocabulary), matching adjacent dependency-free
 `.mjs` capture tools and Node's built-in test runner. No TS runtime dependency.
