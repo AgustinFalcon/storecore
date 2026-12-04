@@ -71,3 +71,8 @@ Las pruebas de entorno usan Java simulado. Después de package,
 jars (runtime, migration, bootstrap-admin) y comprueba sus manifests, entradas
 reales y rechazos sin conectarse a PostgreSQL. Requiere `unzip`, `awk`, `timeout`
 y Java. Los overrides de JVM siguen prohibidos antes de iniciar Java.
+
+Los harnesses de entorno requieren `bash` sólo para los casos de aliases de
+entorno con puntos: Ubuntu `sh` (`dash`) descarta esos nombres al iniciar. Los
+demás casos siguen ejecutando los wrappers con `sh`; el rechazo de aliases
+preservados y los guards de producción no cambian.

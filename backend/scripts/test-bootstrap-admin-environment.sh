@@ -15,6 +15,7 @@ chmod +x "$fixture/unzip"
 printf '#!/usr/bin/env sh\nprintf "%%s\\n" "$@" > "$FIXTURE_JAVA_LOG"\n' > "$fixture/java"
 chmod +x "$fixture/java"
 checks=0
+wrapper_shell=sh
 check() {
   expected=$1
   shift
@@ -24,8 +25,12 @@ check() {
     FIXTURE_MANIFEST="$fixture/manifest" STORECORE_UNZIP_BIN="$fixture/unzip" \
     STORECORE_BOOTSTRAP_DB_URL=jdbc:postgresql://database/storecore \
     STORECORE_BOOTSTRAP_DB_USERNAME=offline-fixture STORECORE_BOOTSTRAP_DB_PASSWORD=database-secret-fixture \
-    "$@" sh scripts/bootstrap-admin.sh "$fixture/artifact.jar" > "$fixture/output" 2>&1 || status=$?
-  [ "$status" -eq "$expected" ] || { cat "$fixture/output"; exit 1; }
+    "$@" "$wrapper_shell" scripts/bootstrap-admin.sh "$fixture/artifact.jar" > "$fixture/output" 2>&1 || status=$?
+  [ "$status" -eq "$expected" ] || {
+    printf 'bootstrap check %s under %s: expected exit %s, got %s\n' "$((checks + 1))" "$wrapper_shell" "$expected" "$status" >&2
+    cat "$fixture/output"
+    exit 1
+  }
   if [ "$expected" -eq 0 ]; then
     grep -Fx -- '-jar' "$fixture/java.log" > /dev/null
     grep -Fx "$fixture/artifact.jar" "$fixture/java.log" > /dev/null
@@ -56,10 +61,16 @@ done
 for name in STORECORE_DB_URL STORECORE_DB_USERNAME STORECORE_DB_PASSWORD \
   STORECORE_MIGRATION_DB_URL STORECORE_MIGRATION_DB_USERNAME STORECORE_MIGRATION_DB_PASSWORD \
   SPRING_DATASOURCE_URL SPRING_FLYWAY_URL SPRING_CONFIG_IMPORT SPRING_APPLICATION_JSON \
-  FLYWAY_URL LOADER_MAIN LOADER_PATH JAVA_TOOL_OPTIONS JDK_JAVA_OPTIONS _JAVA_OPTIONS loader_path loader.config.location; do
+  FLYWAY_URL LOADER_MAIN LOADER_PATH JAVA_TOOL_OPTIONS JDK_JAVA_OPTIONS _JAVA_OPTIONS loader_path; do
   check 78 "$name=override-secret-fixture"
   check 78 "$name="
 done
+# dash removes dotted names during startup; use bash only to exercise this
+# preserved-alias refusal. Other wrapper cases retain the platform sh.
+wrapper_shell=bash
+check 78 'loader.config.location=override-secret-fixture'
+check 78 'loader.config.location='
+wrapper_shell=sh
 for url in 'jdbc:postgresql://user:secret-fixture@localhost/db' \
   'jdbc:postgresql://localhost/db?sslmode=require' 'jdbc:postgresql://localhost/db#secret-fixture'; do
   check 78 "STORECORE_BOOTSTRAP_DB_URL=$url"

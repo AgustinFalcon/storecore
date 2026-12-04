@@ -25,6 +25,10 @@ It supplies no alternate main or custom classloader. It runs independently of
 the compatibility-marker transition gate. Shell mock tests additionally cover
 folded headers, missing/invalid/duplicate manifest entries and environment
 refusals. Repeated package must preserve all three manifest contracts.
+The environment harnesses retain platform `sh` for ordinary cases and use bash
+only for dotted aliases, which Ubuntu dash removes before wrapper execution.
+The [Linux harness follow-up evidence](../evidence/pcc-015e33l-r0b-ci-shell-20261204.md)
+records the CI failure, native Ubuntu RED/GREEN and pending fresh review gate.
 
 All artifacts still share application classes and dependencies. Packaging
 fixes launch selection, not isolation from an operator controlling Java or the

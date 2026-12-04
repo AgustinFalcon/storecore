@@ -14,6 +14,7 @@ printf '#!/usr/bin/env sh\ncase "$3" in\nMETA-INF/MANIFEST.MF) cat "$FIXTURE_MAN
 printf '#!/usr/bin/env sh\nprintf "%%s\\n" "$@" > "$FIXTURE_JAVA_LOG"\n' > "$fixture/java"
 chmod +x "$fixture/unzip" "$fixture/java"
 checks=0
+wrapper_shell=sh
 check() {
   expected=$1
   shift
@@ -23,8 +24,12 @@ check() {
     FIXTURE_MANIFEST="$fixture/manifest" STORECORE_UNZIP_BIN="$fixture/unzip" STORECORE_JAVA_BIN="$fixture/java" \
     STORECORE_MIGRATION_DB_URL=jdbc:postgresql://database/storecore \
     STORECORE_MIGRATION_DB_USERNAME=offline-fixture STORECORE_MIGRATION_DB_PASSWORD=offline-secret-fixture \
-    "$@" sh scripts/migrate-catalog-schema.sh "$fixture/artifact.jar" > "$fixture/output" 2>&1 || status=$?
-  [ "$status" -eq "$expected" ] || { cat "$fixture/output"; exit 1; }
+    "$@" "$wrapper_shell" scripts/migrate-catalog-schema.sh "$fixture/artifact.jar" > "$fixture/output" 2>&1 || status=$?
+  [ "$status" -eq "$expected" ] || {
+    printf 'migration check %s under %s: expected exit %s, got %s\n' "$((checks + 1))" "$wrapper_shell" "$expected" "$status" >&2
+    cat "$fixture/output"
+    exit 1
+  }
   if [ "$expected" -eq 0 ]; then
     grep -Fx -- '-jar' "$fixture/java.log" > /dev/null
     grep -Fx "$fixture/artifact.jar" "$fixture/java.log" > /dev/null
@@ -55,10 +60,17 @@ done
 for name in STORECORE_DB_URL STORECORE_DB_USERNAME STORECORE_DB_PASSWORD \
   STORECORE_BOOTSTRAP_DB_URL STORECORE_BOOTSTRAP_DB_USERNAME STORECORE_BOOTSTRAP_DB_PASSWORD SPRING_DATASOURCE_URL \
   SPRING_FLYWAY_URL SPRING_CONFIG_IMPORT SPRING_APPLICATION_JSON FLYWAY_URL LOADER_MAIN LOADER_PATH \
-  JAVA_TOOL_OPTIONS JDK_JAVA_OPTIONS _JAVA_OPTIONS loader_path loader.config.location; do
+  JAVA_TOOL_OPTIONS JDK_JAVA_OPTIONS _JAVA_OPTIONS loader_path; do
   check 78 "$name=override-secret-fixture"
   check 78 "$name="
 done
+# dash drops dotted environment names before the wrapper can inspect them.
+# Exercise that guard with bash, which preserves the name; keep all ordinary
+# deployment cases above and below on the platform sh (dash in Ubuntu CI).
+wrapper_shell=bash
+check 78 'loader.config.location=override-secret-fixture'
+check 78 'loader.config.location='
+wrapper_shell=sh
 for url in 'jdbc:postgresql://user:secret-fixture@localhost/db' \
   'jdbc:postgresql://localhost/db?sslmode=require' 'jdbc:postgresql://localhost/db#secret-fixture'; do
   check 78 "STORECORE_MIGRATION_DB_URL=$url"
