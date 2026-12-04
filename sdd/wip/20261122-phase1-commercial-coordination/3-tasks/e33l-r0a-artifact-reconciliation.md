@@ -90,6 +90,10 @@ The decoder does not download or authenticate hosted receipts itself.
 Separate digest/provenance verification, collector decoding and identity binding.
 Verify byte hashes before bounded strict UTF-8 JSON decoding; reject duplicate
 JSON keys, excessive depth/size, NUL and malformed Unicode. Preserve original
+numeric identities exactly: collector numeric lexemes must be canonical signed
+integers (no decimal, exponent or negative zero) within the safe integer range,
+validated before JSON.parse/Number conversion so rounding cannot bind a different
+column ordinal, migration rank or checksum. Preserve original
 bytes, metadata, raw NULL/empty ACLs, digest and JSON paths defensively. Normalize
 collector nullable json_agg fields to empty collections only when explicitly
 present. Verify supplied migration inventory/hash equality and one successful SQL

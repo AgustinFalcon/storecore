@@ -145,7 +145,10 @@ function parseCatalog(bytes) {
     }
     const literal = /^(?:true|false|null|-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)/.exec(source.slice(cursor));
     requireThat(literal);
-    if (/[-0-9]/.test(char)) requireThat(Number.isSafeInteger(Number(literal[0])));
+    // Collector numeric fields are integers. Validate the lexeme before Number
+    // conversion: decimals/exponents can round to an unrelated integer identity.
+    if (/[-0-9]/.test(char)) requireThat(/^(?:0|-?[1-9][0-9]*)$/.test(literal[0]) &&
+      Number.isSafeInteger(Number(literal[0])));
     cursor += literal[0].length;
   }
   value(0); whitespace(); requireThat(cursor === source.length);

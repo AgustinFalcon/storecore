@@ -226,3 +226,25 @@ test('known PG16 metadata cases remain observable without granting authority', (
   assert.equal(result.index.lookup(identity(IdentityKind.Relation, { schema: 'public', name: 'kind_i' })).row.kind, ObjectKind.Unknown);
   assert.equal(result.rawCatalog().catalog.dependencies.length, 7);
 });
+test('numeric catalog lexemes cannot round into column ordinals, Flyway ranks or checksums', () => {
+  for (const [key, original, lexemes] of [
+    ['attnum', '1', ['1.0000000000000001', '1.0', '1e0', '10e-1']],
+    ['installed_rank', '1', ['1.0000000000000001', '1.0', '1E+0']],
+    ['checksum', '123', ['123.000000000000001', '123.0', '123e0', '-0']],
+  ]) {
+    for (const lexeme of lexemes) {
+      const { input } = fixture();
+      const source = input.catalogBytes.toString('utf8').replace(`"${key}":${original}`, `"${key}":${lexeme}`);
+      const catalogBytes = Buffer.from(source);
+      const result = decode({ ...input, catalogBytes, checksumBytes: Buffer.from(hash(catalogBytes) + '  catalog.json\n'),
+        trustedReceipt: { ...input.trustedReceipt, artifactSha256: hash(catalogBytes) } });
+      assert.equal(result.status, ArtifactStatus.Unknown, `${key}: ${lexeme}`);
+      assert.equal(result.problem, ArtifactProblem.InvalidCatalog);
+      assert.equal(result.index, null);
+    }
+  }
+  for (const checksum of [-2147483648, 0, 2147483647]) {
+    const { input } = fixture(raw => raw.catalog.flyway[0].checksum = checksum);
+    assert.equal(decode(input).status, ArtifactStatus.ConsistentSource);
+  }
+});
