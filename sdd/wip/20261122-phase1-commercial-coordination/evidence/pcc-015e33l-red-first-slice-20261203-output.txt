@@ -1,0 +1,11 @@
+[INFO] --- kotlin:1.9.25:test-compile (test-compile) @ storecore-backend ---
+[INFO] --- surefire:3.5.4:test (default-test) @ storecore-backend ---
+[INFO] Running com.storecore.schema.LateConflictProvenanceAbsentTest
+03:01:28.371 [main] ERROR org.testcontainers.dockerclient.DockerClientProviderStrategy -- Could not find a valid Docker environment. Please check configuration. Attempted configurations were:
+	EnvironmentAndSystemPropertyClientProviderStrategy: failed with exception InternalServerErrorException (Status 500: )
+	NpipeSocketClientProviderStrategy: failed with exception InternalServerErrorException (Status 500: )As no valid configuration was found, execution cannot continue.
+[ERROR] Tests run: 30, Failures: 0, Errors: 30, Skipped: 0, Time elapsed: 21.54 s <<< FAILURE! -- in com.storecore.schema.LateConflictProvenanceAbsentTest
+[ERROR] Tests run: 30, Failures: 0, Errors: 30, Skipped: 0
+[INFO] BUILD FAILURE
+[INFO] Total time:  02:12 min
+[INFO] Finished at: 2026-12-03T03:01:29-03:00

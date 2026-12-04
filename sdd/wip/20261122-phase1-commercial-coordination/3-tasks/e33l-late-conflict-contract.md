@@ -9,6 +9,15 @@ Authority: `1-functional/spec.md` PCC-R20I/J/K, `2-technical/spec.md`
 (E33-L), `3-tasks/plan.md` forward-allocation amendment, V56 writer
 closeout, V57 exclusive CREATE/SEARCH owners.
 
+**Candidate superseding decision, 2026-12-03:**
+`e33l-effective-role-precondition.md` proposes direct runtime LOGIN and
+V58 R0 → V59 E33-L → tentative, currently unassigned V60 wallet. That
+reallocation is **not approved** and conflicts with #531's merged V58
+E33-L reservation. References to V58 in the published semantic scope below
+remain the binding reservation until a superseding amendment is reviewed
+and merged; if accepted, the identical E33-L semantics move to V59. No SQL
+or implementation is authorized by the candidate or this local branch.
+
 ## Motivo
 
 A late official ACCREDIT after the bound reservation is already RELEASED,
@@ -226,6 +235,31 @@ E34-A2 Conflict. Unknown history stays E34A.
 Inbox disposition after durable provenance: processed. Not a new public
 route. Not a second scheduler.
 
+## Effective-role prerequisite — proposed 2026-12-03 amendment
+
+The worker's promised runtime confinement is a separate pending gate,
+defined in `e33l-effective-role-precondition.md` (PCC-015E33LR0/R1).
+Application/Flyway currently share one default `storecore` datasource;
+external production role settings are unknown. The first worker RED uses
+synthetic commerce grants and same-connection runtime role switching,
+so it does not establish the production effective login or privilege set.
+
+The selected topology **candidate** is direct LOGIN `storecore_runtime`,
+session_user=current_user, no ownership/privileged membership, runtime
+Flyway false and offline owner-authorized migration credentials absent
+from runtime. Offline bootstrap and a safe identity FOR SHARE refactor,
+plus a full normal-datasource ACL manifest, are required before cutover.
+Never start Spring as migrator or widen role-table UPDATE for a read lock.
+
+If the reallocation is approved, R0's candidate V58 and R1 prerequisite
+proof establish the direct-login/launcher/identity/bootstrap boundary on
+PG16 pristine V58 and V57→V58 before cutover or a separate E33-L GREEN GO.
+R1 publication proof then tests candidate V59 provenance ACLs and Phase B
+after that schema exists. No rescue grants, manual test SET ROLE or owner
+application login may establish either gate. R0/R1 and allocation approval
+stay pending; no historic edits, broad grants or deployment change is
+authorized, and the existing RED evidence is not rewritten as role proof.
+
 ## RED (capture failing output on V57 before GREEN SQL)
 
 Names carry the expectation. PostgreSQL 16 Testcontainers. Owner-only
@@ -274,21 +308,34 @@ No runtime EXECUTE. No E2 bean. No item-9 publication lock. No
 
 ## Gates
 
+Current review instruction (2026-12-03): new E33-L amendments and subsequent
+implementation use two independent **GPT-6.1 Sol medium** architecture and
+security reviews on the exact head. This user choice supersedes the older
+Grok wording below for future work; historical receipts are unchanged.
+The effective-role amendment itself is proposed and unreviewed. R0/R1
+remain pending and cannot be cleared by the conditional first worker RED.
+
 - This plan PR: docs only. `git diff --name-only <base>...HEAD -- backend/src/main/resources/db/migration` is empty.
   Hosted Verify 7/7 on the exact head. Two independent **grok-4.7-medium**
   reviews (architecture and security) `VERDICT: APPROVED` with no P0–P3,
   recording provider, model, effort, reviewed head and base SHA. That is
   GO for this semantic scope only (`reviews_as_go`). It is not GO for V58
   SQL until the implementation PR repeats the same gate on its own head.
-- Implementation PR: only after this plan merges and after V57 merges.
-  RED output captured before GREEN. V58 is the first and only migration
-  in that PR. V41–V57 immutable. Two grok-4.7-medium APPROVED, Verify 7/7,
-  SHA-pinned merge, post-merge Verify. Reviewer model follows the user
-  grok override, not GPT-6.1 Sol.
+- Implementation PR: only after semantic, topology and allocation gates.
+  Under binding #531, E33-L still owns V58; under the unapproved candidate
+  it would own V59, only after R0 V58 merges/is verified. No SQL may use
+  the proposed numbers until that amendment is reviewed and merged.
+  Capture all required RED before a separate bounded GREEN GO, preceded by
+  complete ACL/identity/bootstrap and R1 role prerequisites. E33-L-specific
+  ACL/Phase B publication tests follow its schema, never form a circular
+  condition for writing it. Published V41–V57 (and V58 once merged) stay immutable;
+  two independent GPT-6.1 Sol medium APPROVED, Verify 7/7,
+  SHA-pinned merge and post-merge Verify remain required. A documentary
+  review does not approve SQL, deployment settings or activation.
 
 ## Fuera
 
-- V58 SQL, Kotlin, worker hooks (later implementation PR).
+- All candidate V58/V59/V60 SQL, Kotlin, worker hooks (later approved cuts).
 - E34-B item 9 cached-redirect window and `JdbcCartService.attachRemoteCheckout` `runCatching`.
 - E2 activation, settlement runtime grant, public SYSTEM route, scheduler
   other than the existing stuck-marker driver.
