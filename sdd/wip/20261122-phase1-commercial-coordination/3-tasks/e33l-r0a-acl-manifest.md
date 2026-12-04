@@ -9,6 +9,12 @@ This follow-on starts from PR #576 head
 `d972fc1a`. That comparison changes SDD only; the implementation inspected here
 is unchanged. Parent decision and gates:
 [`e33l-effective-role-precondition.md`](e33l-effective-role-precondition.md).
+
+Static follow-up inspected master
+`d1814e2272176640cc9acb7afd764f6d5e2004e2` on 2026-12-04; see the
+[source census and check receipt](../evidence/pcc-015e33lr0a-static-census-20261204.md).
+It resolves selected source gaps and enumerates V48-V57, without closing the
+real-catalog gate.
 Identity serialization is a separate prerequisite:
 [`e33l-r0c-identity-lock-contract.md`](e33l-r0c-identity-lock-contract.md).
 
@@ -49,14 +55,14 @@ paths are repository-relative; Kotlin paths start at
 | `roles`, `user_roles` | S and membership L; **no ordinary I/U/D**; helper alternative pending R0C | H, V1:58 and role membership DDL | `JdbcIdentityService.kt:108,335-340`; `IdentityMutationLocks.kt:64`; `JdbcRecoveryRepository.kt:117` |
 | `customers` | S/I; U(email,first_name,last_name,phone,password_hash,credential_version,active,updated_at); L; no D | H, V1:62 | `JdbcIdentityService.kt:49,247`; `JdbcRecoveryRepository.kt:73`; `customers/infrastructure/JdbcCustomerAdministrationRepository.kt:60` |
 | `customer_addresses` | S/I/D; U(street,number,city,province,postal_code,is_default,updated_at); L | H, V1:63 | `JdbcIdentityService.kt:259-274`; checkout `commerce/infrastructure/JdbcCartService.kt:149` FOR SHARE |
-| `identity_sessions` | S/I; U(?) touch/revocation union pending; no D | H, V2:14 | `JdbcIdentityService.kt:184-223,295,320`; `JdbcRecoveryRepository.kt:83`; customer-admin revocation also applies |
+| `identity_sessions` | S/I; U(last_seen_at,idle_expires_at,revoked_at,revocation_kind,revoked_by_customer_id,revoked_by_user_id,revocation_correlation_id,revoked_reason); no D | H, V2:14 | `JdbcIdentityService.kt:184-223,295,320`; `JdbcRecoveryRepository.kt:83`; customer-admin revocation also applies |
 | `identity_session_csrf_tokens` | S/I; U(retired_at); no D | H, V2:26 | `JdbcIdentityService.kt:158,310` |
-| `unified_access_challenges` | S/I/U(?) existing mutation protocol; no D | M, V11:53 | V11:55-58; `identity/infrastructure/persistence/JdbcAccessChallengeStore.kt` requires column census |
+| `unified_access_challenges` | S/I; U(consumed_at); no D | M, V11:53 | V11:55-58; `identity/infrastructure/persistence/JdbcAccessChallengeStore.kt:101-103`; SELECT/INSERT columns remain pending |
 | `identity_recovery_tokens` | S/I; U(state,terminal_at,terminal_reason,terminal_correlation_id); no D | M, V18:62 | V18:65-69; `JdbcRecoveryRepository.kt:36,67,76` |
 | `identity_email_verification_tokens` | S/I; U(state,terminal_at,terminal_correlation_id); no D | M, V19:196-200 dynamic loop | `JdbcEmailVerificationRepository.kt:42,68`; V19:210 published table UPDATE still needs narrowing review |
 | `identity_email_verification_evidence` | S/I; no U/D | M, same V19 loop | `JdbcEmailVerificationRepository.kt:74`; V19:196-200 |
 | `identity_message_outbox`, `identity_message_secret` | Published S/I; no ordinary U/D; secret erasure through bounded function/trigger | M, same V19 loop | V19:196-210; delivery reads need privacy/column review, not indiscriminate extra SELECT |
-| `identity_message_delivery` | S/I; U(?) lease,attempt,reaper,handoff,terminal union pending; L; no D | M, same V19 loop | `JdbcIdentityDeliveryQueue.kt:33,38,103,121,131,151`; V19:210 |
+| `identity_message_delivery` | S/I; U(state,attempts,lease_owner,lease_until,updated_at,handoff_started_at,last_error,terminal_at,available_at); L; no D | M, same V19 loop | `JdbcIdentityDeliveryQueue.kt:33,38,103,121,131,151`; V19:210 |
 | `installation_bootstrap_markers` | **offline only** S/I; ordinary runtime no mutation | H, V2:38 | `identity/infrastructure/bootstrap/BootstrapAdminRunner.kt:36-43` |
 | `audit_events` | I; SELECT only needed returned fields/read consumers after full census; no U/D/TRUNCATE | H, V1 immutable trigger :134 | `JdbcIdentityService.kt:231,348`; bootstrap :42 returns id; `commerce/infrastructure/CommerceSupport.kt:18` |
 
@@ -88,7 +94,7 @@ trigger functions to solve a trigger-side permission error.
 | `checkout_idempotency_claims` | S/I; U(state,updated_at); no D | H, V1 | `JdbcCartService.kt:182,206`; immutable-evidence trigger remains authoritative |
 | `orders` | S/I; U(status,updated_at); L; no D | H, V1 | `JdbcCartService.kt:194`; `JdbcOrderService.kt:44`; `mporders/MpOrderApplicationWorker.kt:182,360` |
 | `order_items` | S/I; no U/D | H, V1 | `JdbcCartService.kt:201`; V1 immutable order-items trigger |
-| `payments` | S/I; U(?) provider/application status union pending; L; no D | H, V1 | `JdbcCartService.kt:203`; `mporders/MpOrderApplicationWorker.kt:301,356`; include `JdbcPaymentService.kt` census |
+| `payments` | S/I; U(status,updated_at) in main Kotlin; L; no D | H, V1 | `JdbcCartService.kt:203`; `mporders/MpOrderApplicationWorker.kt:301,356`; `JdbcPaymentService.kt:13-14` is retired and executes no SQL; full source evidence in static receipt |
 | `inventory_balances` | S/I; U(available_quantity,reserved_quantity,updated_at); L; safety-stock writers still need full census | H, V1 | `JdbcInventoryService.kt:27-32,109,114-115`; BlackStore/MP/RMA also consume |
 | `inventory_reservations` | S/I; U(status); L; no D | H, V1 | `JdbcInventoryService.kt:31`; `blackstore/JdbcBlackStoreSagaEngine.kt:199,390`; MP lock :235 |
 | `inventory_ledger` | S/I; no U/D/TRUNCATE | H, V1 | `JdbcInventoryService.kt:32,120`; V1:128 immutable trigger |
@@ -109,23 +115,23 @@ helper, role-table UPDATE or weaker locks.
 
 | Exact relation | Observed operation / column gap | Owner evidence | Caller / evidence |
 | --- | --- | --- | --- |
-| `mp_checkout_attempts` | S/I/U(?), L; remote-work and provider fields need V57 + all-service union | H, V4/V57; no owner transfer established here | `commerce/infrastructure/mporders/MpCheckoutAttemptService.kt:137,156,196,250,271,312`; application worker :183,345 |
+| `mp_checkout_attempts` | S/I; U(state,remote_work_kind,remote_work_id,updated_at,error_sanitized,provider_order_id,checkout_url); L; includes V57 owner-CAS updates and stuck-marker timestamp claim | H, V4/V57; no owner transfer established here | `commerce/infrastructure/mporders/MpCheckoutAttemptService.kt:137,156,196,250,271,312`; application worker :183,345 |
 | `mp_order_notification_inbox` | S/I; no U/D | H, V4 | `MpOrderInboxService.kt:85`; immutable trigger V4 tail |
 | `mp_order_notification_processing` | S/I; U(status,locked_by,lease_expires_at,attempt_count,last_error,updated_at); L | H, V4 | `MpOrderInboxService.kt:101`; `MpOrderApplicationWorker.kt:452-473` |
 | `mp_order_commercial_applications` | S/I; no U/D | H, V4 | `MpOrderApplicationWorker.kt:194,365`; V4 immutable trigger |
-| `mp_order_incidents`, `mp_order_reversal_cases` | S/I observed; admin/reconciliation UPDATE needs remaining census, not assumed absent | H, V4 | `MpOrderApplicationWorker.kt:186,218,407`; `JdbcOrderProjection.kt:119` |
-| `mp_order_payment_transactions` | S/I/U(?) upsert target columns unresolved | H, V4 | `MpOrderApplicationWorker.kt:421-424` ON CONFLICT DO UPDATE |
+| `mp_order_incidents`, `mp_order_reversal_cases` | S/I observed; no main Kotlin U/D found; external/admin consumers unknown | H, V4 | `MpOrderApplicationWorker.kt:186,218,407`; `JdbcOrderProjection.kt:119` |
+| `mp_order_payment_transactions` | S/I; U(status,status_detail,amount_paid,updated_at) through upsert | H, V4 | `MpOrderApplicationWorker.kt:421-424` ON CONFLICT DO UPDATE |
 | `mp_verified_business_events`, `mp_order_outbox` | I plus SELECT of RETURNING id; other read consumers pending; no U/D | H, V4 | `MpOrderApplicationWorker.kt:434-442`; V4 immutable triggers |
 | `mp_order_outbox_delivery` | I observed; outbound/other consumers pending; no speculative U | H, V4 | `MpOrderApplicationWorker.kt:447` |
-| `channel_accounts` | S/I observed; full account/config update census pending | H, V1 | `commerce/infrastructure/JdbcMercadoLibreService.kt`; `JdbcPromoService.kt` |
+| `channel_accounts` | S/I; U(account_key) no-op upsert in JdbcPromoService:47-49; no other main Kotlin UPDATE found | H, V1 | `commerce/infrastructure/JdbcMercadoLibreService.kt`; `JdbcPromoService.kt` |
 | `channel_listings` | S/I; U(variant_id,manual_intervention_required,observed_quantity,updated_at) observed; complete union pending | H, V1 | `JdbcMercadoLibreService.kt:43`; `InboxApplicationWorker.kt:88,95`; BlackStore projection also updates |
 | `ml_notification_inbox` | S/I; no U/D | H, V1 | `JdbcMercadoLibreService.kt:67`; worker :44-48 |
 | `ml_notification_processing` | S/I; U(status,locked_by,lease_expires_at,attempt_count,last_error,updated_at); L | H, V1 | `JdbcMercadoLibreService.kt:69`; `InboxApplicationWorker.kt:120-165` |
 | `channel_sales` | S/I; no observed U/D | H, V1 | `InboxApplicationWorker.kt:108` and ML projection |
 | `channel_outbox` | I observed; SELECT/read-delivery consumers pending; no U/D on immutable payload | H, V1 | `InboxApplicationWorker.kt:112`; BlackStore projection |
 | `reconciliation_runs` | I observed; read consumers pending | H, V1 | `InboxApplicationWorker.kt:71` |
-| `channel_price_policies` | S/I/U(?) revision/state union pending; L census | H, V1 | `commerce/infrastructure/JdbcPromoService.kt:28,68-79` |
-| `universal_profile_imports` | I observed; read/activation classification pending; no U/D | H, V1 | `commerce/infrastructure/JdbcProfileService.kt`; V1 immutable trigger |
+| `channel_price_policies` | S/I; U(status,approved_by,approved_at); L | H, V1 | `commerce/infrastructure/JdbcPromoService.kt:28,68-79` |
+| `universal_profile_imports` | I(profile_name,profile_version,core_compatibility,diff_snapshot,merge_selection,imported_by); no main Kotlin S/U/D observed | H, V1:53 | `commerce/infrastructure/JdbcProfileService.kt:57-63`; shared home upsert/audit also apply |
 
 `InboxApplicationWorker.kt:120-165` interpolates processing-table names, but
 its exact allowlist is `ml_notification_processing`. Do not infer generic
@@ -140,7 +146,7 @@ External provider calls/activation remain separately gated.
 | `brands`, `categories` | S/I; U(name,slug,updated_at); no observed D | H, V1 | `catalog/infrastructure/CatalogService.kt:30,166-173`: bounded dynamic names, including writers |
 | `products` | S/I; U(brand_id,category_id,name,description,base_price,status,updated_at,option_schema_revision) observed; has_option_schema and all-writer union pending; L | H, V1/V24 | `CatalogService.kt:66,70,153`; INVOKER V24:88 |
 | `product_variants` | S/I; U(label,active,updated_at,base_price_override,attributes,attribute_order) observed; option-writer union pending; L | H, V1/V24 | `CatalogService.kt:67,91,115,129-136`; V26:15-18; BlackStore lock :433 |
-| `product_images` | S/I/U(?)/D | H, V1/V27 | `CatalogService.kt:94-95`; `catalog/infrastructure/media/JdbcMediaCompositionRepository.kt` |
+| `product_images` | S/I; U(sort_order,is_primary,alt_text); D | H, V1/V27 | `CatalogService.kt:94-95`; `catalog/infrastructure/media/JdbcMediaCompositionRepository.kt` |
 | `product_option_axes`, `product_option_values`, `variant_option_values` | Published S/I/U/D; per-column narrowing unresolved | H, V24 | V25:5-26; `catalog/infrastructure/JdbcProductOptionWriter.kt` |
 | `variant_option_vectors`, `product_option_validation_guard` | Published S/I/U/D needed by INVOKER trigger protocol; complete operation/column minimization unresolved | H, V24 | V24:82,88,100-145; V25:16-22 |
 | `catalog_schema_compatibility_version` | S only; artifact marker 3, not Flyway version | H, V24 and marker evolution | V25:14; runtime launcher compatibility interlock |
@@ -149,9 +155,9 @@ External provider calls/activation remain separately gated.
 | `catalog_media_product_creation_commands` | Published S/I/U; no D | H, V30 | V30:49-58; `JdbcMediaProductCreationRepository.kt` |
 | `offers` | S/I; U(status,approved_by,approved_at); L | H, V1 | `offers/infrastructure/JdbcOfferRepository.kt:36,66-70` |
 | `offer_products` | S/I; no observed U/D | H, V1 | `JdbcOfferRepository.kt:43,83` |
-| `home_content_sections` | S/I/D; UPDATE not inferred from replacement | H, V1 | `content/infrastructure/JdbcHomeContentRepository.kt:59-62,100` |
+| `home_content_sections` | S/I/D; U(content,active,sort_order,updated_by,updated_at) in mergeSelected upsert :100-104; replacement itself uses D/I | H, V1 | `content/infrastructure/JdbcHomeContentRepository.kt:59-62,100` |
 | `home_content_compositions` | S; U(revision,updated_at); L | H, V13 | same repository :68,109; V13:10 published S/U |
-| `installation_settings` | S; U(business_name,logo_url,primary_color,on_primary_color,branding_revision,updated_at); other profile consumers pending; L | H, V1/V23 | `branding/infrastructure/JdbcMerchantBrandingRepository.kt:16,21,26-29` |
+| `installation_settings` | S; U(business_name,logo_url,primary_color,on_primary_color,branding_revision,updated_at); profile import uses home merge, no settings mutation observed; L | H, V1/V23 | `branding/infrastructure/JdbcMerchantBrandingRepository.kt:16,21,26-29` |
 | `customer_favorites` | S/I/D; no U | H, V12 | `favorites/infrastructure/JdbcFavoriteRepository.kt:50,57`; V12:9 |
 
 V24 trigger functions `mark_product_option_validation()`,
@@ -198,11 +204,12 @@ still reconcile them with the whole-datasource manifest.
 | `loyalty_reservation_command_results` | S only | H | V43:355-357 |
 | `catalog_loyalty_price_profiles`, `loyalty_quote_snapshots`, `loyalty_quote_lines`, `loyalty_order_snapshots`, `loyalty_order_lines`, `loyalty_checkout_bindings`, `catalog_loyalty_price_profile_heads` | S only | H; view owner also requires census | V44:357-367 dynamic ACL set |
 | `loyalty_price_profile_audit` | S only | H | V47:25-27 |
-| `loyalty_unpaid_retry_fences` | **unresolved caller/ACL reconciliation**; do not add a grant by inference from worker SQL | catalog census required | MP service references; V51-V57 final contract/ACL must be enumerated |
+| `loyalty_unpaid_retry_fences` | S only; no direct I/U/D/TRUNCATE; MP retry readers observed | M, V49:52; actual catalog still required | V49:53-56; MpCheckoutAttemptService:398; MpOrderApplicationWorker:379 |
 
 V48-V57 add terminal, projection, reconciliation and ownership-evidence
-objects/functions. Their **complete exact object/owner/deny matrix remains an
-explicit missing census**, rather than a wildcard manifest entry. V50 and
+objects/functions. Their exact new relation set and final function signatures
+are enumerated in the linked static receipt. Actual ownership/effective ACLs
+and full trigger-side column dependencies remain open. V50 and
 V56 contain named dynamic OWNER TO/revoke loops; V48 explicitly owns selected
 functions. Preserve the published absence of ordinary runtime loyalty DML
 and dormant writer EXECUTE, including
@@ -216,10 +223,10 @@ a dormant Kotlin adapter is not an authorized caller or grant rationale.
 | --- | --- | --- | --- |
 | `blackstore_companions` | S in adapter; published V5 S/I/U/D must be reconciled with admin consumers | H | V5:132; `blackstore/JdbcBlackStoreSagaEngine.kt` |
 | `blackstore_companion_credentials` | Published V5 S/I/U/D; consumer/column census remains open | H | V5:132 |
-| `blackstore_integration_operations` | S/I; U(?); D for purge/terminal cleanup; L | H | `JdbcBlackStoreSagaEngine.kt:50,173,202,251,314,393,481` |
+| `blackstore_integration_operations` | S/I; U(state,reservation_ref,receipt,expires_at,updated_at); D for purge/terminal cleanup; L | H | `JdbcBlackStoreSagaEngine.kt:50,173,202,251,314,393,481` |
 | `blackstore_integration_reservation_lines` | S/I/D; no observed U | H | same :153,313,480 |
 | `blackstore_integration_operation_tombstones` | S/I; no observed U/D | H | same :299 |
-| `blackstore_catalog_cursors` | S/I observed; complete conflict/expiry path census pending | H | `blackstore/JdbcBlackStoreCatalogQuery.kt` |
+| `blackstore_catalog_cursors` | S/I; U(catalog_version,expires_at) through upsert :140-143; no main Kotlin DELETE found | H | `blackstore/JdbcBlackStoreCatalogQuery.kt` |
 
 Shared SQL also reads products, variants, images, installation settings and
 channel listings; updates inventory balances/reservations and listings; and
@@ -343,10 +350,13 @@ must not obtain sequence UPDATE/setval authority.
 ## Bounded implementation/test split and exit gate
 
 1. **Complete and review the census first.** Resolve every H/U(?) entry,
-   unnamed sequence/signature set, dormant-object deny list and remaining
-   callers: overview, created-order reporting, profile import, MP remote
-   work/reversal administration, catalog cleanup, all trigger/deferred
-   writes and the full V48-V57 object set. Classify ordinary, offline and
+   unnamed sequence/signature set and remaining
+   caller/column/trigger dependencies. The linked static receipt names overview,
+   created-order reporting, profile import, MP remote work, catalog cleanup and
+   the V48-V57 relation/function deny inventory; it does not prove effective ACLs
+   or close their full SELECT/INSERT/trigger column minimization. No main-Kotlin
+   reversal-administration UPDATE was found; external consumers stay unknown.
+   Classify ordinary, offline and
    dormant-only consumers. Record explicit negative privileges alongside
    each approved operation. R0A remains pending while any required census
    is open; this document alone is not permission to write a migration.
