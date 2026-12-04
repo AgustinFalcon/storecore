@@ -1,0 +1,16 @@
+{
+  "tasks": [
+    {
+      "id": "WRT-001",
+      "status": "completed",
+      "title": "Gate the malformed wallet response and prove loading-to-terminal UI before the fourth keyboard refresh",
+      "evidence": "../4-implementation/progress.md"
+    },
+    {
+      "id": "WRT-002",
+      "status": "pending",
+      "title": "Run targeted browser test, affected frontend checks and hosted Verify with independent reviews",
+      "evidence": "../4-implementation/progress.md"
+    }
+  ]
+}
