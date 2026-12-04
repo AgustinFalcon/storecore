@@ -22,10 +22,12 @@ git worktree add --detach "$previous_checkout" "$base_sha"
 
 mvn -B -q -DskipTests package -f "$previous_checkout/backend/pom.xml"
 mvn -B -q -DskipTests package -f backend/pom.xml
-previous_jar=$(find "$previous_checkout/backend/target" -maxdepth 1 -type f -name '*.jar' ! -name '*.original' -print -quit)
-current_jar=$(find backend/target -maxdepth 1 -type f -name '*.jar' ! -name '*.original' -print -quit)
+previous_jar="$previous_checkout/backend/target/storecore-backend-0.1.0-SNAPSHOT.jar"
+current_jar=backend/target/storecore-backend-0.1.0-SNAPSHOT.jar
+migration_jar=backend/target/storecore-backend-0.1.0-SNAPSHOT-migration.jar
 [ -n "$previous_jar" ] && [ -r "$previous_jar" ] || fail "previous real artifact was not built"
 [ -n "$current_jar" ] && [ -r "$current_jar" ] || fail "current real artifact was not built"
+[ -r "$migration_jar" ] || fail "migration executable was not built"
 previous_version=$(unzip -p "$previous_jar" BOOT-INF/classes/catalog-schema-compatibility-version.txt)
 current_version=$(unzip -p "$current_jar" BOOT-INF/classes/catalog-schema-compatibility-version.txt)
 if [ "$previous_version" = "$current_version" ]; then
@@ -40,7 +42,14 @@ export STORECORE_DB_USERNAME=${STORECORE_DB_USERNAME:-storecore}
 export STORECORE_DB_PASSWORD=${STORECORE_DB_PASSWORD:-storecore}
 psql_url=${STORECORE_PSQL_URL:-postgresql://storecore:storecore@127.0.0.1:5434/storecore}
 
-sh backend/scripts/migrate-catalog-schema.sh "$current_jar"
+# Disposable CI owner fixture only: this does not prove production separation.
+(
+  export STORECORE_MIGRATION_DB_URL="$STORECORE_DB_URL"
+  export STORECORE_MIGRATION_DB_USERNAME="$STORECORE_DB_USERNAME"
+  export STORECORE_MIGRATION_DB_PASSWORD="$STORECORE_DB_PASSWORD"
+  unset STORECORE_DB_URL STORECORE_DB_USERNAME STORECORE_DB_PASSWORD
+  sh backend/scripts/migrate-catalog-schema.sh "$migration_jar"
+)
 psql "$psql_url" -X -v ON_ERROR_STOP=1 <<'SQL'
 INSERT INTO users(email,password_hash,first_name,last_name)
 VALUES ('media-interlock@example.test','$argon2id$fixture','Media','Interlock');

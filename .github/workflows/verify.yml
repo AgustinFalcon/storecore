@@ -57,6 +57,18 @@ jobs:
       - name: Test backend
         working-directory: backend
         run: mvn -B test
+      - name: Install real schema interlock prerequisites
+        run: sudo apt-get update && sudo apt-get install -y postgresql-client unzip
+      - name: Verify fixed offline packaged entries without a database
+        working-directory: backend
+        run: |
+          mvn -B -Dmaven.test.skip=true package
+          sh scripts/test-catalog-migration-environment.sh
+          sh scripts/test-bootstrap-admin-environment.sh
+          sh scripts/test-offline-packaged-artifacts.sh \
+            target/storecore-backend-0.1.0-SNAPSHOT.jar \
+            target/storecore-backend-0.1.0-SNAPSHOT-migration.jar \
+            target/storecore-backend-0.1.0-SNAPSHOT-bootstrap-admin.jar
       - name: Verify media-worker supply chain
         working-directory: backend/media-worker
         run: mvn -B verify
@@ -87,8 +99,6 @@ jobs:
           severity: HIGH,CRITICAL
           exit-code: '1'
           ignore-unfixed: false
-      - name: Install real schema interlock prerequisites
-        run: sudo apt-get update && sudo apt-get install -y postgresql-client unzip
       - name: Reject the previous real artifact against managed media schema
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}

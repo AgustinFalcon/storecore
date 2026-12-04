@@ -35,10 +35,41 @@
     <sourceDirectory>${project.basedir}/src/main/kotlin</sourceDirectory>
     <testSourceDirectory>${project.basedir}/src/test/kotlin</testSourceDirectory>
     <plugins>
+      <!-- Build independent plain inputs before Boot repackages any archive. -->
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-jar-plugin</artifactId>
+        <executions>
+          <execution>
+            <id>migration-jar</id><phase>package</phase><goals><goal>jar</goal></goals>
+            <configuration><classifier>migration</classifier><forceCreation>true</forceCreation></configuration>
+          </execution>
+          <execution>
+            <id>bootstrap-admin-jar</id><phase>package</phase><goals><goal>jar</goal></goals>
+            <configuration><classifier>bootstrap-admin</classifier><forceCreation>true</forceCreation></configuration>
+          </execution>
+        </executions>
+      </plugin>
       <plugin>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-maven-plugin</artifactId>
         <configuration><mainClass>com.storecore.StoreCoreApplicationKt</mainClass></configuration>
+        <executions>
+          <execution>
+            <id>migration-repackage</id><goals><goal>repackage</goal></goals>
+            <configuration>
+              <classifier>migration</classifier><layout>JAR</layout>
+              <mainClass>com.storecore.catalog.CatalogSchemaMigrationRunner</mainClass>
+            </configuration>
+          </execution>
+          <execution>
+            <id>bootstrap-admin-repackage</id><goals><goal>repackage</goal></goals>
+            <configuration>
+              <classifier>bootstrap-admin</classifier><layout>JAR</layout>
+              <mainClass>com.storecore.identity.infrastructure.bootstrap.OfflineBootstrapAdmin</mainClass>
+            </configuration>
+          </execution>
+        </executions>
       </plugin>
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>

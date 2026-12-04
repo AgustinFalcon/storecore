@@ -1,29 +1,16 @@
 ﻿package com.storecore.identity.infrastructure.bootstrap
 
 import com.storecore.identity.infrastructure.security.Argon2PasswordHasher
-import org.springframework.boot.ApplicationArguments
-import org.springframework.boot.ApplicationRunner
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.jdbc.core.JdbcTemplate
-import org.springframework.stereotype.Component
 import org.springframework.transaction.support.TransactionTemplate
 import java.text.Normalizer
 
-@Component
-@ConditionalOnProperty(name = ["storecore.bootstrap-admin.enabled"], havingValue = "true")
-open class BootstrapAdminRunner(
+/** Explicitly constructed offline transaction service; never a runtime component. */
+class BootstrapAdminRunner(
     private val jdbc: JdbcTemplate,
     private val passwords: Argon2PasswordHasher,
     private val transactions: TransactionTemplate,
-) : ApplicationRunner {
-    override fun run(args: ApplicationArguments) {
-        require(args.nonOptionArgs.isEmpty() && args.optionNames.isEmpty()) { "BOOTSTRAP_ARGUMENTS_FORBIDDEN" }
-        val console = System.console() ?: error("BOOTSTRAP_TTY_REQUIRED")
-        val email = console.readLine("Bootstrap admin email: ") ?: error("BOOTSTRAP_EMAIL_REQUIRED")
-        val password = console.readPassword("Bootstrap admin password: ") ?: error("BOOTSTRAP_PASSWORD_REQUIRED")
-        try { bootstrap(email, password) } finally { password.fill('\u0000') }
-    }
-
+) {
     /** Executes the complete bootstrap as one database transaction. */
     fun bootstrap(emailInput: String, password: CharArray) {
         transactions.executeWithoutResult { bootstrapInTransaction(emailInput, password) }
