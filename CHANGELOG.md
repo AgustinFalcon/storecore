@@ -9,6 +9,7 @@
 
 ### Changed
 
+- Define the PostgreSQL 16 catalog evidence contract for R0A while keeping runtime ownership and ACL proof pending ([#582](https://github.com/AgustinFalcon/storecore/issues/582)).
 - Record published V56 and allocate forward migration ownership for V57 and V58 in the commercial coordination SDD ([#537](https://github.com/AgustinFalcon/storecore/issues/537)).
 - Dispatch admin fulfillment per order with USER-session CSRF serialization, safe reconciliation, and accessible retry feedback ([#548](https://github.com/AgustinFalcon/storecore/issues/548)).
 
