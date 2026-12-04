@@ -488,3 +488,49 @@ it. Frozen semantic design lives in
   reviewed number. E32/E33 end-to-end closure, E35 and activation remain
   blocked until E33-L is implemented and verified; a V56 partial writer is
   never reported as full E3 completion.
+
+### E33-L effective-role prerequisite — P2, proposed 2026-12-03 amendment
+
+Phase A's `storecore_runtime` confinement is not established by naming that
+role in the semantic contract. The application currently has one datasource
+defaulting `storecore`; Flyway shares it, CI supplies that same login, and
+no production worker-specific datasource or `SET ROLE` proves confinement.
+External production settings are unknown. The 22-case PG16 worker RED
+isolates behavior through synthetic commerce grants plus same-connection
+SET ROLE; it is not production effective-role or least-privilege proof.
+
+Canonical proposed prerequisite:
+`3-tasks/e33l-effective-role-precondition.md`. The selected **candidate for
+review** is direct LOGIN `storecore_runtime`, non-owner with no privileged
+membership and session_user=current_user on every pool connection, plus
+separate offline owner-authorized migration credentials. Runtime Flyway is
+false; launcher marker validation remains fail-closed as runtime. Marker 3
+is not a Flyway migration number. No migration secret is available at runtime.
+Initial-admin bootstrap must move out of the Spring ApplicationRunner to
+an offline, non-Spring path; never start scheduled workers as migrator.
+
+Before cutover, freeze the full named ACL/owner/sequence/function manifest
+for every datasource consumer, not the seven-table RED fixture. Resolve
+identity issuance/recovery FOR SHARE locks safely without broad roles/
+user_roles UPDATE authority; preserve revocation/issuance serialization.
+The offline principal must prove V1–V57 owner-authorized upgrade capability,
+not merely have the `storecore_migrator` name or table grants.
+
+**Unapproved allocation candidate:** V58 R0 forward ACL/provisioning;
+V59 first E33-L migration; V60 tentative wallet return destination,
+currently unassigned and requiring wallet coordination. This conflicts with
+merged #531's V58 E33-L reservation, which remains binding until a reviewed
+superseding amendment merges. No V58 has been published in the inspected
+baseline, so no published file may be renamed/rewritten by this proposal.
+
+After a separate bounded R0 GO, R1 prerequisite proof runs through direct
+runtime login on pristine candidate V58 and seeded V57→V58, with full route,
+offline-bootstrap, identity-race, marker and negative-role tests. It must
+pass before runtime cutover or a separate E33-L GREEN GO. R1 publication
+proof follows candidate E33-L V59 on pristine V59/seeded V58→V59, adding
+new provenance ACLs and owner-positive Phase B actual-COMMIT closure.
+No fixture SET ROLE, rescue grants or owner application login in either
+gate; future E33-L positives are not required before writing that schema.
+V41–V57 stay immutable, and V58 joins that baseline once published. This
+is documentation only: no SQL, settings, tests, approved allocation or GO.
+E33-L and all R0/R1 tasks remain pending; E2/E3/E35 stay blocked.

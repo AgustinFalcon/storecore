@@ -250,6 +250,11 @@ The paragraphs below retain the documentary plan cut (#524) that authorized RED/
 
 #### Forward migration allocation amendment — E34-A2 and E33-L
 
+**Binding published reservation (#531 / 30bacf6c).** The paragraphs below
+retain its V58 E33-L ownership. The later R0 candidate section proposes a
+superseding allocation, not an already accepted change. No proposed number
+may be used before that superseding amendment's review and merge.
+
 **V56** is already published by PR #546 for the dormant nonterminal E32/E33 writer and its E30 closure. Subject to this amendment's own review and merge, **V57** is reserved for E34-A2 durable CREATE/SEARCH owner type, UUID and compare-and-set admission/clear schema, and **V58** for the *first* E33-L immutable directional commerce provenance and versioned terminal late-conflict contract migration. V57 does not grant E34-A2 a loyalty settlement caller or change wallet/terminal evidence; V58 cannot treat an owner UUID as proof of a late commercial contradiction. V58 numbering does not approve E33-L's semantic design, which needs its own reviewed spec and RED before SQL. Any second E33-L migration, recheck extension or unrelated schema needs its own reviewed contiguous number. V41–V56 remain byte-for-byte immutable; any V56 compatibility adjustment must use a reviewed forward migration, never a rewrite.
 
 Implementation branches may advance in parallel, but after published V56 the remaining migrations publish only in sequence V57 → V58. The V57 PR rebases on merged V56 and proves compatibility with the dormant writer: with a live CREATE/SEARCH owner or a hard-crash-retained owner on either the target or a sibling attempt, an authorized V56 release invocation retains all holds and creates zero RELEASED rows, fences or financial effects. The V58 PR rebases on merged V57 and derives immutable direction-specific contradiction evidence under the guarded order lock with zero loyalty DML in the worker. No out-of-order merge or version-gap repair is allowed. If V57 is delayed, DDL-free E34-A2 guards/tests may progress but its schema PR cannot merge. A changed migration allocation requires another SDD amendment and dual review before SQL.
@@ -269,6 +274,75 @@ This cut is documentation only. It freezes the semantic design that the forward-
 **RED/GREEN and Fuera** are the lists in `e33l-late-conflict-contract.md`. GREEN SQL is V58 in a later PR after this plan merges and after V57 merges. This cut does not close item 9, E2, E35, or E3.
 
 **Gates.** This plan PR: docs only; Verify 7/7 on the exact head; two independent grok-4.7-medium reviews (architecture and security) `VERDICT: APPROVED` with no P0–P3; migration diff empty. Implementation PR repeats that gate on its own head with captured RED before GREEN.
+
+#### E33-L R0 decision and reallocation — candidate only, 2026-12-03
+
+Canonical contract: `e33l-effective-role-precondition.md`. Evidence:
+`../evidence/pcc-015e33l-r0-direct-login-candidate-20261203.md`, historical
+`../evidence/pcc-015e33l-effective-role-precondition-20261203.md` and the
+genuine first worker RED `../evidence/pcc-015e33l-red-worker-20261203.md`.
+
+The app/Flyway share a default `storecore` datasource and CI supplies that
+login; no worker role initialization establishes `storecore_runtime`.
+External production settings are unknown. Twenty-two genuine worker RED
+assertions were captured only after explicit synthetic commerce permissions
+and same-connection SET ROLE. Neither those permissions nor that manual test
+role switch prove current production confinement or full runtime privileges.
+
+- **PCC-015E33LR0 — pending approval**: selected candidate is direct LOGIN
+  `storecore_runtime`, session_user=current_user, non-owner and no privileged
+  membership, with separate offline owner-authorized migration authentication.
+  Runtime Flyway is false, catalog marker remains 3 and fail-closed; reject
+  JDBC/Spring credential/role overrides. No migration secret enters runtime.
+- **PCC-015E33LR0A — pending manifest/ownership**: freeze complete normal
+  datasource ACLs, named sequences/functions/columns and historical object
+  owners. Prove the offline principal can install/upgrade V1–V57; table
+  grants/migrator name alone do not establish ownership authority.
+- **PCC-015E33LR0B — pending offline boundary**: only after bounded GO,
+  separate offline migration credential namespace, runtime Flyway/launcher
+  identity validation and non-Spring initial-admin bootstrap. Preserve the
+  marker contract and bootstrap transaction/lock/audit; never boot Spring
+  or scheduled workers as owner/migrator. No shared secret/owner fallback.
+- **PCC-015E33LR0C — pending identity safety**: refactor/guard identity and
+  recovery FOR SHARE membership reads without broad roles/user_roles UPDATE
+  grants or weaker revocation/session issuance serialization. Real-login
+  concurrency proof is required before direct-runtime cutover.
+- **PCC-015E33LR1 — pending two-stage proof**: following a reviewed allocation
+  and separate R0 GO, prerequisite tests use actual direct runtime LOGIN on
+  pristine candidate V58/seeded V57→V58, including full route compatibility,
+  identity race, offline bootstrap, reset/escalation, marker and no-rescue
+  role gates. Complete this before cutover or a separate E33-L GREEN GO.
+  After candidate V59 exists, publication tests on pristine V59/V58→V59 add
+  provenance ACLs, late-writer denial and owner-positive Phase B COMMIT.
+  Aggregate R1 stays pending until both pass; no circular future-schema gate.
+
+**Exact reservation conflict and candidate allocation:** merged #531
+(`30bacf6cc7b313b24ead1dd7fd5860871060ae46`) owns V58 for E33-L; #567 relies
+on that. Inspected master `1608ee91` has published V57 but no V58–V60 SQL.
+Propose V58 R0 forward ACL/provisioning → V59 first E33-L → tentative V60
+wallet return destination, currently unassigned. Wallet WIP/#572/#540 need
+matching reviewed coordination before assigning that later slot. No wallet
+or E33-L SQL is included in the role cut. This is not an approved reservation;
+#531 remains binding until a superseding amendment is reviewed and merged.
+
+V41–V57 stay immutable; if accepted, role V58 must merge/verify before V59
+publication, and then V58 joins its immutable baseline. No version gaps,
+published-file rename, blanket ACL, historical evidence adoption, deployment
+or credential change is authorized here. All RED evidence stays historical
+and unchanged. Eight COMMITTED+sibling owner permutations remain unproved
+under V56; no trigger bypass or matrix waiver is allowed.
+
+This is an unreviewed SDD-only proposal. Current user choice for this new
+amendment and later E33-L reviews is two independent GPT-6.1 Sol medium
+architecture/security reviews with exact head/base identity; it supersedes
+historical Grok wording for future E33-L work, not old evidence. Required
+documentary validation/reviews and allocation approval remain open. R0 and
+R0A/B/C plus R1's prerequisite subset gate a separate E33-L GREEN GO; full
+R1, remaining E33-L RED/GREEN,
+exact-head Verify 7/7, SHA-pinned merge and postmerge verification must close
+before candidate V59 E33-L publication. R0 V58 needs its own bounded
+implementation/review/Verify gate. E33-L, E3/E35 and activation stay blocked;
+no implementation or deployment GO is declared.
 
 ### E35 — Typed Boundary, Dormancy Proof, and Regression Verification
 
