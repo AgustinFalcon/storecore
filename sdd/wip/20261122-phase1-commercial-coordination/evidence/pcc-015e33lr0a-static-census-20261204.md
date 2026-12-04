@@ -33,6 +33,16 @@ files and lacks the required utility. This is tooling availability evidence,
 not a conflict finding or a passed gate. No shared kit files were modified.
 The relationship auditor was not used because it backfills UUIDs in other WIPs.
 
+Follow-up validation used the complete desktop kit at
+`C:/Users/agustin/Desktop/skills/sdd-kit/tools/validation/validate-spec-conflicts.sh`
+without modifying either kit. JSON mode exited 1 because `jq` is absent from
+Git Bash. Text blocking mode completed and exited 1 with one candidate:
+`ENTITY: the` in `sdd/wip/20261202-checkout-line-identity/2-technical/spec.md`.
+The **identical** candidate and exit 1 occurred when running the same command
+on the pre-census `#578` branch/head, so this is a pre-existing broad-spec
+validator result, not a newly introduced R0A conflict. No validator PASS is
+claimed and no unrelated spec was edited to silence the heuristic.
+
 Alternative documentary checks: git diff --check, documentation-only path
 allowlist, relative Markdown-link existence, and coverage of every V48-V57
 CREATE TABLE/function signature against the inventory below. Results are
