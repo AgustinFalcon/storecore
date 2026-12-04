@@ -15,6 +15,9 @@ Static follow-up inspected master
 [source census and check receipt](../evidence/pcc-015e33lr0a-static-census-20261204.md).
 It resolves selected source gaps and enumerates V48-V57, without closing the
 real-catalog gate.
+The proposed [next catalog proof](e33l-r0a-runtime-catalog-proof.md) freezes
+the observation boundary; its linked readiness receipt records the local
+PostgreSQL 16 blocker. It does not approve grants or implementation.
 Identity serialization is a separate prerequisite:
 [`e33l-r0c-identity-lock-contract.md`](e33l-r0c-identity-lock-contract.md).
 
