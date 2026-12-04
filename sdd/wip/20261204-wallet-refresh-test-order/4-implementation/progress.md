@@ -1,0 +1,6 @@
+# Progress
+
+- RED evidence: #579 postmerge Verify `47280789495`, frontend 234 passed / 1 failed at the fourth wallet refresh; previous error was still rendered. Root cause hypothesis and boundary are recorded in the technical spec.
+- WRT-001: completed. The malformed third response is held until the view reports `aria-busy=true` and `aria-disabled=true`; after release, both return to false before the fourth keyboard refresh. Only the Playwright fixture changed. No production state, wire or backend code changed.
+- WRT-002 local: `npm ci --offline` succeeded; `npx eslint e2e/checkout-wallet.spec.ts`, targeted TypeScript (`--ignoreConfig`), and `playwright test --list` succeeded. Initial sandboxed browser launch could not read Angular compilation paths on Windows; the same targeted test with filesystem access succeeded 2/2. A two-worker five-repeat run succeeded 10/10. `npm run verify` passed architecture, service smoke, lint, all 1,927 unit tests in 265 files, and build (existing size-budget warning). The Playwright web server stopped; no listener remains on port 4300.
+- WRT-002 hosted: pending independent reviews and Verify on the exact PR HEAD. The #579 postmerge run is still in progress with its frontend job failed; no green master is claimed yet.
