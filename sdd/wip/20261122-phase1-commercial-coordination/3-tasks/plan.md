@@ -297,7 +297,9 @@ role switch prove current production confinement or full runtime privileges.
 - **PCC-015E33LR0A — pending manifest/ownership**: freeze complete normal
   datasource ACLs, named sequences/functions/columns and historical object
   owners. Prove the offline principal can install/upgrade V1–V57; table
-  grants/migrator name alone do not establish ownership authority.
+  grants/migrator name alone do not establish ownership authority. The
+  [static ACL and ownership census](e33l-r0a-acl-manifest.md) records observed
+  consumers and unresolved owner/column items; it is not a grant manifest.
 - **PCC-015E33LR0B — pending offline boundary**: only after bounded GO,
   separate offline migration credential namespace, runtime Flyway/launcher
   identity validation and non-Spring initial-admin bootstrap. Preserve the
@@ -306,7 +308,9 @@ role switch prove current production confinement or full runtime privileges.
 - **PCC-015E33LR0C — pending identity safety**: refactor/guard identity and
   recovery FOR SHARE membership reads without broad roles/user_roles UPDATE
   grants or weaker revocation/session issuance serialization. Real-login
-  concurrency proof is required before direct-runtime cutover.
+  concurrency proof is required before direct-runtime cutover. The
+  [identity lock contract](e33l-r0c-identity-lock-contract.md) specifies a
+  bounded alternative and required race/negative-permission evidence.
 - **PCC-015E33LR1 — pending two-stage proof**: following a reviewed allocation
   and separate R0 GO, prerequisite tests use actual direct runtime LOGIN on
   pristine candidate V58/seeded V57→V58, including full route compatibility,
