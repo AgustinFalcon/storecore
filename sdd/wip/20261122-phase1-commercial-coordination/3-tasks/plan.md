@@ -250,6 +250,10 @@ The paragraphs below retain the documentary plan cut (#524) that authorized RED/
 
 #### Forward migration allocation amendment — E34-A2 and E33-L
 
+La [propuesta coordinada 2026-12-04](migration-allocation-proposal.md) compara
+alternativas R0/E33-L/CUSTOMER y registra el V59 local competidor. No modifica
+la reserva vinculante ni concede GO.
+
 **Binding published reservation (#531 / 30bacf6c).** The paragraphs below
 retain its V58 E33-L ownership. The later R0 candidate section proposes a
 superseding allocation, not an already accepted change. No proposed number
