@@ -20,12 +20,15 @@ Ran Desktop `tools/validation/validate-spec-conflicts.sh` against
 Git Bash. The branch session returned exit 1 with one candidate: `ENTITY: the`
 in `sdd/wip/20261202-checkout-line-identity/2-technical/spec.md`.
 This matches the candidate recorded in the earlier static-census receipt, but
-is not a validator PASS. The separate current-base run was interrupted after
-exceeding the bounded review window and emitted no final comparison result;
-that comparison is inconclusive. No kit or unrelated spec was modified.
+is not a validator PASS. The first current-base run was interrupted after its
+bounded review window. A second baseline run completed on #585 head
+`d296c203e4407bace88d0e839af6f5eb053110e3` with exit 1 and the same sole
+candidate, `ENTITY: the` at the same path. This branch did not introduce that
+candidate. Neither run is a validator PASS; no kit or unrelated spec was edited.
 
 The base-to-branch diff changes no `1-functional/spec.md` or `2-technical/spec.md`.
-That structural comparison does not substitute for a completed conflict check.
+The completed baseline comparison above is the conflict-check evidence; the
+structural comparison alone would not have substituted for it.
 The relationship auditor was not run because its UUID backfill can mutate other
 WIPs. No SDD approval or successful full-kit validation is claimed.
 
