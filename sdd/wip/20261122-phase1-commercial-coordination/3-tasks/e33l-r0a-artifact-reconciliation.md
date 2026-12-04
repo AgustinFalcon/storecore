@@ -1,6 +1,9 @@
 # PCC-015E33LR0A — raw artifact reconciliation contract
 
 Status: **proposed documentary refinement; implementation pending approval**.
+Local preparatory REC-02 slice is authorized by the coordinator on 2026-12-04,
+isolated from #587 head `afce69fdb6076b38d200aec7120dc0e96724e7f6`.
+This is not REC-02 completion or runtime GO. See the bounded task below.
 This contract specifies follow-on work, not its implementation or GO. The
 [catalog observation contract](e33l-r0a-runtime-catalog-proof.md),
 [named manifest](e33l-r0a-acl-manifest.md) and
@@ -58,6 +61,31 @@ All REC tasks remain pending. REC-02 through REC-05 are proposed future work,
 not authority inherited from the capture-only implementation of #585.
 
 ## Closed result model and responsibility boundaries
+
+### REC-02A local preparatory task (in progress)
+
+Observable acceptance: pure Node modules decode ACL text without executing SQL,
+distinguish NULL defaults from empty ACLs, retain grantor/grant-option metadata,
+and traverse captured member-to-role INHERIT and SET options independently.
+The smallest first slice covers table/column/sequence/schema/database/function
+ACL defaults, quoted ACL names, unknown tokens and cycles. ACL answers are
+strictly local to decoded ACL entries; coverage is always Unknown. Unsupported
+or malformed input returns Unknown and never a confinement/manifest verdict.
+An absent ACL grant also returns Unknown because complete authority is outside
+this slice; no Denied result is emitted. Explicit `*` supports grantOption true;
+all unresolved grant options are null, including implicit owner authority.
+Use guarded closed JavaScript classes (module-private constructor token, static
+instances and one fromWire per vocabulary), matching adjacent dependency-free
+`.mjs` capture tools and Node's built-in test runner. No TS runtime dependency.
+
+Responsibilities: ACL boundary parser, pure ACL evaluator, independent graph
+traversal. Tests precede implementation. Required RED/GREEN evidence goes in
+`../evidence/pcc-015e33lr0a-rec02a-local-20261204.md`.
+Remaining REC-02: immutable artifact/digest/provenance adapter, complete catalog
+decoder, exact object/function/column binding, special predefined-role and owner
+authority, database-owner implicit role, SET-identity then inherited evaluation,
+source-path rows and PG16 oracle validation. REC-03/04/05 remain untouched.
+No CLI, file mutation, network/process adapter or executable recommendations.
 
 The future domain owns finite privilege, object-kind, consumer-kind, evidence
 source and result vocabularies. Use closed types with an Unknown case and a
