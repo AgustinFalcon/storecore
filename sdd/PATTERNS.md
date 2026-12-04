@@ -1,5 +1,9 @@
 # Patterns — StoreCore
 
+## Persistent agent contracts
+
+`AGENTS.md` indexa reglas permanentes en `.cursor/rules/`: migraciones publicadas forward-only, estados de dominio cerrados, límites de seguridad y evidencia exacta por PR. Los controles y sus pruebas se especifican en el WIP activo; estas reglas no reemplazan un GO, la homologación ni prueban por sí mismas integridad de migraciones o CI.
+
 ## Installation and profile boundary
 
 Una instalación equivale a un merchant/VM/base/dominio. No agregar shared runtime, `store_id`, `store_hosts`, TenantContext ni routing de tenant. `universal-tools-profile@1.0.0` es un artefacto de datos versionado: declara compatibilidad core 1.x, se previsualiza, se importa mediante merge explícito y auditado, y nunca reescribe valores históricos. Secrets, credenciales y ownership no viajan en perfiles.
