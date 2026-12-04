@@ -377,12 +377,20 @@ export class ExactIdentityIndex {
   }
 }
 
+// Identity, not caller-supplied status/prototype, authenticates decoder output.
+// Capture the lookup method here so consumers never call an overridden public
+// rawCatalog/lookup method on an otherwise genuine artifact instance.
+const verifiedArtifacts = new WeakMap();
+export function verifiedArtifactEvidence(artifact) { return verifiedArtifacts.get(artifact) ?? null; }
 class VerifiedArtifact {
   #bytes; #raw;
-  constructor(verified, decoded, index) {
+  constructor(key, verified, decoded, index) {
+    if (key !== token) throw new TypeError('Use ArtifactDecoder');
     this.#bytes = verified.bytes; this.#raw = freeze(decoded.raw);
     this.status = ArtifactStatus.ConsistentSource; this.problem = null; this.coverage = Coverage.Unknown;
     this.digest = verified.digest; this.provenance = verified.provenance; this.index = index;
+    verifiedArtifacts.set(this, Object.freeze({ digest: verified.digest, raw: this.#raw,
+      lookup: index.lookup.bind(index) }));
     Object.freeze(this);
   }
   originalBytes() { return Buffer.from(this.#bytes); }
@@ -394,7 +402,7 @@ export class ArtifactDecoder {
       const verified = new ArtifactVerifier().verify(input);
       const decoded = new CatalogBoundary().decode(verified.bytes, verified.provenance);
       verifyMigrations(decoded.raw, input);
-      return new VerifiedArtifact(verified, decoded, new ExactIdentityIndex(token, decoded, verified.digest));
+      return new VerifiedArtifact(token, verified, decoded, new ExactIdentityIndex(token, decoded, verified.digest));
     } catch (error) {
       return Object.freeze({ status: ArtifactStatus.Unknown,
         problem: error instanceof DecodeFailure ? error.problem : ArtifactProblem.InvalidCatalog,
