@@ -307,6 +307,9 @@ role switch prove current production confinement or full runtime privileges.
   or scheduled workers as owner/migrator. No shared secret/owner fallback.
   The [first bounded namespace cut](e33l-r0b-migration-namespace.md) covers only
   offline migration credentials and refusal of overrides; it does not close R0B.
+  The [bounded offline-bootstrap cut](e33l-r0b-offline-bootstrap.md) removes
+  privileged initial-admin bootstrap from runtime component scanning only;
+  it does not close the remaining R0B or runtime cutover gates.
 - **PCC-015E33LR0C — pending identity safety**: refactor/guard identity and
   recovery FOR SHARE membership reads without broad roles/user_roles UPDATE
   grants or weaker revocation/session issuance serialization. Real-login

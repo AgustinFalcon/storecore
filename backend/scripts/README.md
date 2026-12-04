@@ -34,3 +34,24 @@ resolverse en el orquestador sin `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS` ni
 Este primer corte separa sólo el namespace de migración. Flyway runtime,
 bootstrap offline, aislamiento efectivo de secretos y autoridad de upgrade
 siguen pendientes en R0B/R0A/R0C/R1; estos comandos no prueban un cutover seguro.
+## Bootstrap inicial offline
+
+`sh scripts/bootstrap-admin.sh target/storecore-backend-*.jar` es la entrada
+explícita de consola para el administrador inicial. Requiere exclusivamente
+`STORECORE_BOOTSTRAP_DB_URL`, `STORECORE_BOOTSTRAP_DB_USERNAME` y
+`STORECORE_BOOTSTRAP_DB_PASSWORD` en un entorno offline autorizado; rechaza
+variables runtime `STORECORE_DB_*`, de migración `STORECORE_MIGRATION_DB_*`
+y overrides de Spring/Flyway/loader/JVM. No compartir secretos ni pasarlos
+como argumentos de comandos externos. El email y la contraseña de admin se
+leen sólo de consola, con password oculto y buffer mutable limpiado al salir.
+
+La URL bootstrap debe ser PostgreSQL JDBC simple con host, puerto opcional y
+base; sin userinfo, query ni fragmento. TLS y otras propiedades requieren una
+allowlist revisada antes de producción; no quitar TLS requerido para adaptar
+una URL. El main construye utilidades JDBC/transaccionales explícitamente:
+no inicia contexto Spring, servidor, scheduler ni Flyway. La antigua property
+`storecore.bootstrap-admin.enabled` no registra bootstrap en el runtime.
+
+Este corte no prueba permisos reales del principal offline ni cutover seguro.
+R0B completo, ownership R0A, runtime Flyway/launcher, identidad R0C y R1 siguen
+pendientes. No es un procedimiento de despliegue aprobado.
