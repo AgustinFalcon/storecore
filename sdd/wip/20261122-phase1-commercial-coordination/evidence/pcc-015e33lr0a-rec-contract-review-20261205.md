@@ -29,7 +29,13 @@ pending. No task status was advanced.
 The coordinator located and inspected the hosted artifact from run
 [47424025882](https://github.com/AgustinFalcon/storecore/actions/runs/47424025882),
 artifact `15888473398`, produced from source head
-`d296c203e4407bace88d0e839af6f5eb053110e3`. GitHub reported the ZIP digest
+`d296c203e4407bace88d0e839af6f5eb053110e3`. That is the workflow PR-head
+identity, not the capture checkout commit: the workflow base was
+`1b2f391a960e3ff969531a4f70e966014026614b`, and GitHub's synthetic merge was
+`c0fcf5d645cb8c7c48c18b20328e61ed37afbab3`. The catalog's own `commit` field
+records that synthetic merge, which is the checkout identity reported by the
+capture script. Both the event head and checked-out merge must remain distinct
+in any provenance binding. GitHub reported the ZIP digest
 `sha256:8739732da33ff3cac9318dd29565bef93ab18f32fe30674d3725c7b667857930`.
 The extracted catalog digest matched its `catalog.sha256` sidecar at
 `d40dd8cd7088624a743ceeccdfc9d72b75180b84e7ea7a07a3583b24085d5a19`.
@@ -73,7 +79,10 @@ used in this review.
   attributes and 482 relation ownership were omitted. This revision adds those
   observed facts. Both reviewers lacked verifiable model/effort metadata. Fresh
   reviews on the corrected exact head are required; the initial approval does
-  not apply to it.
+  not apply to it. The architecture follow-up also requested a distinction
+  between workflow PR head and synthetic merge commit actually checked out
+  during capture. This receipt now states event head, base, and capture checkout
+  identity separately; that finding also requires fresh review.
 - Verify runs `47579057100` and `47579536682` targeted superseded heads
   `49092021a8834c96976552b848e0009251755c24` and
   `406cd3df5e00cef9984b008eea23332d322b2fa0`; both were cancelled after later
