@@ -13,6 +13,8 @@ const evaluate = (source, target = table(), privilege = Privilege.Select, princi
   new EffectiveAcl().evaluate(source, target, privilege, principal);
 test('authority contexts are closed and translate unsupported wire to Unknown', () => {
   assert.throws(() => new AuthorityContext(null, 'Current'), TypeError);
+  assert.throws(() => { AuthorityContext.Current = AuthorityContext.Unknown; }, TypeError);
+  assert.equal(AuthorityContext.Current.label, 'Current');
   assert.equal(AuthorityContext.fromWire(AuthorityContext.Current.label), AuthorityContext.Current);
   assert.equal(AuthorityContext.fromWire(AuthorityContext.AfterSet.label), AuthorityContext.AfterSet);
   assert.equal(AuthorityContext.fromWire('future'), AuthorityContext.Unknown);

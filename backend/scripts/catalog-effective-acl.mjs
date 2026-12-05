@@ -11,6 +11,7 @@ export class AuthorityContext {
   static Unknown = new AuthorityContext(token, 'Unknown');
   static fromWire(raw) { return [this.Current, this.AfterSet].find(value => value.label === raw) ?? this.Unknown; }
 }
+Object.freeze(AuthorityContext);
 export class EffectiveAcl {
   // A hypothetical offline context for an explicit captured role. The captured
   // observer/current_user is never silently treated as the runtime principal.
