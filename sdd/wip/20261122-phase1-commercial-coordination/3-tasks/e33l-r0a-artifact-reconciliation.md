@@ -1,6 +1,7 @@
 # PCC-015E33LR0A — raw artifact reconciliation contract
 
-Status: **proposed documentary refinement; implementation pending approval**.
+Status: **proposed documentary refinement; separate REC-02 implementation
+approval remains pending**.
 Local preparatory REC-02 slice is authorized by the coordinator on 2026-12-04,
 isolated from #587 head `afce69fdb6076b38d200aec7120dc0e96724e7f6`.
 This is not REC-02 completion or runtime GO. See the bounded task below.
@@ -57,8 +58,11 @@ blocks acceptance, even if exploratory rows can be marked Unknown.
 - REC-05: specify historical mixed-owner provenance and executor evidence in a
   separate reviewed fixture contract before any historical fixture execution.
 
-All REC tasks remain pending. REC-02 through REC-05 are proposed future work,
-not authority inherited from the capture-only implementation of #585.
+REC-02A remains in progress; bounded local children REC-02B and REC-02C are
+completed by their separate hosted closeouts. Overall REC-02, this contract's
+separate implementation-approval gate, and REC-03/04/05 remain pending. None
+inherits implementation authority from the capture-only implementation of
+#585 or from completion of either bounded child.
 
 ## Closed result model and responsibility boundaries
 
@@ -340,10 +344,12 @@ whatever fresh-artifact reconciliation establishes.
 
 Documentary acceptance requires local whitespace/path/link/JSON/status checks,
 the Desktop SDD-kit conflict-check result with baseline comparison, and honest
-recording of tooling limitations. Publishing and merging are outside this local
-cut. Any later PR requires two independent GPT-6.1 Sol medium architecture and
-security reviews, exact base/head attribution and real hosted CI under repository
-rules. Documentary approval does not authorize REC implementation or migration.
+recording of tooling limitations. Any publication uses a separate reviewable PR;
+merge requires two independent GPT-6.1 Sol medium architecture and security
+reviews, exact base/head attribution and real hosted CI under repository rules.
+Documentary review does not authorize REC implementation or migration. The
+follow-up artifact classification and review receipt are recorded in
+`../evidence/pcc-015e33lr0a-rec-contract-review-20261205.md`.
 
 R0A remains pending until the full reviewed manifest and authorized historical
 offline upgrade proof exist. Direct-runtime-login positive/negative operations,
