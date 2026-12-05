@@ -8,10 +8,12 @@ class ClosedValue {
   }
   static fromWire(raw) { return Object.values(this).find(value => value.label === raw) ?? this.Unknown; }
 }
+Object.freeze(ClosedValue);
 export class ArtifactStatus extends ClosedValue {
   static ConsistentSource = new ArtifactStatus(token, 'ConsistentSource');
   static Unknown = new ArtifactStatus(token, 'Unknown');
 }
+Object.freeze(ArtifactStatus);
 export class ArtifactProblem extends ClosedValue {
   static MissingProvenance = new ArtifactProblem(token, 'MissingProvenance');
   static Integrity = new ArtifactProblem(token, 'Integrity');
@@ -22,10 +24,12 @@ export class ArtifactProblem extends ClosedValue {
   static MissingIdentity = new ArtifactProblem(token, 'MissingIdentity');
   static Unknown = new ArtifactProblem(token, 'Unknown');
 }
+Object.freeze(ArtifactProblem);
 export class BindingStatus extends ClosedValue {
   static Bound = new BindingStatus(token, 'Bound');
   static Unknown = new BindingStatus(token, 'Unknown');
 }
+Object.freeze(BindingStatus);
 export class IdentityKind extends ClosedValue {
   static Database = new IdentityKind(token, 'database');
   static Schema = new IdentityKind(token, 'schema');
@@ -34,10 +38,12 @@ export class IdentityKind extends ClosedValue {
   static Function = new IdentityKind(token, 'function');
   static Unknown = new IdentityKind(token, 'Unknown');
 }
+Object.freeze(IdentityKind);
 export class ReceiptTrust extends ClosedValue {
   static CallerAttestedExternalVerification = new ReceiptTrust(token, 'CallerAttestedExternalVerification');
   static Unknown = new ReceiptTrust(token, 'Unknown');
 }
+Object.freeze(ReceiptTrust);
 export class ArtifactReceipt {
   constructor(key, wire) {
     if (key !== token) throw new TypeError('Use ArtifactReceipt.fromWire');
@@ -63,7 +69,9 @@ export class ArtifactReceipt {
   }
 }
 const receipts = new WeakSet();
-ArtifactReceipt.Unknown = new ArtifactReceipt(token, null);
+const unknownReceipt = new ArtifactReceipt(token, null);
+Object.defineProperty(ArtifactReceipt, 'Unknown', { value: unknownReceipt, enumerable: true });
+Object.freeze(ArtifactReceipt);
 export class ObjectIdentity {
   constructor(key, kind, parts) {
     if (key !== token) throw new TypeError('Use ObjectIdentity.fromWire');
@@ -71,23 +79,32 @@ export class ObjectIdentity {
     identities.add(this); Object.freeze(this);
   }
   static fromWire(raw) {
-    try {
-      const kind = IdentityKind.fromWire(raw?.kind);
-      let parts;
-      if (kind === IdentityKind.Database || kind === IdentityKind.Schema) parts = [name(raw.name)];
-      else if (kind === IdentityKind.Relation) parts = [name(raw.schema), name(raw.name)];
-      else if (kind === IdentityKind.Column) {
-        requireThat(Number.isInteger(raw.attnum) && raw.attnum > 0 && raw.attnum <= 32767);
-        parts = [name(raw.schema), name(raw.relation), raw.attnum, name(raw.name)];
-      } else if (kind === IdentityKind.Function) {
-        requireThat(text(raw.arguments)); parts = [name(raw.schema), name(raw.name), raw.arguments];
-      } else return this.Unknown;
-      return new ObjectIdentity(token, kind, parts);
-    } catch { return this.Unknown; }
+    return decodeObjectIdentity(raw);
   }
 }
 const identities = new WeakSet();
-ObjectIdentity.Unknown = new ObjectIdentity(token, IdentityKind.Unknown, null);
+const unknownObjectIdentity = new ObjectIdentity(token, IdentityKind.Unknown, null);
+Object.defineProperty(ObjectIdentity, 'Unknown', { value: unknownObjectIdentity, enumerable: true });
+Object.freeze(ObjectIdentity);
+const identityKindsByWire = new Map([
+  ['database', IdentityKind.Database], ['schema', IdentityKind.Schema], ['relation', IdentityKind.Relation],
+  ['column', IdentityKind.Column], ['function', IdentityKind.Function]
+]);
+function decodeObjectIdentity(raw) {
+  try {
+    const kind = identityKindsByWire.get(raw?.kind) ?? IdentityKind.Unknown;
+    let parts;
+    if (kind === IdentityKind.Database || kind === IdentityKind.Schema) parts = [name(raw.name)];
+    else if (kind === IdentityKind.Relation) parts = [name(raw.schema), name(raw.name)];
+    else if (kind === IdentityKind.Column) {
+      requireThat(Number.isInteger(raw.attnum) && raw.attnum > 0 && raw.attnum <= 32767);
+      parts = [name(raw.schema), name(raw.relation), raw.attnum, name(raw.name)];
+    } else if (kind === IdentityKind.Function) {
+      requireThat(text(raw.arguments)); parts = [name(raw.schema), name(raw.name), raw.arguments];
+    } else return unknownObjectIdentity;
+    return new ObjectIdentity(token, kind, parts);
+  } catch { return unknownObjectIdentity; }
+}
 
 const MAX_CATALOG = 32 * 1024 * 1024, MAX_BLOB = 8 * 1024 * 1024;
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -158,7 +175,9 @@ function parseCatalog(bytes) {
 // This verifier checks consistency with a receipt authenticated by the caller.
 // Neither the artifact nor its checksum sidecar can authenticate that receipt.
 export class ArtifactVerifier {
-  verify(input) {
+  verify(input) { return verifyArtifactInput(input); }
+}
+function verifyArtifactInput(input) {
     requireThat(receipts.has(input?.trustedReceipt) && input.trustedReceipt !== ArtifactReceipt.Unknown, ArtifactProblem.MissingProvenance);
     const bytes = copyBytes(input.catalogBytes, MAX_CATALOG), checksum = copyBytes(input.checksumBytes, 128);
     const receipt = input.trustedReceipt.wire, actual = hash(bytes);
@@ -174,7 +193,6 @@ export class ArtifactVerifier {
       digest(receipt.migrationExecutor.executableSha256), provenance);
     requireThat(hash(copyBytes(input.executorBytes, MAX_BLOB)) === receipt.migrationExecutor.executableSha256, ArtifactProblem.Integrity);
     return { bytes, digest: actual, provenance: freeze(receipt) };
-  }
 }
 
 class RelationKind extends ClosedValue {
@@ -252,7 +270,9 @@ function rows(catalog, key) {
   const result = catalog[key] ?? []; requireThat(result.length <= 100000 && result.every(object)); return result;
 }
 export class CatalogBoundary {
-  decode(bytes, provenance) {
+  decode(bytes, provenance) { return decodeCatalogBytes(bytes, provenance); }
+}
+function decodeCatalogBytes(bytes, provenance) {
     const raw = parseCatalog(bytes), catalog = raw?.catalog;
     requireThat(object(raw) && object(catalog));
     requireThat(raw.commit === provenance.sourceCommit, ArtifactProblem.MissingProvenance);
@@ -296,7 +316,6 @@ export class CatalogBoundary {
         dependency.referenced_object.length > 0 && DependencyKind.fromWire(dependency.deptype) !== DependencyKind.Unknown);
     }
     return { raw, catalog, collections, roles };
-  }
 }
 
 function verifyMigrations(raw, input) {
@@ -326,6 +345,7 @@ function verifyMigrations(raw, input) {
 
 // Identity binding is deliberately separate from ACL evaluation. Recognized
 // irrelevant relation kinds are retained with ObjectKind.Unknown, never grants.
+const protectedIndexLookups = new WeakMap();
 export class ExactIdentityIndex {
   #rows = new Map();
   constructor(key, decoded, digest) {
@@ -336,8 +356,8 @@ export class ExactIdentityIndex {
       requireThat(rawAcl(raw.acl));
       if (kind === IdentityKind.Relation || kind === IdentityKind.Column || kind === IdentityKind.Function) requireThat(schemas.has(raw.schema));
       if (owner) { name(raw.owner); requireThat(roles.has(raw.owner)); }
-      const identity = ObjectIdentity.fromWire({ ...raw, kind: kind.label });
-      requireThat(identity !== ObjectIdentity.Unknown);
+      const identity = decodeObjectIdentity({ ...raw, kind: kind.label });
+      requireThat(identity !== unknownObjectIdentity);
       requireThat(!this.#rows.has(identity.key), ArtifactProblem.AmbiguousIdentity);
       this.#rows.set(identity.key, freeze({ identity, kind: objectKind, sourcePath, digest, aclRaw: raw.acl, raw }));
     };
@@ -368,21 +388,40 @@ export class ExactIdentityIndex {
         (Array.isArray(raw.proconfig) && raw.proconfig.every(text))));
       add(IdentityKind.Function, raw, `$.catalog.functions[${i}]`, ObjectKind.Function);
     });
+    protectedIndexLookups.set(this, Object.freeze({
+      lookup: identity => this.#lookup(identity),
+      lookupColumnParent: column => this.#lookupKey(JSON.stringify([
+        IdentityKind.Relation.label, column.raw.schema, column.raw.relation
+      ]))
+    }));
     Object.freeze(this);
   }
-  lookup(identity) {
-    const row = identities.has(identity) && identity.key !== null ? this.#rows.get(identity.key) : null;
+  lookup(identity) { return this.#lookup(identity); }
+  #lookup(identity) {
+    return this.#binding(identities.has(identity) && identity.key !== null ? this.#rows.get(identity.key) : null);
+  }
+  #lookupKey(key) { return this.#binding(this.#rows.get(key) ?? null); }
+  #binding(row) {
     return Object.freeze({ status: row ? BindingStatus.Bound : BindingStatus.Unknown,
       problem: row ? null : ArtifactProblem.MissingIdentity, coverage: Coverage.Unknown, row: row ?? null });
   }
 }
 
+// Identity, not caller-supplied status/prototype, authenticates decoder output.
+// Protected lookup closes over the index's private rows; no public prototype
+// method is captured or consulted while producing trusted composition evidence.
+const verifiedArtifacts = new WeakMap();
+export function verifiedArtifactEvidence(artifact) { return verifiedArtifacts.get(artifact) ?? null; }
 class VerifiedArtifact {
   #bytes; #raw;
-  constructor(verified, decoded, index) {
+  constructor(key, verified, decoded, index) {
+    if (key !== token) throw new TypeError('Use ArtifactDecoder');
     this.#bytes = verified.bytes; this.#raw = freeze(decoded.raw);
     this.status = ArtifactStatus.ConsistentSource; this.problem = null; this.coverage = Coverage.Unknown;
     this.digest = verified.digest; this.provenance = verified.provenance; this.index = index;
+    const protectedLookup = protectedIndexLookups.get(index);
+    verifiedArtifacts.set(this, Object.freeze({ digest: verified.digest, raw: this.#raw,
+      lookup: protectedLookup.lookup, lookupColumnParent: protectedLookup.lookupColumnParent }));
     Object.freeze(this);
   }
   originalBytes() { return Buffer.from(this.#bytes); }
@@ -391,10 +430,10 @@ class VerifiedArtifact {
 export class ArtifactDecoder {
   decode(input) {
     try {
-      const verified = new ArtifactVerifier().verify(input);
-      const decoded = new CatalogBoundary().decode(verified.bytes, verified.provenance);
+      const verified = verifyArtifactInput(input);
+      const decoded = decodeCatalogBytes(verified.bytes, verified.provenance);
       verifyMigrations(decoded.raw, input);
-      return new VerifiedArtifact(verified, decoded, new ExactIdentityIndex(token, decoded, verified.digest));
+      return new VerifiedArtifact(token, verified, decoded, new ExactIdentityIndex(token, decoded, verified.digest));
     } catch (error) {
       return Object.freeze({ status: ArtifactStatus.Unknown,
         problem: error instanceof DecodeFailure ? error.problem : ArtifactProblem.InvalidCatalog,

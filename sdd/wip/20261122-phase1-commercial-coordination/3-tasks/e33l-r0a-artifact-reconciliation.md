@@ -62,7 +62,68 @@ not authority inherited from the capture-only implementation of #585.
 
 ## Closed result model and responsibility boundaries
 
-### REC-02B bounded local artifact decoder (in progress)
+### REC-02C bounded positive ACL witness composition (local implementation)
+
+Coordinator authorization on 2026-12-04 permits this isolated local slice from
+exact #591 head `95027cb005845d07e307fffde9b739fb0781fd57`, using SDD-kit and
+ub-mode. This overrides the earlier documentary-only restriction only for the
+following pure local composition. Parent REC/R0A tasks remain pending.
+
+Observable contract: `EffectiveAcl.evaluate(artifact, identity, privilege,
+principal)` accepts only an actual protected decoder-produced artifact instance,
+an exact closed ObjectIdentity, a closed Privilege and an explicit principal
+present in captured roles. A copied status/index, forged prototype or raw JSON
+is not an artifact. Missing principal produces Unknown; the captured observer's
+current_user is never defaulted to a runtime identity. Results describe
+hypothetical offline authority for the requested captured role, not a live
+runtime observation or usable operation. ACL, graph and exact column parent
+binding all originate in that protected instance with one digest.
+
+The composition reuses the ACL parser/default policy and independent graph
+traversal. Current context unions PUBLIC, direct and INHERIT evidence. Every
+SET-reachable identity is a separate AfterSet context evaluated for its own
+INHERIT reachability. SET alternatives never authorize the current context.
+Each positive witness carries requested/exact ACL object, privilege, raw ACL,
+default-source marker, grantor/grantee, explicit grant option, source JSON path,
+digest and separate sourced SET/INHERIT edge paths. Results and nested evidence
+are immutable and deterministic for identical artifact bytes and query.
+The graph retains one deterministic path per identity; this is a bounded
+positive witness collection, never an exhaustive path enumeration.
+
+SELECT/INSERT/UPDATE/REFERENCES column queries union their own ACL with only the
+exact same-artifact table parent's ACL. Relation-only privileges cannot be
+manufactured by a column. Sequence privileges remain kind-specific; functions
+require exact opaque identity arguments. NULL/defaults and explicit empty ACLs
+retain REC-02A meaning. Default creation policies are not applied to existing
+objects. Owner self-revocation is respected; default ACL owner entries can be
+positive evidence without inventing implicit owner grant options. Superuser,
+owner structural authority, predefined-role blanket authority and implicit
+pg_database_owner membership are not interpreted. Their absence from witnesses
+does not deny them. Malformed or unsupported evidence remains Unknown.
+
+Bounds: at most 128 captured roles, 2,048 membership edges, 65,536 ACL characters
+per evaluated object and 512 total witnesses over current and SET contexts.
+Exceeding a bound returns Unknown with no partial witness collection. Coverage
+is always Unknown, including positive results. No Denied, Complete, GO,
+allowlist/minimum-grant claim or executable recommendation is emitted.
+
+Ordered local tasks: (1) behavior tests with honest RED, (2) minimal protected
+artifact access and pure witness composition with GREEN, (3) adversarial
+regressions, affected suites, syntax/whitespace/staged hygiene and SDD-kit
+candidate/baseline conflict validation, preserving tooling failures as limits.
+Evidence: `../evidence/pcc-015e33lr0a-rec02c-local-20261204.md`.
+No DB/SQL/network/CLI adapter, process execution, audio/NVDA, role/ACL/migration
+mutation, hosted CI, PR/push/merge or parent-task closure is authorized here.
+No PG16 oracle, complete source authentication, dependency/sequence necessity,
+namespace prerequisites, RLS/function-body safety, historical provenance or
+REC-03/04/05 reconciliation is established by this slice.
+
+### REC-02B bounded local artifact decoder (completed by PR #595)
+
+This bounded child is completed with the merged evidence in
+`../evidence/20261204-rec02b-bounded-hosted-closeout.md`. Its completion does
+not close REC-02/R0A or establish historical provenance, REC-03/04/05, or
+runtime readiness.
 
 Coordinator authorization on 2026-12-04 permits this isolated local slice from
 `4e996e9a350075d493f8c683bc5d25e54402b099`, with SDD-kit and ub-mode. No parent
@@ -120,7 +181,9 @@ Ordered local tasks and gates:
    Desktop conflict validator against candidate and unchanged baseline. Record
    tooling failures as limitations. Persist evidence before local commit.
 
-Evidence: `../evidence/pcc-015e33lr0a-rec02b-local-20261204.md`. No CLI, file I/O,
+Implementation evidence: `../evidence/pcc-015e33lr0a-rec02b-local-20261204.md`;
+merged closeout and hosted gates:
+`../evidence/20261204-rec02b-bounded-hosted-closeout.md`. No CLI, file I/O,
 SQL, DB, process or network adapter; only Node's built-in cryptographic hash.
 REC-02 as a whole, REC-03/04/05, historical provenance and PG16 oracle remain open.
 
