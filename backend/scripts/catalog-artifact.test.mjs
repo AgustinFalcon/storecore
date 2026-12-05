@@ -168,11 +168,23 @@ test('closed vocabularies and identity boundary never accept raw or forged ident
     finally { if (vocabulary.Unknown !== original) vocabulary.Unknown = original; }
     assert.equal(vocabulary.Unknown, original);
   }
+  const base = Object.getPrototypeOf(IdentityKind), translator = base.fromWire;
+  try {
+    assert.throws(() => { base.fromWire = function (raw) { return raw === 'v' ? translator.call(this, 'r') : translator.call(this, raw); }; }, TypeError);
+  } finally { if (base.fromWire !== translator) base.fromWire = translator; }
+  assert.equal(IdentityKind.fromWire('future'), IdentityKind.Unknown);
+  const { input: viewInput } = fixture(raw => { raw.catalog.relations[0].relkind = 'v'; });
+  assert.equal(decode(viewInput).status, ArtifactStatus.Unknown);
   const { input } = fixture();
   assert.equal(decode(input).index.lookup({ kind: IdentityKind.Relation, schema: 'public', name: 'a.b' }).status, BindingStatus.Unknown);
 });
 test('untrusted wire receipts cannot authenticate themselves even with matching hashes', () => {
   const { input } = fixture();
+  const trusted = ArtifactReceipt.fromWire(input.trustedReceipt, ReceiptTrust.CallerAttestedExternalVerification);
+  const unknownReceipt = ArtifactReceipt.Unknown;
+  try { assert.throws(() => { ArtifactReceipt.Unknown = trusted; }, TypeError); }
+  finally { if (ArtifactReceipt.Unknown !== unknownReceipt) ArtifactReceipt.Unknown = unknownReceipt; }
+  assert.equal(ArtifactReceipt.fromWire(input.trustedReceipt), unknownReceipt);
   for (const receipt of [input.trustedReceipt,
     ArtifactReceipt.fromWire(input.trustedReceipt),
     ArtifactReceipt.fromWire({ ...input.trustedReceipt, trust: 'CallerAttestedExternalVerification' }),

@@ -8,6 +8,7 @@ class ClosedValue {
   }
   static fromWire(raw) { return Object.values(this).find(value => value.label === raw) ?? this.Unknown; }
 }
+Object.freeze(ClosedValue);
 export class ArtifactStatus extends ClosedValue {
   static ConsistentSource = new ArtifactStatus(token, 'ConsistentSource');
   static Unknown = new ArtifactStatus(token, 'Unknown');
@@ -68,7 +69,9 @@ export class ArtifactReceipt {
   }
 }
 const receipts = new WeakSet();
-ArtifactReceipt.Unknown = new ArtifactReceipt(token, null);
+const unknownReceipt = new ArtifactReceipt(token, null);
+Object.defineProperty(ArtifactReceipt, 'Unknown', { value: unknownReceipt, enumerable: true });
+Object.freeze(ArtifactReceipt);
 export class ObjectIdentity {
   constructor(key, kind, parts) {
     if (key !== token) throw new TypeError('Use ObjectIdentity.fromWire');
