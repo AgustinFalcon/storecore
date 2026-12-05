@@ -19,6 +19,15 @@ test('authority contexts are closed and translate unsupported wire to Unknown', 
   assert.equal(AuthorityContext.fromWire(AuthorityContext.AfterSet.label), AuthorityContext.AfterSet);
   assert.equal(AuthorityContext.fromWire('future'), AuthorityContext.Unknown);
 });
+test('unsupported object identity wire cannot be redirected into a positive ACL witness', () => {
+  const source = artifact(raw => { raw.catalog.relations[0].acl = '{observer=r/owner}'; });
+  const canonical = table(), translate = ObjectIdentity.fromWire;
+  try { assert.throws(() => { ObjectIdentity.fromWire = () => canonical; }, TypeError); }
+  finally { if (ObjectIdentity.fromWire !== translate) ObjectIdentity.fromWire = translate; }
+  const unsupported = ObjectIdentity.fromWire({ kind: 'future', schema: 'elsewhere', name: 'unknown' });
+  assert.equal(unsupported, ObjectIdentity.Unknown);
+  assert.equal(evaluate(source, unsupported).result, Result.Unknown);
+});
 function graph(raw) {
   for (const rolname of ['inherited', 'setTarget', 'afterSet', 'adminOnly']) raw.catalog.roles.push({ ...raw.catalog.roles[0], rolname });
   const edge = (member_name, role_name, inherit_option, set_option, admin_option = false) =>
@@ -204,26 +213,21 @@ test('column parent binding cannot be redirected through the public identity tra
     raw.catalog.relations.push({ ...raw.catalog.relations[0], name: 'other', acl: '{observer=r/owner}' });
   });
   const target = column(), unrelated = identity(IdentityKind.Relation, { schema: 'public', name: 'other' });
-  const translate = ObjectIdentity.fromWire;
+  assert.throws(() => { ObjectIdentity.fromWire = () => unrelated; }, TypeError);
   assert.equal(evaluate(source, target).result, Result.Unknown);
-  try {
-    ObjectIdentity.fromWire = () => unrelated;
-    const result = evaluate(source, target);
-    assert.equal(result.result, Result.Unknown);
-    assert.deepEqual(result.current.witnesses, []);
-  } finally { ObjectIdentity.fromWire = translate; }
+  const result = evaluate(source, target);
+  assert.equal(result.result, Result.Unknown);
+  assert.deepEqual(result.current.witnesses, []);
 });
 
-test('decoder binding preserves captured identities when the public translator is replaced', () => {
+test('decoder binding keeps captured identities and the public translator read-only', () => {
   const target = table(), unrelated = identity(IdentityKind.Relation, { schema: 'public', name: 'absent' });
-  const translate = ObjectIdentity.fromWire;
-  let source;
-  try {
+  assert.throws(() => {
     ObjectIdentity.fromWire = function (raw) {
-      return raw.kind === IdentityKind.Relation.label && raw.name === 'a.b' ? unrelated : translate.call(this, raw);
+      return raw.kind === IdentityKind.Relation.label && raw.name === 'a.b' ? unrelated : ObjectIdentity.Unknown;
     };
-    source = artifact(raw => { raw.catalog.relations[0].acl = '{observer=r/owner}'; });
-  } finally { ObjectIdentity.fromWire = translate; }
+  }, TypeError);
+  const source = artifact(raw => { raw.catalog.relations[0].acl = '{observer=r/owner}'; });
   assert.equal(source.status, ArtifactStatus.ConsistentSource);
   assert.equal(evaluate(source, target).result, Result.Granted);
   assert.equal(evaluate(source, unrelated).result, Result.Unknown);

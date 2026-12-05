@@ -85,6 +85,7 @@ export class ObjectIdentity {
 const identities = new WeakSet();
 const unknownObjectIdentity = new ObjectIdentity(token, IdentityKind.Unknown, null);
 Object.defineProperty(ObjectIdentity, 'Unknown', { value: unknownObjectIdentity, enumerable: true });
+Object.freeze(ObjectIdentity);
 const identityKindsByWire = new Map([
   ['database', IdentityKind.Database], ['schema', IdentityKind.Schema], ['relation', IdentityKind.Relation],
   ['column', IdentityKind.Column], ['function', IdentityKind.Function]
