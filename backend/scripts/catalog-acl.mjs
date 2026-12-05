@@ -17,11 +17,13 @@ export class Result extends ClosedValue {
   static Unknown = new Result(construction, 'Unknown');
   static fromWire(value) { return [this.Granted, this.Denied].find(v => v.label === value) ?? this.Unknown; }
 }
+Object.freeze(Result);
 export class Coverage extends ClosedValue {
   static Complete = new Coverage(construction, 'Complete');
   static Unknown = new Coverage(construction, 'Unknown');
   static fromWire(value) { return value === this.Complete.label ? this.Complete : this.Unknown; }
 }
+Object.freeze(Coverage);
 export class ObjectKind extends ClosedValue {
   static Table = new ObjectKind(construction, 'table');
   static Column = new ObjectKind(construction, 'column');
@@ -32,6 +34,7 @@ export class ObjectKind extends ClosedValue {
   static Unknown = new ObjectKind(construction, 'Unknown');
   static fromWire(value) { return kinds.find(v => v.label === value) ?? this.Unknown; }
 }
+Object.freeze(ObjectKind);
 const kinds = [ObjectKind.Table, ObjectKind.Column, ObjectKind.Sequence, ObjectKind.Function, ObjectKind.Database, ObjectKind.Schema];
 export class Privilege extends ClosedValue {
   static Select = new Privilege(construction, 'SELECT');
@@ -49,6 +52,7 @@ export class Privilege extends ClosedValue {
   static Unknown = new Privilege(construction, 'Unknown');
   static fromWire(value) { return Object.values(privileges).find(v => v.label === value) ?? this.Unknown; }
 }
+Object.freeze(Privilege);
 const privileges = { r: Privilege.Select, a: Privilege.Insert, w: Privilege.Update, d: Privilege.Delete,
   D: Privilege.Truncate, x: Privilege.References, t: Privilege.Trigger, X: Privilege.Execute,
   U: Privilege.Usage, C: Privilege.Create, c: Privilege.Connect, T: Privilege.Temporary };

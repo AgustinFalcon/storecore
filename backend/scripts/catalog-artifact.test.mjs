@@ -162,6 +162,11 @@ test('closed vocabularies and identity boundary never accept raw or forged ident
     for (const value of Object.values(vocabulary)) assert.equal(vocabulary.fromWire(value.label), value);
     assert.equal(vocabulary.fromWire('future'), vocabulary.Unknown);
     assert.throws(() => new vocabulary(), TypeError);
+    const original = vocabulary.Unknown;
+    const replacement = Object.values(vocabulary).find(value => value !== original);
+    try { assert.throws(() => { vocabulary.Unknown = replacement; }, TypeError); }
+    finally { if (vocabulary.Unknown !== original) vocabulary.Unknown = original; }
+    assert.equal(vocabulary.Unknown, original);
   }
   const { input } = fixture();
   assert.equal(decode(input).index.lookup({ kind: IdentityKind.Relation, schema: 'public', name: 'a.b' }).status, BindingStatus.Unknown);

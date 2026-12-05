@@ -32,6 +32,24 @@ test('closed vocabularies translate known cases and reject unrecognized wire', (
     assert.throws(() => new vocabulary(), /Closed vocabulary/);
   }
 });
+test('closed ACL cases cannot be replaced to forge grants or complete coverage', () => {
+  for (const [vocabulary, name, replacement] of [
+    [ObjectKind, 'Database', ObjectKind.Table], [Privilege, 'Unknown', Privilege.Select],
+    [Result, 'Unknown', Result.Granted], [Coverage, 'Unknown', Coverage.Complete],
+  ]) {
+    const original = vocabulary[name];
+    try { assert.throws(() => { vocabulary[name] = replacement; }, TypeError); }
+    finally { if (vocabulary[name] !== original) vocabulary[name] = original; }
+    assert.equal(vocabulary[name], original);
+  }
+  assert.equal(ObjectKind.fromWire('future'), ObjectKind.Unknown);
+  assert.equal(Privilege.fromWire('future'), Privilege.Unknown);
+  assert.equal(Acl.fromWire('{observer=r/owner}', ObjectKind.Table, 'owner')
+    .evaluate(['observer'], Privilege.fromWire('future')).result, Result.Unknown);
+  const { result, coverage } = Acl.fromWire('unsupported', ObjectKind.Table, 'owner')
+    .evaluate(['observer'], Privilege.Select);
+  assert.equal(result, Result.Unknown); assert.equal(coverage, Coverage.Unknown);
+});
 test('NULL defaults and empty ACL are distinct, including owner self revocation', () => {
   assert.equal(acl(null).evaluate(['owner'], Privilege.Select).result, Result.Granted);
   assert.equal(acl('{}').evaluate(['owner'], Privilege.Select).result, Result.Unknown);

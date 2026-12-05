@@ -12,6 +12,7 @@ export class ArtifactStatus extends ClosedValue {
   static ConsistentSource = new ArtifactStatus(token, 'ConsistentSource');
   static Unknown = new ArtifactStatus(token, 'Unknown');
 }
+Object.freeze(ArtifactStatus);
 export class ArtifactProblem extends ClosedValue {
   static MissingProvenance = new ArtifactProblem(token, 'MissingProvenance');
   static Integrity = new ArtifactProblem(token, 'Integrity');
@@ -22,10 +23,12 @@ export class ArtifactProblem extends ClosedValue {
   static MissingIdentity = new ArtifactProblem(token, 'MissingIdentity');
   static Unknown = new ArtifactProblem(token, 'Unknown');
 }
+Object.freeze(ArtifactProblem);
 export class BindingStatus extends ClosedValue {
   static Bound = new BindingStatus(token, 'Bound');
   static Unknown = new BindingStatus(token, 'Unknown');
 }
+Object.freeze(BindingStatus);
 export class IdentityKind extends ClosedValue {
   static Database = new IdentityKind(token, 'database');
   static Schema = new IdentityKind(token, 'schema');
@@ -39,6 +42,7 @@ export class ReceiptTrust extends ClosedValue {
   static CallerAttestedExternalVerification = new ReceiptTrust(token, 'CallerAttestedExternalVerification');
   static Unknown = new ReceiptTrust(token, 'Unknown');
 }
+Object.freeze(ReceiptTrust);
 export class ArtifactReceipt {
   constructor(key, wire) {
     if (key !== token) throw new TypeError('Use ArtifactReceipt.fromWire');
