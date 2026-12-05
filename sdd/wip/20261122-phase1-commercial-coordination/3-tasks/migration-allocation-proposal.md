@@ -7,6 +7,19 @@ continúa siendo V58 E33-L de [#531](https://github.com/AgustinFalcon/storecore/
 merge `30bacf6cc7b313b24ead1dd7fd5860871060ae46`, hasta un amendment revisado
 **y fusionado**. Este texto no lo supersede por sí solo.
 
+Preparación de publicación, 2026-12-04: el corte documental se rebasó sin
+conflictos sobre master `3c4470cc017ddb5cf0c644e1fc8c42278815a0cc`, merge real
+de #591. El censo original de `51959105` se conserva como evidencia histórica
+acotada; el rebase no lo convierte en una consulta de ambientes desplegados.
+No hay diferencias SQL contra la nueva base. #591 obtuvo Verify exact-head
+`47454158072` 7/7 y dos revisiones independientes; su Verify postmerge
+`47458913208` sigue en curso, sin afirmación de éxito.
+
+El usuario eligió expresamente mantener no disponible por ahora el checkpoint
+histórico con evidencia de propietarios y ejecutor offline. Ese gate continúa
+abierto y no se sustituye con una instalación sintética. La publicación de esta
+propuesta no puede cerrar esa prueba, asignar números ni autorizar SQL.
+
 ## Evidencia local y alcance de la inspección
 
 El registro activo es [plan.md](plan.md#forward-migration-allocation-amendment--e34-a2-and-e33-l).
