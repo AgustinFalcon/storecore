@@ -34,6 +34,7 @@ export class IdentityKind extends ClosedValue {
   static Function = new IdentityKind(token, 'function');
   static Unknown = new IdentityKind(token, 'Unknown');
 }
+Object.freeze(IdentityKind);
 export class ReceiptTrust extends ClosedValue {
   static CallerAttestedExternalVerification = new ReceiptTrust(token, 'CallerAttestedExternalVerification');
   static Unknown = new ReceiptTrust(token, 'Unknown');

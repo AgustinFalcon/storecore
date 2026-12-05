@@ -260,3 +260,18 @@ test('checksum sidecar bytes must match exactly, including any leading BOM', () 
   }
   assert.equal(decode(input).status, ArtifactStatus.ConsistentSource);
 });
+
+test('closed identity kind statics cannot redirect captured column identities', () => {
+  const canonicalColumnKind = IdentityKind.Column;
+  assert.throws(() => { IdentityKind.Column = { label: 'relation' }; }, TypeError);
+  assert.equal(IdentityKind.Column, canonicalColumnKind);
+
+  const { input } = fixture(raw => {
+    raw.catalog.relations[0].acl = '{observer=r/owner}';
+    raw.catalog.columns[0].acl = '{}';
+  });
+  const source = decode(input);
+  assert.equal(source.status, ArtifactStatus.ConsistentSource);
+  assert.equal(source.index.lookup(identity(IdentityKind.Relation, { schema: 'public', name: 'id' })).status,
+    BindingStatus.Unknown);
+});
