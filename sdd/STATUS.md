@@ -1,5 +1,13 @@
 # Estado canónico del SDD — StoreCore
 
+## Propuesto — 2026-12-04, coordinación de asignación forward
+
+La [propuesta de asignación](wip/20261122-phase1-commercial-coordination/3-tasks/migration-allocation-proposal.md)
+registra V57 publicado, V58 E33-L vinculante por #531, la candidata R0/E33-L
+y el V59 points local competidor. Presenta alternativas pendientes de decisión,
+sin asignar V58/V59/V60/V61, escribir SQL ni declarar GO. R0A, E33-L y AC1
+wallet conservan sus gates.
+
 ## Propuesto — 2026-12-04, R0A artifact reconciliation
 
 El [contrato de reconciliación del artefacto raw](wip/20261122-phase1-commercial-coordination/3-tasks/e33l-r0a-artifact-reconciliation.md)

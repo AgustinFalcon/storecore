@@ -161,6 +161,9 @@ mistaken for authority to call Phase B or write loyalty evidence.
 
 ## Forward-only scope and allocation
 
+La [propuesta coordinada de asignación](migration-allocation-proposal.md)
+actualiza el censo local y presenta opciones para revisión; no reasigna números.
+
 V41–V57 migration files and historical data are immutable; published settle
 bodies/codecs stay unchanged. Any effective ACL correction requires the
 explicitly reviewed forward grant/provisioning scope and allocation below,
