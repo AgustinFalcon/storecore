@@ -2,6 +2,14 @@
 
 Status: `approved_for_bounded_implementation`
 
+2026-12-04: bounded REC-02B is complete after #591 exact-head dual review,
+Verify 7/7, merge `3c4470cc017ddb5cf0c644e1fc8c42278815a0cc` and postmerge
+Verify 7/7. The [hosted closeout](evidence/20261204-rec02b-bounded-hosted-closeout.md)
+updates only that task. #594 publishes an allocation proposal, not a reservation
+or SQL authority. REC-02A tracking, parent REC/R0A/R0B/R0C/R1, E33-L, CUSTOMER
+AC1 and activation remain unchanged. Historical proof stays unavailable by user
+decision; #593 is an unapproved draft and F6 still needs an agreed silent test.
+
 Business approval: integral Phase 1 approved by the product owner on 2026-11-22. This approval authorizes planning and local implementation, but does not activate live BlackStore, payment, fiscal, email or carrier credentials.
 
 This WIP converts the previously deferred commercial-calendar and loyalty backlog into four bounded delivery slices. Each slice keeps its own database migration, API, UI, tests, reviews and PR gate.

@@ -1,5 +1,16 @@
 # PCC-015E3 Implementation Plan — Bound Terminal Settlement, Payment Guards, and Security Residual Closure
 
+## Verified bounded follow-up — 2026-12-04
+
+REC-02B alone is complete: #591 has exact-final-head dual review, premerge
+Verify 7/7, an observed merge and postmerge Verify 7/7. See
+[the bounded closeout](../evidence/20261204-rec02b-bounded-hosted-closeout.md).
+This does not complete REC-02, freeze datasource grants, authorize SQL or close
+R0A/R0B/R0C/R1, E33-L, E3/E35, CUSTOMER AC1 or activation. REC-02A tracking is
+not promoted by this documentary reconciliation. #594 publishes a proposal only;
+#531 remains binding. #593's separate draft and F6 remain gated. No archive or
+`sdd.finish` is authorized by this closeout.
+
 ## Scope, Authority, and Non-Activation Invariants
 
 This document is the RED-first implementation plan for **PCC-015E3** (`loyalty-accreditation-bound`), derived from the frozen PCC-015E30 amendment in `2-technical/spec.md`, `1-functional/spec.md` (`PCC-R20B`–`PCC-R20H`), `sdd/STATUS.md`, and the canonical E1/E2 closeouts. Historical Grok receipts remain attributed archive records; they do not replace the mandatory two independent Sol reviews for any new cut. Creating or merging this plan claims no implementation, schema change, or review approval for future E3 code.

@@ -1,5 +1,20 @@
 # Estado canónico del SDD — StoreCore
 
+## Cierre acotado verificado — 2026-12-04, REC-02B
+
+REC-02B quedó integrado por #591, merge
+`3c4470cc017ddb5cf0c644e1fc8c42278815a0cc`, con dos revisiones independientes
+del head final y Verify 7/7 antes y después del merge. Sólo esa tarea pasa a
+`completed`; REC-02, R0A/R0B/R0C/R1 y E33-L permanecen abiertos. El resultado
+sigue siendo consistencia condicionada a atestación externa, no autenticación
+de origen ni cobertura completa de permisos.
+
+#594 publicó únicamente la propuesta de asignación, sin reservar versiones ni
+superseder #531. #593 permanece draft con un P2 y sin gate de revisión aprobado.
+La evidencia histórica sigue no disponible por decisión del usuario; F6 espera
+acuerdo sobre un procedimiento silencioso. Registro y límites:
+[cierre acotado](wip/20261122-phase1-commercial-coordination/evidence/20261204-rec02b-bounded-hosted-closeout.md).
+
 ## Propuesto — 2026-12-04, coordinación de asignación forward
 
 La [propuesta de asignación](wip/20261122-phase1-commercial-coordination/3-tasks/migration-allocation-proposal.md)
