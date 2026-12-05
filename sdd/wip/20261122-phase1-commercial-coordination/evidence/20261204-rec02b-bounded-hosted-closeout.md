@@ -78,7 +78,7 @@ publication only. Final head `0f49d55ac27446984d7ec8450d0ca47b04fc7b65` had two
 independent final-head attribution approvals and Verify `47462080489` 7/7.
 Observed merge `cf8275d93d737b8c98a46dbb6e8212e74f68c8d4` has tree
 `0830f462766b395e3a014ddf7595153330aff5ba` and the same ordered parents as tested
-synthetic merge `90b3d71e935392f8d5ebde6a07679f418beb464e`. Its postmerge Verify`n`47466474250` completed `success` on 2026-12-05, with all 7/7 jobs successful: repository hygiene, media broker, frontend, unified-access real E2E, media-broker PID 1, backend and productive-routes real E2E. The run head was the real merge SHA `cf8275d93d737b8c98a46dbb6e8212e74f68c8d4` on `push`.
+synthetic merge `90b3d71e935392f8d5ebde6a07679f418beb464e`. Its postmerge Verify `47466474250` completed `success` on 2026-12-05, with all 7/7 jobs successful: repository hygiene, media broker, frontend, unified-access real E2E, media-broker PID 1, backend and productive-routes real E2E. The run head was the real merge SHA `cf8275d93d737b8c98a46dbb6e8212e74f68c8d4` on `push`.
 
 No V58/V59/V60/V61 is assigned by #594 or this closeout. #531 remains binding;
 CUSTOMER points/wallet collision, historical evidence and implementation GO
