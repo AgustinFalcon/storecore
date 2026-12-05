@@ -75,7 +75,8 @@ export class ObjectIdentity {
   }
 }
 const identities = new WeakSet();
-ObjectIdentity.Unknown = new ObjectIdentity(token, IdentityKind.Unknown, null);
+const unknownObjectIdentity = new ObjectIdentity(token, IdentityKind.Unknown, null);
+Object.defineProperty(ObjectIdentity, 'Unknown', { value: unknownObjectIdentity, enumerable: true });
 const identityKindsByWire = new Map([
   ['database', IdentityKind.Database], ['schema', IdentityKind.Schema], ['relation', IdentityKind.Relation],
   ['column', IdentityKind.Column], ['function', IdentityKind.Function]
@@ -91,9 +92,9 @@ function decodeObjectIdentity(raw) {
       parts = [name(raw.schema), name(raw.relation), raw.attnum, name(raw.name)];
     } else if (kind === IdentityKind.Function) {
       requireThat(text(raw.arguments)); parts = [name(raw.schema), name(raw.name), raw.arguments];
-    } else return ObjectIdentity.Unknown;
+    } else return unknownObjectIdentity;
     return new ObjectIdentity(token, kind, parts);
-  } catch { return ObjectIdentity.Unknown; }
+  } catch { return unknownObjectIdentity; }
 }
 
 const MAX_CATALOG = 32 * 1024 * 1024, MAX_BLOB = 8 * 1024 * 1024;
@@ -347,7 +348,7 @@ export class ExactIdentityIndex {
       if (kind === IdentityKind.Relation || kind === IdentityKind.Column || kind === IdentityKind.Function) requireThat(schemas.has(raw.schema));
       if (owner) { name(raw.owner); requireThat(roles.has(raw.owner)); }
       const identity = decodeObjectIdentity({ ...raw, kind: kind.label });
-      requireThat(identity !== ObjectIdentity.Unknown);
+      requireThat(identity !== unknownObjectIdentity);
       requireThat(!this.#rows.has(identity.key), ArtifactProblem.AmbiguousIdentity);
       this.#rows.set(identity.key, freeze({ identity, kind: objectKind, sourcePath, digest, aclRaw: raw.acl, raw }));
     };

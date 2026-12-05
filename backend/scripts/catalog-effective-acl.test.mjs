@@ -226,3 +226,10 @@ test('decoder binding preserves captured identities when the public translator i
   assert.equal(evaluate(source, target).result, Result.Granted);
   assert.equal(evaluate(source, unrelated).result, Result.Unknown);
 });
+
+test('unknown identity sentinel is canonical and cannot be replaced by a public table identity', () => {
+  const canonical = ObjectIdentity.Unknown, valid = table();
+  assert.throws(() => { ObjectIdentity.Unknown = valid; }, TypeError);
+  assert.equal(ObjectIdentity.Unknown, canonical);
+  assert.equal(ObjectIdentity.fromWire({ kind: 'future', schema: 'public', name: 'a.b' }), canonical);
+});
