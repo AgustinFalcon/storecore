@@ -36,13 +36,13 @@ The extracted catalog digest matched its `catalog.sha256` sidecar at
 
 The catalog describes a fresh synthetic `pristine_catalog` database at snapshot
 `858:858:`. Its observer/current identity and database owner are
-`offline_observer`; the 57 successful Flyway rows report
-`installed_by=offline_observer`. The artifact records 17 roles, 566 public
-relations and two relation owners (`offline_observer` and
-`storecore_migrator`). Its own limitations classify it as a raw pristine
-observation, with no runtime GO/effective-privilege verdict, and leave
-historical mixed ownership pending. It captures only the public schema for
-application objects.
+`offline_observer`; that captured role is `SUPERUSER`, `CREATEROLE`, `CREATEDB`,
+`REPLICATION`, and `BYPASSRLS`. The 57 successful Flyway rows report
+`installed_by=offline_observer`. The artifact records 17 roles and 566 public
+relations: `offline_observer` owns 482 and `storecore_migrator` owns 84. Its own
+limitations classify it as a raw pristine observation, with no runtime
+GO/effective-privilege verdict, and leave historical mixed ownership pending.
+It captures only the public schema for application objects.
 
 Therefore this artifact proves a fresh synthetic observation only. It does not
 identify the original deployed checkpoint, actual historical owners, or the
@@ -67,8 +67,14 @@ used in this review.
   technical spec blobs are byte-identical to base `d4106bb`; this proves the
   contract-only cut did not alter those specs, but does not replace a validator
   result or establish baseline equivalence.
-- Independent exact-head architecture/security reviews and hosted Verify are
-  not yet run for this cut. No approval, CI result, PR, merge, or completion is
-  claimed here.
+- Initial independent review on base `d4106bb125f18e09a871f7351904529e4fdb1a59`,
+  head `49092021a8834c96976552b848e0009251755c24`: architecture APPROVE; security
+  REQUEST_CHANGES (P2) because the captured `offline_observer` role's elevated
+  attributes and 482 relation ownership were omitted. This revision adds those
+  observed facts. Both reviewers lacked verifiable model/effort metadata. Fresh
+  reviews on the corrected exact head are required; the initial approval does
+  not apply to it.
+- Hosted Verify run `47579057100` is still in progress at the time of this
+  receipt update. No green CI, merge, or task completion is claimed here.
 - REC-02 implementation approval, historical fixture provenance, PG16 oracle,
   complete ACL/manifest reconciliation, and runtime readiness remain open.
