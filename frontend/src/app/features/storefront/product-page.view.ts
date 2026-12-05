@@ -1,3 +1,6 @@
+import { CatalogPricePresentation } from '../../domain/catalog/variant-price';
+import { CommercialAmountPipe } from '../../shared/commercial-amount';
+import { CartCurrency } from '../../domain/cart/cart-currency';
 import { ChangeDetectionStrategy, Component, EventEmitter, Input, OnChanges, Output, SimpleChanges } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
@@ -5,7 +8,7 @@ import { Cart } from '../../domain/cart/cart.entity';
 import { CustomerCartAccess } from '../../domain/cart/customer-cart-access';
 import { ProductDetail } from '../../domain/catalog/product-detail.entity';
 import { OptionSelection, OptionSelectionEngine } from '../../domain/catalog/option-selection-engine';
-import { OptionSchemaState, OptionSelectionState } from '../../domain/catalog/option-schema';
+import { OptionResolutionCause, OptionSchemaState, OptionSelectionState } from '../../domain/catalog/option-schema';
 import { FeatureStatusComponent } from '../../shared/feature-status.component';
 import { ProductGalleryComponent } from '../../shared/product-gallery.component';
 import { GenericVariantChoice, GenericVariantSelectorComponent } from './generic-variant-selector.component';
@@ -22,11 +25,12 @@ export interface ProductSelectionChangeRequest { readonly apply: () => void; }
 
 @Component({
   selector: 'sc-product-page-view',
-  imports: [FormsModule, RouterLink, FeatureStatusComponent, ProductOptionSelectorComponent, GenericVariantSelectorComponent, ProductGalleryComponent],
+  imports: [CommercialAmountPipe, FormsModule, RouterLink, FeatureStatusComponent, ProductOptionSelectorComponent, GenericVariantSelectorComponent, ProductGalleryComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './product-page.view.html',
 })
 export class ProductPageViewComponent implements OnChanges {
+  readonly currency = CartCurrency.Ars;
   @Input() product: ProductDetail | null = null;
   @Input() cart: Cart | null = null;
   @Input() loading = false;
@@ -78,10 +82,8 @@ export class ProductPageViewComponent implements OnChanges {
     }
   }
 
-  get hasDiscount(): boolean {
-    return !!this.selectedPrice?.offer && this.selectedPrice.original > this.selectedPrice.effective;
-  }
-  get selectedPrice() { return this.selectedVariant?.pricePolicy?.known ? this.selectedVariant.price?.price ?? null : null; }
+  get selectedPresentation() { return CatalogPricePresentation.forVariant(this.selectedVariant); }
+  get selectedPrice() { return this.selectedPresentation.quote; }
 
   get selectedVariant() {
     if (this.loading || this.error) return null;
@@ -107,7 +109,7 @@ export class ProductPageViewComponent implements OnChanges {
   get genericChoices(): readonly GenericVariantChoice[] {
     if (!this.optionEngine || this.schemaState !== OptionSchemaState.Absent) return [];
     return this.product!.variants.map(variant => { const selection = this.optionEngine!.selectGeneric(variant.sku, 1);
-      return { id: variant.id, sku: variant.sku, label: variant.name, enabled: selection.canPurchase,
+      return { id: variant.id, sku: variant.sku, label: variant.name, enabled: selection.canPurchase || selection.cause === OptionResolutionCause.PriceUnavailable,
         reason: selection.cause?.label ?? variant.availability.label }; });
   }
   get canPurchase(): boolean {

@@ -1,3 +1,4 @@
+import { CommercialAmountPipe } from '../../shared/commercial-amount';
 import { ChangeDetectionStrategy, Component, EventEmitter, Input, OnChanges, Output, SimpleChanges } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
@@ -10,7 +11,7 @@ import { FulfillmentOperation, FulfillmentTransportState } from './fulfillment-o
 
 @Component({
   selector: 'sc-fulfillment-view',
-  imports: [FormsModule, RouterLink, FeatureStatusComponent, OrderListControlsComponent],
+  imports: [CommercialAmountPipe, FormsModule, RouterLink, FeatureStatusComponent, OrderListControlsComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './fulfillment.view.html',
 })

@@ -36,7 +36,7 @@
             <tr [attr.data-order-id]="order.id">
               <td><a [routerLink]="['/user/orders', order.id]">{{ order.id }}</a><p>{{ order.orderNumber ?? 'Número no disponible' }} · {{ order.createdAt ?? 'Fecha no disponible' }}</p><span class="sc-badge">{{ order.orderStatus.label }}</span></td>
               <td>{{ order.payment.value?.label ?? order.payment.state.label }}</td>
-              <td>{{ order.currency ?? 'Moneda no disponible' }} {{ order.total }}</td>
+              <td>{{ order.total | commercialAmount:order.currency }}</td>
               <td><span class="sc-badge sc-badge--warn">{{ order.shipmentStatus.label }}</span></td>
               <td class="sc-fulfillment__tracking">
                 @if (nextShip(order)?.requiresTracking) {

@@ -30,6 +30,10 @@ describe('CartPageViewComponent', () => {
     fixture.componentInstance.quantityChange.subscribe((command) => emitted.push(command));
     fixture.detectChanges();
 
+    const cells = Array.from<HTMLTableCellElement>(fixture.nativeElement.querySelectorAll('tbody td'));
+    expect(cells.slice(1,3).map(cell => cell.textContent?.replace(/\s/g, ' ').trim())).toEqual(['ARS 100,00','ARS 300,00']);
+    expect(fixture.nativeElement.querySelector('.sc-summary__label').textContent).toBe('Total de productos');
+    expect(fixture.nativeElement.textContent).not.toMatch(/efectivo/i);
     const remove = fixture.nativeElement.querySelector('button[aria-label="Eliminar Taladro del carrito"]') as HTMLButtonElement;
     expect(remove).toBeTruthy();
     remove.click();

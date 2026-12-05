@@ -65,6 +65,10 @@ export class CatalogPricePresentation {
   get known(): boolean { return this.quote !== null; }
   get label(): string { return this.kind.label; }
   get original(): number | null { return this.quote?.offer && this.quote.original > this.quote.effective ? this.quote.original : null; }
+  static forVariant(variant: ProductVariant | null | undefined): CatalogPricePresentation {
+    if (!variant?.pricePolicy?.known || !variant.price?.price) return this.Unknown;
+    return new CatalogPricePresentation(CatalogPriceKind.Exact, variant.sku, variant.price.price);
+  }
   static fromVariants(variants: readonly ProductVariant[]): CatalogPricePresentation {
     const active = variants.filter(value => value.status.isPublic);
     if (!active.length || active.some(value => !value.price?.known || !value.pricePolicy?.known || !value.sku)) return this.Unknown;

@@ -1,4 +1,4 @@
-<section class="sc-page" aria-labelledby="order-detail-title">
+<section class="sc-page sc-order-detail" aria-labelledby="order-detail-title">
   <p class="sc-pdp__crumb"><a routerLink="/customer/orders">Volver a órdenes</a></p>
   @if (authority !== Authority.Ready) {
     <h1 id="order-detail-title">Detalle del pedido</h1>
@@ -33,19 +33,24 @@
           <caption>Artículos de la orden</caption>
           <thead>
             <tr>
-              <th>Producto</th>
-              <th>Cant.</th>
-              <th>Efectivo</th>
-              <th>Original</th>
+              <th scope="col">Producto</th>
+              <th scope="col">Cantidad</th>
+              <th scope="col">Precio unitario</th>
+              <th scope="col">Precio original unitario</th>
+              <th scope="col">Descuento unitario</th>
             </tr>
           </thead>
           <tbody>
             @for (line of order.lines; track line.sku) {
               <tr>
-                <td>{{ line.name }}</td>
+                <td>
+                  <strong>{{ line.name }}</strong>
+                  <p class="sc-price__meta">SKU {{ line.sku }}</p>
+                </td>
                 <td>{{ line.quantity }}</td>
-                <td class="sc-price"><span class="sc-price__kind">Efectivo</span>{{ line.effectiveUnitPrice }}</td>
-                <td class="sc-price__meta">{{ line.originalUnitPrice }} · dto {{ line.discountAmount }}</td>
+                <td class="sc-price">{{ line.effectiveUnitPrice | commercialAmount:order.currency }}</td>
+                <td class="sc-price__meta">{{ line.originalUnitPrice | commercialAmount:order.currency }}</td>
+                <td>{{ line.discountAmount | commercialAmount:order.currency }}</td>
               </tr>
             }
           </tbody>
@@ -54,7 +59,7 @@
       <aside class="sc-summary">
         <h2>Entrega</h2>
         @if (order.deliveryDecision?.showsTracking) { <p class="sc-price__meta">Tracking {{ order.tracking || 'No disponible' }}</p> }
-        <p class="sc-price sc-price--hero"><span class="sc-price__kind">Efectivo</span>{{ order.total }}</p>
+        <p class="sc-price sc-price--hero"><span class="sc-price__kind">Total del pedido</span> {{ order.total | commercialAmount:order.currency }}</p>
         <p class="sc-callout">Lectura solamente. Esta orden no se edita desde acá.</p>
       </aside>
     </div>

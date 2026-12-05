@@ -1,9 +1,11 @@
+import { CommercialAmountPipe } from '../../shared/commercial-amount';
 import { ChangeDetectionStrategy, Component, Input } from '@angular/core';
 import { CustomerOrder } from '../../domain/order/order.entity';
 
 /** Both realms render only the allowlisted, already translated read projection. */
 @Component({
   selector: 'sc-order-facts',
+  imports: [CommercialAmountPipe],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styles: [':host { display: block; min-width: 0; } .sc-panel, dd { min-width: 0; overflow-wrap: anywhere; }'],
   template: `
@@ -14,10 +16,10 @@ import { CustomerOrder } from '../../domain/order/order.entity';
           <dt>Número</dt><dd>{{ value.orderNumber ?? 'No disponible' }}</dd>
           <dt>Creación</dt><dd>{{ value.createdAt ?? 'No disponible' }}</dd>
           <dt>Actualización</dt><dd>{{ value.updatedAt ?? 'No disponible' }}</dd>
-          <dt>Moneda</dt><dd>{{ value.currency ?? 'No disponible' }}</dd>
-          <dt>Subtotal</dt><dd>{{ value.subtotal ?? 'No disponible' }}</dd>
-          <dt>Costo de envío</dt><dd>{{ value.shippingCost ?? 'No disponible' }}</dd>
-          <dt>Total</dt><dd>{{ value.total }}</dd>
+          <dt>Moneda</dt><dd>{{ value.currency.label }}</dd>
+          <dt>Subtotal de productos</dt><dd>{{ value.subtotal | commercialAmount:value.currency }}</dd>
+          <dt>Costo de envío</dt><dd>{{ value.shippingCost | commercialAmount:value.currency }}</dd>
+          <dt>Total</dt><dd>{{ value.total | commercialAmount:value.currency }}</dd>
           <dt>Comprador histórico</dt><dd>{{ value.buyerName.value ?? value.buyerName.state.label }} @if (value.buyerName.reason) { · {{ value.buyerName.reason.label }} }</dd>
           <dt>Email histórico</dt><dd>{{ value.buyerEmail.value ?? value.buyerEmail.state.label }} @if (value.buyerEmail.reason) { · {{ value.buyerEmail.reason.label }} }</dd>
           <dt>Pago verificado</dt><dd>{{ value.payment.value?.label ?? value.payment.state.label }} @if (value.payment.reason) { · {{ value.payment.reason.label }} }</dd>

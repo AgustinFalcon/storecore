@@ -703,8 +703,13 @@ pre {
   color: var(--sc-color-faint-ink);
 }
 
+.sc-buybox, .sc-summary {
+  container-type: inline-size;
+}
+
 .sc-price--hero {
-  font-size: 2rem;
+  overflow-wrap: anywhere;
+  font-size: clamp(1rem, 8cqi, 2rem);
 }
 
 .sc-pdp__variants {
@@ -1025,6 +1030,10 @@ sc-generic-variant-selector {
   grid-template-columns: minmax(0, 1fr);
 }
 
+.sc-bag, .sc-order-detail, .sc-bag__layout {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .sc-bag__lines {
   list-style: none;
   margin: 0;
@@ -1131,6 +1140,12 @@ sc-generic-variant-selector {
   text-align: left;
   border-bottom: 1px solid var(--sc-color-line);
   vertical-align: top;
+}
+
+@media (max-width: 24rem) {
+  .sc-bag__layout .sc-table :is(th, td) {
+    padding-inline: 0.5rem;
+  }
 }
 
 .sc-table caption {

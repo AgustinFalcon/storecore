@@ -20,18 +20,16 @@
         @if (selectedSku) { <p class="sc-mono">SKU {{ selectedSku }}</p> }
         @else if (hasValidSchema && selectionState === selectionIncompleteState) { <p class="sc-mono">Completá las opciones para conocer el SKU</p> }
         <p>{{ product.description }}</p>
-        <div class="sc-price-stack">
-          @if (hasDiscount) {
-            <p class="sc-price__was">{{ selectedPrice?.original }}</p>
+        @let presentation = selectedPresentation;
+        <div class="sc-price-stack" role="status" aria-live="polite" aria-atomic="true" aria-label="Precio de la variante">
+          @if (presentation.original !== null) {
+            <p class="sc-price__was">Antes <s>{{ presentation.original | commercialAmount:currency }}</s></p>
+            <span class="sc-badge sc-badge--warn">Oferta</span>
           }
-          @if (selectedPrice) { <p class="sc-price sc-price--hero"><span class="sc-price__kind">Efectivo</span>{{ selectedPrice.effective }}</p> }
-          @else if (selectedVariant) { <p role="status">{{ selectionCause?.label || 'Precio no disponible' }}</p> }
+          @if (presentation.quote; as quote) {
+            <p class="sc-price sc-price--hero"><span class="sc-price__kind">Precio unitario</span> {{ quote.effective | commercialAmount:currency }}</p>
+          } @else if (selectedVariant) { <p>{{ presentation.label }}</p> }
         </div>
-        @if (selectedPrice?.offer?.id) {
-          <span class="sc-badge sc-badge--warn">oferta {{ selectedPrice.offer.id }}</span>
-        } @else if (selectedPrice) {
-          <span class="sc-badge">sin oferta</span>
-        }
         @if (!product.status.isPublic) {
           <span class="sc-badge sc-badge--warn">{{ product.status.label }}</span>
         }
