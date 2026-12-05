@@ -62,7 +62,7 @@ not authority inherited from the capture-only implementation of #585.
 
 ## Closed result model and responsibility boundaries
 
-### REC-02C bounded positive ACL witness composition (local implementation)
+### REC-02C bounded positive ACL witness composition (completed by PR #593)
 
 Coordinator authorization on 2026-12-04 permits this isolated local slice from
 exact #591 head `95027cb005845d07e307fffde9b739fb0781fd57`, using SDD-kit and
@@ -112,11 +112,22 @@ artifact access and pure witness composition with GREEN, (3) adversarial
 regressions, affected suites, syntax/whitespace/staged hygiene and SDD-kit
 candidate/baseline conflict validation, preserving tooling failures as limits.
 Evidence: `../evidence/pcc-015e33lr0a-rec02c-local-20261204.md`.
-No DB/SQL/network/CLI adapter, process execution, audio/NVDA, role/ACL/migration
-mutation, hosted CI, PR/push/merge or parent-task closure is authorized here.
+The pure implementation used no DB/SQL, CLI adapter, process execution,
+audio/NVDA, or role/ACL/migration mutation.
+Hosted CI, exact-head reviews, PR and merge evidence for this child are recorded
+in the closeout below. This scope does not authorize parent-task closure or
+runtime activation.
 No PG16 oracle, complete source authentication, dependency/sequence necessity,
 namespace prerequisites, RLS/function-body safety, historical provenance or
 REC-03/04/05 reconciliation is established by this slice.
+
+Hosted child closeout: implementation PR #593 merged exact reviewed head
+ba61e29aa8794aabdd08497edd2f640f61674755 as merge commit
+acc846ba24d4ed3fc3102c1be4c253f24d1e48dd. Its PR Verify run
+47537948362 and post-merge Verify run 47542198139 both passed 7/7.
+The bounded child closes only PCC-015E33LR0A-REC02C; the parent REC-02/R0A
+and all live identity, historical ownership/executor, full ACL, PG16,
+REC-03/04/05 and activation gates remain open. See the linked evidence file for review metadata limitations and unavailable historical proof.
 
 ### REC-02B bounded local artifact decoder (completed by PR #595)
 
