@@ -74,7 +74,9 @@ used in this review.
   observed facts. Both reviewers lacked verifiable model/effort metadata. Fresh
   reviews on the corrected exact head are required; the initial approval does
   not apply to it.
-- Hosted Verify run `47579057100` is still in progress at the time of this
-  receipt update. No green CI, merge, or task completion is claimed here.
+- Hosted Verify run `47579057100` targeted the superseded pre-correction head;
+  cancellation was requested after the P2 fix and is not a pass. Verify
+  `47579536682` is running on corrected head `406cd3df5e00cef9984b008eea23332d322b2fa0`.
+  No green CI, merge, or task completion is claimed here.
 - REC-02 implementation approval, historical fixture provenance, PG16 oracle,
   complete ACL/manifest reconciliation, and runtime readiness remain open.
