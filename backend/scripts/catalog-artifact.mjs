@@ -71,23 +71,30 @@ export class ObjectIdentity {
     identities.add(this); Object.freeze(this);
   }
   static fromWire(raw) {
-    try {
-      const kind = IdentityKind.fromWire(raw?.kind);
-      let parts;
-      if (kind === IdentityKind.Database || kind === IdentityKind.Schema) parts = [name(raw.name)];
-      else if (kind === IdentityKind.Relation) parts = [name(raw.schema), name(raw.name)];
-      else if (kind === IdentityKind.Column) {
-        requireThat(Number.isInteger(raw.attnum) && raw.attnum > 0 && raw.attnum <= 32767);
-        parts = [name(raw.schema), name(raw.relation), raw.attnum, name(raw.name)];
-      } else if (kind === IdentityKind.Function) {
-        requireThat(text(raw.arguments)); parts = [name(raw.schema), name(raw.name), raw.arguments];
-      } else return this.Unknown;
-      return new ObjectIdentity(token, kind, parts);
-    } catch { return this.Unknown; }
+    return decodeObjectIdentity(raw);
   }
 }
 const identities = new WeakSet();
 ObjectIdentity.Unknown = new ObjectIdentity(token, IdentityKind.Unknown, null);
+const identityKindsByWire = new Map([
+  ['database', IdentityKind.Database], ['schema', IdentityKind.Schema], ['relation', IdentityKind.Relation],
+  ['column', IdentityKind.Column], ['function', IdentityKind.Function]
+]);
+function decodeObjectIdentity(raw) {
+  try {
+    const kind = identityKindsByWire.get(raw?.kind) ?? IdentityKind.Unknown;
+    let parts;
+    if (kind === IdentityKind.Database || kind === IdentityKind.Schema) parts = [name(raw.name)];
+    else if (kind === IdentityKind.Relation) parts = [name(raw.schema), name(raw.name)];
+    else if (kind === IdentityKind.Column) {
+      requireThat(Number.isInteger(raw.attnum) && raw.attnum > 0 && raw.attnum <= 32767);
+      parts = [name(raw.schema), name(raw.relation), raw.attnum, name(raw.name)];
+    } else if (kind === IdentityKind.Function) {
+      requireThat(text(raw.arguments)); parts = [name(raw.schema), name(raw.name), raw.arguments];
+    } else return ObjectIdentity.Unknown;
+    return new ObjectIdentity(token, kind, parts);
+  } catch { return ObjectIdentity.Unknown; }
+}
 
 const MAX_CATALOG = 32 * 1024 * 1024, MAX_BLOB = 8 * 1024 * 1024;
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -339,7 +346,7 @@ export class ExactIdentityIndex {
       requireThat(rawAcl(raw.acl));
       if (kind === IdentityKind.Relation || kind === IdentityKind.Column || kind === IdentityKind.Function) requireThat(schemas.has(raw.schema));
       if (owner) { name(raw.owner); requireThat(roles.has(raw.owner)); }
-      const identity = ObjectIdentity.fromWire({ ...raw, kind: kind.label });
+      const identity = decodeObjectIdentity({ ...raw, kind: kind.label });
       requireThat(identity !== ObjectIdentity.Unknown);
       requireThat(!this.#rows.has(identity.key), ArtifactProblem.AmbiguousIdentity);
       this.#rows.set(identity.key, freeze({ identity, kind: objectKind, sourcePath, digest, aclRaw: raw.acl, raw }));
@@ -371,12 +378,20 @@ export class ExactIdentityIndex {
         (Array.isArray(raw.proconfig) && raw.proconfig.every(text))));
       add(IdentityKind.Function, raw, `$.catalog.functions[${i}]`, ObjectKind.Function);
     });
-    protectedIndexLookups.set(this, identity => this.#lookup(identity));
+    protectedIndexLookups.set(this, Object.freeze({
+      lookup: identity => this.#lookup(identity),
+      lookupColumnParent: column => this.#lookupKey(JSON.stringify([
+        IdentityKind.Relation.label, column.raw.schema, column.raw.relation
+      ]))
+    }));
     Object.freeze(this);
   }
   lookup(identity) { return this.#lookup(identity); }
   #lookup(identity) {
-    const row = identities.has(identity) && identity.key !== null ? this.#rows.get(identity.key) : null;
+    return this.#binding(identities.has(identity) && identity.key !== null ? this.#rows.get(identity.key) : null);
+  }
+  #lookupKey(key) { return this.#binding(this.#rows.get(key) ?? null); }
+  #binding(row) {
     return Object.freeze({ status: row ? BindingStatus.Bound : BindingStatus.Unknown,
       problem: row ? null : ArtifactProblem.MissingIdentity, coverage: Coverage.Unknown, row: row ?? null });
   }
@@ -394,8 +409,9 @@ class VerifiedArtifact {
     this.#bytes = verified.bytes; this.#raw = freeze(decoded.raw);
     this.status = ArtifactStatus.ConsistentSource; this.problem = null; this.coverage = Coverage.Unknown;
     this.digest = verified.digest; this.provenance = verified.provenance; this.index = index;
+    const protectedLookup = protectedIndexLookups.get(index);
     verifiedArtifacts.set(this, Object.freeze({ digest: verified.digest, raw: this.#raw,
-      lookup: protectedIndexLookups.get(index) }));
+      lookup: protectedLookup.lookup, lookupColumnParent: protectedLookup.lookupColumnParent }));
     Object.freeze(this);
   }
   originalBytes() { return Buffer.from(this.#bytes); }

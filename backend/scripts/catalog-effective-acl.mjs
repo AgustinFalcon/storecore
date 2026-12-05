@@ -1,5 +1,5 @@
 import { Acl, Reachability, Result, Coverage, Privilege, ObjectKind } from './catalog-acl.mjs';
-import { verifiedArtifactEvidence, ObjectIdentity, IdentityKind, BindingStatus } from './catalog-artifact.mjs';
+import { verifiedArtifactEvidence, BindingStatus } from './catalog-artifact.mjs';
 const token = Symbol('authority context');
 export class AuthorityContext {
   constructor(key, label) {
@@ -64,7 +64,7 @@ const edgeKey = edge => JSON.stringify([edge.member_name, edge.role_name, edge.g
 function aclRows(source, row, privilege) {
   if (row.kind !== ObjectKind.Column) return [row];
   if (!columnPrivileges.has(privilege)) return null;
-  const parent = source.lookup(ObjectIdentity.fromWire({ kind: IdentityKind.Relation.label, schema: row.raw.schema, name: row.raw.relation }));
+  const parent = source.lookupColumnParent(row);
   if (parent.status !== BindingStatus.Bound || parent.row.kind !== ObjectKind.Table || parent.row.digest !== row.digest) return null;
   return [parent.row, row];
 }

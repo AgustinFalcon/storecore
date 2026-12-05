@@ -195,3 +195,34 @@ test('decoder protected evidence ignores public verification and boundary protot
   assert.equal(source.rawCatalog().catalog.relations[0].acl, null);
   assert.equal(evaluate(source).result, Result.Unknown);
 });
+
+test('column parent binding cannot be redirected through the public identity translator', () => {
+  const source = artifact(raw => {
+    raw.catalog.relations[0].acl = '{}';
+    raw.catalog.relations.push({ ...raw.catalog.relations[0], name: 'other', acl: '{observer=r/owner}' });
+  });
+  const target = column(), unrelated = identity(IdentityKind.Relation, { schema: 'public', name: 'other' });
+  const translate = ObjectIdentity.fromWire;
+  assert.equal(evaluate(source, target).result, Result.Unknown);
+  try {
+    ObjectIdentity.fromWire = () => unrelated;
+    const result = evaluate(source, target);
+    assert.equal(result.result, Result.Unknown);
+    assert.deepEqual(result.current.witnesses, []);
+  } finally { ObjectIdentity.fromWire = translate; }
+});
+
+test('decoder binding preserves captured identities when the public translator is replaced', () => {
+  const target = table(), unrelated = identity(IdentityKind.Relation, { schema: 'public', name: 'absent' });
+  const translate = ObjectIdentity.fromWire;
+  let source;
+  try {
+    ObjectIdentity.fromWire = function (raw) {
+      return raw.kind === IdentityKind.Relation.label && raw.name === 'a.b' ? unrelated : translate.call(this, raw);
+    };
+    source = artifact(raw => { raw.catalog.relations[0].acl = '{observer=r/owner}'; });
+  } finally { ObjectIdentity.fromWire = translate; }
+  assert.equal(source.status, ArtifactStatus.ConsistentSource);
+  assert.equal(evaluate(source, target).result, Result.Granted);
+  assert.equal(evaluate(source, unrelated).result, Result.Unknown);
+});
