@@ -118,7 +118,12 @@ No PG16 oracle, complete source authentication, dependency/sequence necessity,
 namespace prerequisites, RLS/function-body safety, historical provenance or
 REC-03/04/05 reconciliation is established by this slice.
 
-### REC-02B bounded local artifact decoder (in progress)
+### REC-02B bounded local artifact decoder (completed by PR #595)
+
+This bounded child is completed with the merged evidence in
+`../evidence/20261204-rec02b-bounded-hosted-closeout.md`. Its completion does
+not close REC-02/R0A or establish historical provenance, REC-03/04/05, or
+runtime readiness.
 
 Coordinator authorization on 2026-12-04 permits this isolated local slice from
 `4e996e9a350075d493f8c683bc5d25e54402b099`, with SDD-kit and ub-mode. No parent
@@ -176,7 +181,9 @@ Ordered local tasks and gates:
    Desktop conflict validator against candidate and unchanged baseline. Record
    tooling failures as limitations. Persist evidence before local commit.
 
-Evidence: `../evidence/pcc-015e33lr0a-rec02b-local-20261204.md`. No CLI, file I/O,
+Implementation evidence: `../evidence/pcc-015e33lr0a-rec02b-local-20261204.md`;
+merged closeout and hosted gates:
+`../evidence/20261204-rec02b-bounded-hosted-closeout.md`. No CLI, file I/O,
 SQL, DB, process or network adapter; only Node's built-in cryptographic hash.
 REC-02 as a whole, REC-03/04/05, historical provenance and PG16 oracle remain open.
 
