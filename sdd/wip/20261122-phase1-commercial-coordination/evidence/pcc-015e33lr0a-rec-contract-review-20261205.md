@@ -74,9 +74,12 @@ used in this review.
   observed facts. Both reviewers lacked verifiable model/effort metadata. Fresh
   reviews on the corrected exact head are required; the initial approval does
   not apply to it.
-- Hosted Verify run `47579057100` targeted the superseded pre-correction head;
-  cancellation was requested after the P2 fix and is not a pass. Verify
-  `47579536682` is running on corrected head `406cd3df5e00cef9984b008eea23332d322b2fa0`.
-  No green CI, merge, or task completion is claimed here.
+- Verify runs `47579057100` and `47579536682` targeted superseded heads
+  `49092021a8834c96976552b848e0009251755c24` and
+  `406cd3df5e00cef9984b008eea23332d322b2fa0`; both were cancelled after later
+  corrections and neither is a pass. This receipt intentionally makes no
+  time-sensitive claim about the current run. Check status must be read from
+  the hosted run bound to the exact PR head under review. No green CI, merge, or
+  task completion is claimed here.
 - REC-02 implementation approval, historical fixture provenance, PG16 oracle,
   complete ACL/manifest reconciliation, and runtime readiness remain open.
