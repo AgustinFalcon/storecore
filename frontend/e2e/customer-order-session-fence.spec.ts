@@ -1,6 +1,8 @@
 import { expect, Locator, Page, Route, test } from '@playwright/test';
 import { CustomerOrderReadAuthority, CustomerOrderReadPhase } from '../src/app/domain/order/customer-order-read-state';
 import { OrderStatus, PaymentStatus, ShipmentStatus } from '../src/app/domain/order/commerce-states';
+import { CartCurrency } from '../src/app/domain/cart/cart-currency';
+import { formatCommercialAmount } from '../src/app/shared/commercial-amount';
 import { CustomerOrderRefreshPhase } from '../src/app/features/orders/customer-order-refresh';
 import { RouteActor } from '../src/app/features/navigation/productive-route-manifest';
 import { installProductiveRouteFixture } from './support/productive-route-fixture';
@@ -47,7 +49,7 @@ const surfaces = [
       view.getByRole('heading', { name: 'Orden ' + actor.orderId, exact: true }),
       view.getByText('Producto ' + actor.id, { exact: true }),
       view.getByText('Calle ' + actor.id, { exact: true }),
-      view.locator('.sc-summary .sc-price').filter({ hasText: String(actor.amount) }),
+      view.locator('.sc-summary .sc-price').filter({ hasText: formatCommercialAmount(actor.amount, CartCurrency.Ars) }),
     ],
   },
   {

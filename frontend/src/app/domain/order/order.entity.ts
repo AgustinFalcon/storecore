@@ -4,12 +4,14 @@ import { ReturnEligibility } from './return-eligibility';
 import type { DeliveryDecision } from '../cart/delivery';
 export { ShipmentTransition, RmaTransition } from './commerce-states';
 
+import type { CartCurrency } from '../cart/cart-currency';
+
 export interface CustomerOrder {
   readonly deliveryDecision?: DeliveryDecision;
   readonly orderNumber: string | null;
   readonly createdAt: string | null;
   readonly updatedAt: string | null;
-  readonly currency: string | null;
+  readonly currency: CartCurrency;
   readonly subtotal: number | null;
   readonly shippingCost: number | null;
   readonly buyerName: OrderFact<string>;
@@ -23,7 +25,7 @@ export interface CustomerOrder {
   readonly paymentStatus: PaymentStatus;
   readonly shipmentStatus: ShipmentStatus;
   readonly tracking: string | null;
-  readonly total: number;
+  readonly total: number | null;
   readonly lines: readonly {
     readonly sku: string;
     readonly name: string;

@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { writeFile } from 'node:fs/promises';
 import AxeBuilder from '@axe-core/playwright';
 import { AccessContext } from '../src/app/domain/access/access-context';
 import { AccessHome } from '../src/app/domain/access/access-home';
@@ -35,24 +36,25 @@ test('PDP follows the requested SKU when the same product route is reused', asyn
   await expect(page.locator('input[name="quantity"]')).toHaveValue('1');
 });
 
-for(const width of [390,1440]) {
+for(const width of [320,390,768,1440]) {
   test('coherent minimum card and selected variant price at '+width, async ({page})=>{
     await page.setViewportSize({width,height:900});
     const envelope=(data:unknown)=>({code:200,data,message:null});
-    const price=(base:number,effective:number)=>({base,original:base,effective,offer:effective<base?{id:'O',name:'Oferta'}:null});
+    const price=(base:number,effective:number)=>({base,original:base,effective,offer:{id:'INTERNAL-OFFER',name:'Oferta pública'}});
     const variants=['A','B'].map(sku=>{const saleable=sku==='A'?2:4;return {id:sku,sku,name:'Variante '+sku,status:'ACTIVE',optionValues:{},attributes:{},pricePolicy:{mode:'OVERRIDE',base:sku==='A'?300:200},price:{state:'KNOWN',price:price(sku==='A'?300:200,sku==='A'?300:150)},availability:'AVAILABLE',inventory:{sku,state:'KNOWN',available:saleable,reserved:0,safety:0,onHand:saleable,saleable}}});
     await page.route('**/api/v1/**',route=>{
       const path=new URL(route.request().url()).pathname;
       const product={id:'P',sku:path.endsWith('/B')?'B':'A',name:'Producto cotizado',status:'ACTIVE',optionSchema:absentSchema,productBasePrice:100,price:price(300,300),variants,images:[],media:[]};
       if(path==='/api/v1/catalog') return route.fulfill({json:envelope({items:[product],total:1,page:0,size:50,truncated:false})});
-      if(path.includes('/catalog/products/')) return route.fulfill({json:envelope(product)});
+      if(path.includes('/catalog/products/')) return route.fulfill({json:envelope({...product, variants:[
+        ...variants, {...variants[0], id:'C', sku:'C', name:'Variante C', price:{state:'UNKNOWN'}, inventory:{...variants[0].inventory, sku:'C'}}]})});
       if(path.endsWith('/catalog/brands')||path.endsWith('/catalog/categories')) return route.fulfill({json:envelope([])});
       if(path.endsWith('/health')) return route.fulfill({json:envelope({status:'UP'})});
       return route.fulfill({status:401,json:{}});
     });
     await page.goto('/catalog');
     const tile=page.locator('sc-product-tile');
-    await expect(tile).toContainText('Desde');await expect(tile).toContainText('150');await expect(tile.locator('.sc-price__was')).toHaveText('200');
+    await expect(tile).toContainText('Desde');await expect(tile).toContainText('150');await expect(tile.locator('.sc-price__was')).toHaveText(/Antes\s+ARS\s+200,00/);
     await tile.getByRole('link',{name:'Producto cotizado',exact:true}).last().click();
     await expect(page).toHaveURL(new RegExp('/catalog/B$'));
     await expect(page.locator('select[name=variant]')).toHaveValue('B');await expect(page.locator('.sc-price--hero')).toContainText('150');
@@ -65,6 +67,42 @@ for(const width of [390,1440]) {
     await expect(purchase).toBeDisabled();
     await page.locator('input[name=quantity]').fill('2');
     await expect(purchase).toBeEnabled();
+    const selector = page.getByRole('combobox', { name: 'Variante' });
+    const live = page.getByRole('status', { name: 'Precio de la variante' });
+    await expect(live).not.toContainText(/Antes|Oferta/);
+    await expect(page.locator('main')).not.toContainText('INTERNAL-OFFER');
+    await selector.focus();
+    await live.evaluate(node => {
+      const messages: string[] = [];
+      const started = performance.now();
+      new MutationObserver(() => {
+        messages.push(node.textContent!.replace(/\s+/g, ' ').trim());
+        node.setAttribute('data-announcements', JSON.stringify(messages));
+        node.setAttribute('data-elapsed-ms', String(performance.now() - started));
+      }).observe(node, { childList:true, subtree:true, characterData:true });
+    });
+    await selector.press('ArrowDown');
+    await expect(selector).toHaveValue('B');
+    await expect(selector).toBeFocused();
+    await expect(live).toContainText(/ARS\s+150,00/);
+    await expect(live.locator('s')).toHaveText(/ARS\s+200,00/);
+    const screenshotPath = test.info().outputPath('pdp-' + width + '.png');
+    await page.screenshot({path:screenshotPath});
+    await test.info().attach('precio-' + width, {path:screenshotPath,contentType:'image/png'});
+    await selector.press('ArrowDown');
+    await expect(selector).toHaveValue('C');
+    await expect(selector).toBeFocused();
+    await expect(live).toHaveText('Precio no disponible');
+    await expect(purchase).toBeDisabled();
+    const messages: string[] = JSON.parse(await live.getAttribute('data-announcements') ?? '[]');
+    expect(messages).toHaveLength(2);
+    expect(messages[0]).toContain('ARS 150,00');
+    expect(messages[1]).toBe('Precio no disponible');
+    const tracePath = test.info().outputPath('live-' + width + '.json');
+    await writeFile(tracePath, JSON.stringify({messages, focus:await selector.getAttribute('name'), elapsedMs:await live.getAttribute('data-elapsed-ms'), tree:await live.ariaSnapshot()},null,2));
+    await test.info().attach('registro-dom', {path:tracePath,contentType:'application/json'});
+    const axe = await new AxeBuilder({page}).analyze();
+    expect(axe.violations.filter(item=>item.impact==='serious'||item.impact==='critical')).toEqual([]);
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
   });
 }

@@ -1,3 +1,7 @@
+import { CartCurrency } from '../src/app/domain/cart/cart-currency';
+import { VariantPriceCommand, isArsAmount } from '../src/app/domain/catalog/variant-price';
+import { randomUUID } from 'node:crypto';
+import { DeliveryMode, DeliveryQuote } from '../src/app/domain/cart/delivery';
 import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import { database } from './support/fixtures';
@@ -59,7 +63,8 @@ test('buyer sees all nine real orders and every populated detail survives reload
     expect(detail.status()).toBe(200);
     const line = (await detail.json()).data.lines.find((row: { sku: string }) => row.sku === scenario.sku);
     expect(line).toBeDefined();
-    await expect(page.getByRole('cell', { name: line.name, exact: true })).toBeVisible();
+    const item = page.getByRole('row').filter({has:page.getByText('SKU ' + line.sku,{exact:true})});
+    await expect(item.getByText(line.name,{exact:true})).toBeVisible();
     await page.reload();
     await expect(page.getByRole('heading', { name: `Orden ${scenario.orderId}`, exact: true })).toBeVisible();
   }
@@ -145,4 +150,100 @@ test('database authority graph has exact scoped counts and quantities', () => {
   expect(database(`SELECT count(*) FROM returns WHERE order_id IN (${ids});`)).toBe('2');
   expect(database(`SELECT count(*) FROM rma_disposition_commands c JOIN returns r ON r.id=c.return_id WHERE r.order_id IN (${ids});`)).toBe('1');
   expect(database(`SELECT count(*)||':'||coalesce(sum(l.quantity_delta),0) FROM inventory_ledger l JOIN return_items i ON i.adjustment_ledger_id=l.id JOIN returns r ON r.id=i.return_id WHERE r.order_id IN (${ids}) AND l.event_type='RMA_RESTOCK';`)).toBe('1:1');
+});
+
+test('real SKU quote follows the buyer from the minimum card to the created order', async ({ page, playwright }, info) => {
+  const sku = 'SHOW-TALADRO-18V';
+  const second = sku + '-KIT';
+  const admin = await playwright.request.newContext({baseURL:'https://localhost:4301', ignoreHTTPSErrors:true});
+  const headers = {Origin:'https://localhost:4301'};
+  try {
+    // Earlier showcase scenarios use cfe-user-admin; keep the real login budget intact.
+    expect((await admin.post('/api/v1/internal/auth/login', {headers, data:{email:'ua-user-admin@example.test',password:'ua-fixture-password-2026'}})).status()).toBe(200);
+    const path = '/api/v1/user/catalog/products/' + sku;
+    const product = (await (await admin.get(path)).json()).data;
+    const [variant] = product.variants;
+    const csrf = (await admin.get('/api/v1/internal/auth/csrf')).headers()['x-csrf-token'];
+    expect((await admin.put(path, { headers:{...headers,'X-CSRF-Token':csrf}, data:{
+      sku, name:product.name, description:product.description, brand:product.brand, category:product.category,
+      images:product.images, productBasePrice:product.productBasePrice, status:product.status,
+      variants:[{id:variant.id, sku, name:variant.name, status:variant.status, attributes:variant.attributes},
+        {sku:second, name:'Con accesorios', status:variant.status, availableQuantity:5,
+          priceCommand:VariantPriceCommand.Override.toWire(product.productBasePrice + 100.25)}],
+    }})).status()).toBe(200);
+  } finally { await admin.dispose(); }
+
+  const registration = await page.request.post('/api/v1/customer/auth/register', {headers,data:{
+    email:'precio-' + randomUUID() + '@example.test', password:'ua-fixture-password-2026', firstName:'Precio', lastName:'Prueba',
+  }});
+  expect(registration.status()).toBe(201);
+  const csrf = (await page.request.get('/api/v1/customer/auth/csrf')).headers()['x-csrf-token'];
+  expect((await page.request.post('/api/v1/customer/me/addresses', {headers:{...headers,'X-CSRF-Token':csrf},
+    data:{street:'Ejemplo',number:'1',city:'Ciudad',province:'Provincia',postalCode:'1000',isDefault:true}})).status()).toBe(200);
+  const money = (amount:number,currency='ARS') => new Intl.NumberFormat('es-AR',{
+    style:'currency',currency,currencyDisplay:'code',minimumFractionDigits:2,maximumFractionDigits:2,
+  }).format(amount).replace(/\s/g,' ');
+  const read = (path:string,method='GET') => page.waitForResponse(r => new URL(r.url()).pathname === path && r.request().method() === method && r.status() === 200);
+  await page.goto('/catalog');
+  await page.getByRole('textbox',{name:'Búsqueda'}).fill(sku);
+  const search = read('/api/v1/catalog');
+  await page.getByRole('main').getByRole('button',{name:'Buscar',exact:true}).click();
+  const result = (await (await search).json()).data.items.find((p:{sku:string})=>p.sku===sku);
+  const cardQuote = result.variants.find((v:{sku:string})=>v.sku===sku).price.price;
+  expect(cardQuote.original).toBeGreaterThan(cardQuote.effective);
+  const tile = page.locator('sc-product-tile').filter({has:page.getByRole('heading',{name:result.name})});
+  await expect(tile.locator('.sc-price')).toContainText('Desde ' + money(cardQuote.effective));
+  await expect(tile.locator('s')).toHaveText(money(cardQuote.original));
+  const detailRead = read('/api/v1/catalog/products/' + sku);
+  await tile.getByRole('link',{name:result.name,exact:true}).last().click();
+  const detail = (await (await detailRead).json()).data;
+  const chosen = detail.variants.find((v:{sku:string})=>v.sku===second);
+  await page.getByRole('combobox',{name:'Variante',exact:true}).selectOption(String(chosen.id));
+  await expect(page.locator('.sc-price--hero')).toContainText(money(chosen.price.price.effective));
+  await page.getByLabel('Cantidad',{exact:true}).fill('2');
+  const change = read('/api/v1/customer/cart/items','PUT');
+  await page.getByRole('button',{name:'Agregar al carrito',exact:true}).click();
+  const added = await change;
+  expect(added.request().postDataJSON()).toEqual({sku:second,quantity:2});
+  const cartRead = read('/api/v1/customer/cart');
+  await page.getByRole('link',{name:'Ver carrito',exact:true}).click();
+  const cart = (await (await cartRead).json()).data;
+  expect(CartCurrency.fromWire(cart.currency)).toBe(CartCurrency.Ars);
+  const [line] = cart.lines;
+  expect(cart.lines).toHaveLength(1);
+  expect(line).toMatchObject({sku:second,quantity:2});
+  const extended = Math.round(line.effectiveUnitPrice * 100) * line.quantity / 100;
+  const row = page.getByRole('row').filter({hasText:second});
+  await expect(row.getByRole('cell').nth(1)).toHaveText(money(line.effectiveUnitPrice,cart.currency));
+  await expect(row.getByRole('cell').nth(2)).toHaveText(money(extended,cart.currency));
+  await expect(page.locator('.sc-summary .sc-price--hero')).toHaveText(money(extended,cart.currency));
+  await page.getByRole('link',{name:'Checkout',exact:true}).click();
+  const delivery = DeliveryQuote.listFromWire(cart.deliveryOptions).find(option=>option.mode===DeliveryMode.LocalDelivery)!;
+  expect(delivery.known).toBe(true);
+  await page.getByRole('radio',{name:new RegExp(delivery.label)}).check();
+  const checkout = read('/api/v1/customer/checkout','POST');
+  await page.getByRole('button',{name:'Pagar',exact:true}).click();
+  const orderId = String((await (await checkout).json()).data.orderId);
+  expect(orderId).toMatch(/^\d+$/);
+  await expect(page).toHaveURL(new RegExp('/checkout/result/' + orderId + '$'));
+  const historical = await page.request.get('/api/v1/customer/orders/' + orderId);
+  expect(historical.status()).toBe(200);
+  const snapshot = (await historical.json()).data;
+  await page.goto('/customer/orders/' + orderId);
+  expect(String(snapshot.id)).toBe(orderId);
+  expect(CartCurrency.fromWire(snapshot.currency)).toBe(CartCurrency.Ars);
+  expect([snapshot.subtotal,snapshot.shippingCost,snapshot.total].every(isArsAmount)).toBe(true);
+  expect(Math.round(snapshot.total * 100)).toBe(Math.round(snapshot.subtotal * 100) + Math.round(snapshot.shippingCost * 100));
+  expect(snapshot.lines[0]).toMatchObject({sku:second,quantity:2});
+  const historicalLine = page.getByRole('table',{name:'Artículos de la orden'}).getByRole('row').filter({has:page.getByText('SKU ' + second,{exact:true})});
+  await expect(historicalLine.getByRole('cell').nth(1)).toHaveText(String(snapshot.lines[0].quantity));
+  await expect(historicalLine.getByRole('cell').nth(2)).toHaveText(money(snapshot.lines[0].effectiveUnitPrice,snapshot.currency));
+  const facts = page.getByRole('region',{name:'Datos históricos de la orden'});
+  for (const [name,amount] of [['Subtotal de productos',snapshot.subtotal],['Costo de envío',snapshot.shippingCost],['Total',snapshot.total]] as const) {
+    await expect(facts.locator('dt').filter({hasText:new RegExp('^'+name+'$')}).locator('xpath=following-sibling::dd[1]')).toHaveText(money(amount,snapshot.currency));
+  }
+  await info.attach('correlacion-de-precios', {contentType:'application/json',body:JSON.stringify({
+    sku, second, orderId, cardQuote, selectedQuote:chosen.price.price, cart:{currency:cart.currency,line,extended},
+    snapshot:{currency:snapshot.currency,subtotal:snapshot.subtotal,shippingCost:snapshot.shippingCost,total:snapshot.total},
+  })});
 });

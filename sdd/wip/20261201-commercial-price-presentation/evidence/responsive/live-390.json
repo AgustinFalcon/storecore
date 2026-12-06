@@ -1,0 +1,9 @@
+{
+  "messages": [
+    "Antes ARS 200,00OfertaPrecio unitario ARS 150,00",
+    "Precio no disponible"
+  ],
+  "focus": "variant",
+  "elapsedMs": "146.59999990463257",
+  "tree": "- status \"Precio de la variante\":\n  - paragraph: Precio no disponible"
+}

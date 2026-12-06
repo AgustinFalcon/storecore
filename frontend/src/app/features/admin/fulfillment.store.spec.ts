@@ -6,6 +6,7 @@ import { UserCsrfRecovery } from '../../core/auth/user-csrf-recovery';
 import { UserSession } from '../../core/auth/user-session';
 import { AccessContext } from '../../domain/access/access-context';
 import { DeliveryDecision } from '../../domain/cart/delivery';
+import { CartCurrency } from '../../domain/cart/cart-currency';
 import { FulfillmentEligibility, OrderStatus, PaymentStatus, RmaStatus, RmaTransition, ShipmentStatus, ShipmentTransition } from '../../domain/order/commerce-states';
 import { AdminOrder } from '../../domain/order/order.entity';
 import { firstOrderPage, OrderFactState } from '../../domain/order/order-projection';
@@ -19,7 +20,7 @@ const unavailable = { state: OrderFactState.Unavailable, value: null, reason: nu
 const approved = { state: OrderFactState.Known, value: PaymentStatus.Approved, reason: null };
 function order(id: string, shipmentStatus = ShipmentStatus.Pending): AdminOrder {
   return { deliveryDecision: DeliveryDecision.fromWire({ state: 'LEGACY_MISSING_BLOCK', value: null }), orderNumber: null, createdAt: null, updatedAt: null,
-    currency: null, subtotal: null, shippingCost: null, buyerName: unavailable, buyerEmail: unavailable, delivery: unavailable,
+    currency: CartCurrency.Unknown, subtotal: null, shippingCost: null, buyerName: unavailable, buyerEmail: unavailable, delivery: unavailable,
     payment: approved, timeline: unavailable, returnEligibility: { state: null } as unknown as AdminOrder['returnEligibility'],
     id, orderStatus: OrderStatus.Paid, paymentStatus: PaymentStatus.Approved, shipmentStatus, tracking: null, total: 100, lines: [],
     rmaStatus: RmaStatus.None, fulfillmentEligibility: FulfillmentEligibility.Eligible,

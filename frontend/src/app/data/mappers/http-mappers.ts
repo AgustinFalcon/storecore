@@ -242,7 +242,7 @@ function mapOrder(value: unknown): CustomerOrder {
     orderNumber: nullableOrderText(row['orderNumber']),
     createdAt: orderDate(row['createdAt']),
     updatedAt: orderDate(row['updatedAt']),
-    currency: nullableOrderText(row['currency']),
+    currency: CartCurrency.fromWire(row['currency']),
     subtotal: orderAmount(row['subtotal']),
     shippingCost: orderAmount(row['shippingCost']),
     deliveryDecision: DeliveryDecision.fromWire(row['deliveryDecision']),
@@ -268,14 +268,14 @@ function mapOrder(value: unknown): CustomerOrder {
     paymentStatus: payment.state === OrderFactState.Known ? payment.value! : PaymentStatus.Unknown,
     shipmentStatus: ShipmentStatus.fromWire(row['shipmentStatus']),
     tracking: text(row['tracking']) || null,
-    total: num(row['total']),
+    total: orderAmount(row['total']),
     lines: items(row['lines']).map(mapCartLine),
   };
 }
 
 function nullableOrderText(raw: unknown): string | null { return typeof raw === 'string' && raw.trim() ? raw : null; }
 function orderDate(raw: unknown): string | null { return typeof raw === 'string' && Number.isFinite(Date.parse(raw)) ? raw : null; }
-function orderAmount(raw: unknown): number | null { return typeof raw === 'number' && Number.isFinite(raw) && raw >= 0 ? raw : null; }
+function orderAmount(raw: unknown): number | null { return isArsAmount(raw) ? raw : null; }
 function mapOrderFact<T>(raw: unknown, translate: (value: unknown) => T | null): OrderFact<T> {
   const row = asRecord(raw);
   const state = OrderFactState.fromWire(row['state']);

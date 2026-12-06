@@ -8,6 +8,7 @@
 - Add a bounded, pure ACL and role-reachability evaluator for R0A preparation, with malformed evidence returning Unknown; artifact reconciliation and runtime authority remain pending ([#588](https://github.com/AgustinFalcon/storecore/issues/588)).
 - Capture raw pristine PostgreSQL 16 catalog evidence in a disposable hosted workflow, without granting R0A or runtime readiness ([#584](https://github.com/AgustinFalcon/storecore/issues/584)).
 - Identify same-name variants by SKU in checkout summaries and keep long lines readable with enlarged text ([#556](https://github.com/AgustinFalcon/storecore/issues/556)).
+- Present truthful SKU prices, positive offers, cart amounts and historical order totals with accessible responsive states ([#544](https://github.com/AgustinFalcon/storecore/issues/544)).
 - Show the authenticated customer's private, read-only points wallet summary in checkout, with strict wire translation and session fencing ([#536](https://github.com/AgustinFalcon/storecore/issues/536)).
 
 ### Changed

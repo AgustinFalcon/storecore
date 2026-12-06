@@ -1,0 +1,298 @@
+{
+  "feature": "commercial-price-presentation",
+  "stack_profile": "web",
+  "project_type": "production",
+  "execution_strategy": "batched",
+  "stats": {
+    "total": 8,
+    "done": 4,
+    "by_layer": {
+      "1": 5,
+      "2": 0,
+      "3": 3
+    }
+  },
+  "tasks": [
+    {
+      "id": "TASK-001",
+      "title": "Validar dinero del snapshot en el borde",
+      "description": "Traducir importes y moneda antes de la coerción. Conservar los consumidores compartidos.",
+      "status": "done",
+      "layer": 1,
+      "complexity": "Medium",
+      "depends_on": [],
+      "files": [
+        "frontend/src/app/data/mappers/http-mappers.ts",
+        "frontend/src/app/data/mappers/http-mappers.spec.ts"
+      ],
+      "acceptance_criteria": [
+        "AC-1: El mapper conserva el cero numérico y distingue ausencia, valor malformado y moneda desconocida.",
+        "AC-2: Las líneas válidas y los consumidores administrativos conservan sus contratos.",
+        "GATE: npm test"
+      ],
+      "references": [
+        "F1",
+        "F4",
+        "F5"
+      ],
+      "design_decisions": [
+        "DD-1",
+        "DD-2"
+      ]
+    },
+    {
+      "id": "TASK-002",
+      "title": "Formatear importes y sumar centavos seguros",
+      "description": "Presentar moneda y decimales argentinos. Validar los derivados del carrito.",
+      "status": "done",
+      "layer": 1,
+      "complexity": "Medium",
+      "depends_on": [
+        "TASK-001"
+      ],
+      "files": [
+        "frontend/src/app/domain/cart/cart-currency.ts",
+        "frontend/src/app/features/cart/cart-page.view.ts"
+      ],
+      "acceptance_criteria": [
+        "AC-1: Formato ARS es-AR con dos decimales para cero, 12345.60 y máximo.",
+        "AC-2: 0.10 por tres unidades da 0.30; escala inválida, Long fuera de rango y desbordamiento quedan desconocidos.",
+        "GATE: npm test"
+      ],
+      "references": [
+        "F3",
+        "F5"
+      ],
+      "design_decisions": [
+        "DD-3"
+      ]
+    },
+    {
+      "id": "TASK-003",
+      "title": "Presentar el precio del SKU en tarjeta y ficha",
+      "description": "Vincular precio, original y promoción al mismo SKU. Preservar navegación por teclado.",
+      "status": "done",
+      "layer": 1,
+      "complexity": "Medium",
+      "depends_on": [
+        "TASK-002"
+      ],
+      "files": [
+        "frontend/src/app/shared/product-tile.component.ts",
+        "frontend/src/app/features/storefront/product-page.view.html"
+      ],
+      "acceptance_criteria": [
+        "AC-1: Desde, exacto y desconocido responden al tipo de catálogo.",
+        "AC-2: Con oferta y original igual al efectivo no aparecen «Antes», tachado ni badge; con ahorro positivo aparecen las tres señales para la misma cotización.",
+        "GATE: npm test"
+      ],
+      "references": [
+        "F1",
+        "F2",
+        "F6"
+      ],
+      "design_decisions": [
+        "DD-1",
+        "DD-4"
+      ]
+    },
+    {
+      "id": "TASK-004",
+      "title": "Presentar líneas de carrito y hechos del pedido",
+      "description": "Distinguir precio unitario, subtotal y total. Leer la moneda y los hechos desde la respuesta correspondiente.",
+      "status": "done",
+      "layer": 1,
+      "complexity": "Medium",
+      "depends_on": [
+        "TASK-002"
+      ],
+      "files": [
+        "frontend/src/app/features/cart/cart-page.view.html",
+        "frontend/src/app/features/orders/customer-order-detail.view.html",
+        "frontend/src/app/features/orders/order-facts.component.ts"
+      ],
+      "acceptance_criteria": [
+        "AC-1: Las tres expresiones de carrito conservan sus valores y describen su unidad.",
+        "AC-2: Detalle y hechos compartidos usan el snapshot sin inventar totales o descuentos.",
+        "GATE: npm test"
+      ],
+      "references": [
+        "F3",
+        "F4",
+        "F5",
+        "F6"
+      ],
+      "design_decisions": [
+        "DD-2",
+        "DD-3",
+        "DD-4"
+      ]
+    },
+    {
+      "id": "TASK-005",
+      "title": "Verificar recorrido real, contrato HTTP y accesibilidad",
+      "description": "Verificar el recorrido comercial válido con datos reales locales. Capturar por separado los estados adversos y los cambios accesibles.",
+      "status": "in_progress",
+      "layer": 1,
+      "complexity": "High",
+      "depends_on": [
+        "TASK-003",
+        "TASK-004"
+      ],
+      "files": [
+        "frontend/e2e-real/showcase-commerce-loaded.spec.ts",
+        "frontend/e2e"
+      ],
+      "acceptance_criteria": [
+        "AC-1: E2E real sin interceptar: correlacionar SKU y pedido creado con sus respuestas y montos ARS válidos.",
+        "AC-2: Contrato y DOM con HTTP interceptado: moneda ausente o desconocida suprime importes; total ausente o malformado muestra indisponible; total ARS cero permanece visible.",
+        "AC-3: PDP con teclado A→B→Unknown: foco conservado en el selector tras cada transición, traza live y registro de lector con exactamente un anuncio pertinente en cada una.",
+        "AC-4: Evidencia visual a 390/768/1440 y reflow 320 sin recortes, más verificación por teclado y axe.",
+        "GATE: npm run test:showcase-commerce-real && npm run test:a11y"
+      ],
+      "references": [
+        "F1",
+        "F2",
+        "F3",
+        "F4",
+        "F5",
+        "F6",
+        "F7"
+      ],
+      "design_decisions": [
+        "DD-5",
+        "DD-6"
+      ]
+    },
+    {
+      "id": "TASK-006",
+      "title": "Revisar código y cobertura del contrato",
+      "description": "Revisar el diff de implementación y la trazabilidad F1–F7. Registrar hallazgos y su resolución.",
+      "status": "pending",
+      "layer": 3,
+      "complexity": "Medium",
+      "depends_on": [
+        "TASK-005"
+      ],
+      "files": [
+        "frontend/src/app",
+        "frontend/e2e"
+      ],
+      "acceptance_criteria": [
+        "AC-1: Revisión documentada en el SHA evaluado con referencias a pruebas.",
+        "AC-2: Sin hallazgos abiertos sobre promoción, etiquetas o fallbacks.",
+        "GATE: npm run verify"
+      ],
+      "references": [
+        "F1",
+        "F2",
+        "F3",
+        "F4",
+        "F5",
+        "F6",
+        "F7"
+      ],
+      "design_decisions": [
+        "DD-1",
+        "DD-2",
+        "DD-3",
+        "DD-4",
+        "DD-5",
+        "DD-6"
+      ]
+    },
+    {
+      "id": "TASK-007",
+      "title": "Revisar rendimiento en el recorrido",
+      "description": "Revisar el costo de formateo y actualización de variantes. Inspeccionar el resultado de compilación.",
+      "status": "pending",
+      "layer": 3,
+      "complexity": "Medium",
+      "depends_on": [
+        "TASK-005"
+      ],
+      "files": [
+        "frontend/src/app/shared/product-tile.component.ts",
+        "frontend/src/app/features/storefront/product-page.view.html"
+      ],
+      "acceptance_criteria": [
+        "AC-1: Documentar medición al recorrer tarjetas y cambiar SKU.",
+        "AC-2: Registrar resultado de budgets del build y resolver regresiones introducidas.",
+        "GATE: npm run build"
+      ],
+      "references": [
+        "F1",
+        "F2",
+        "F6"
+      ],
+      "design_decisions": [
+        "DD-4",
+        "DD-6"
+      ]
+    },
+    {
+      "id": "TASK-008",
+      "title": "Revisar autoridad de importes y límites de entrada",
+      "description": "Revisar fronteras del dominio y comandos. Verificar que los valores de presentación no participen en la autorización de pagos.",
+      "status": "pending",
+      "layer": 3,
+      "complexity": "Medium",
+      "depends_on": [
+        "TASK-005"
+      ],
+      "files": [
+        "frontend/src/app/data/mappers/http-mappers.ts",
+        "frontend/src/app/domain/cart"
+      ],
+      "acceptance_criteria": [
+        "AC-1: Contrastar respuestas inválidas con el comportamiento Unknown.",
+        "AC-2: Confirmar en el diff y pruebas que no se envían precios calculados al backend.",
+        "GATE: npm run check:architecture && npm test"
+      ],
+      "references": [
+        "F3",
+        "F4",
+        "F5",
+        "F7"
+      ],
+      "design_decisions": [
+        "DD-1",
+        "DD-2",
+        "DD-5",
+        "DD-6"
+      ]
+    }
+  ],
+  "dependency_graph": {
+    "by_layer": {
+      "1": {
+        "level_0": [
+          "TASK-001"
+        ],
+        "level_1": [
+          "TASK-002"
+        ],
+        "level_2": [
+          "TASK-003",
+          "TASK-004"
+        ],
+        "level_3": [
+          "TASK-005"
+        ]
+      },
+      "2": {},
+      "3": {
+        "level_0": [
+          "TASK-006",
+          "TASK-007",
+          "TASK-008"
+        ]
+      }
+    }
+  },
+  "notes": [
+    "GO de implementación sobre c5c2a954. La evidencia local y las verificaciones pendientes están en evidence/implementacion.md.",
+    "DD-1 a DD-6 corresponden a las seis decisiones numeradas en 2-technical/spec.md.",
+    "La capa 2 queda vacía: este corte usa los servicios existentes."
+  ]
+}

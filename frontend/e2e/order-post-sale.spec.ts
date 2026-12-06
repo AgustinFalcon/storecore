@@ -86,3 +86,127 @@ test('operator order pages use USER reads and preserve safe detail projection', 
   expect(reads.every((url) => url.pathname.includes('/user/orders'))).toBe(true);
   expect(methods.every((method) => method === 'GET')).toBe(true);
 });
+
+for (const [label, fields, total] of [
+  ['moneda ausente', {currency: undefined}, 'Moneda no disponible'],
+  ['moneda futura', {currency: 'FUTURE'}, 'Moneda no disponible'],
+  ['total ausente', {total: undefined}, 'Importe no disponible'],
+  ['total malformado', {total:'0'}, 'Importe no disponible'],
+  ['cero histórico', {total:0}, 'ARS 0,00'],
+] as const) {
+  test('contrato HTTP del pedido: ' + label, async ({page}) => {
+    await mockSession(page, 'customer', [], []);
+    await page.route('**/api/v1/customer/orders/101', route => route.fulfill({json:envelope({...detail,...fields})}));
+    await page.goto('/customer/orders/101');
+    const facts = page.getByRole('region', {name:'Datos históricos de la orden'});
+    await expect(facts.locator('dt').filter({hasText:/^Total$/}).locator('xpath=following-sibling::dd[1]')).toHaveText(total);
+    await expect(page.locator('aside.sc-summary .sc-price')).toHaveText('Total del pedido ' + total);
+    if (total === 'Moneda no disponible') {
+      await expect(page.getByRole('table', {name:'Artículos de la orden'})).not.toContainText(/ARS|FUTURE|90,00/);
+    }
+    await expect(page.getByText('Calle 123', {exact:true})).toBeVisible();
+  });
+}
+
+for (const width of [320,390,768,1440]) {
+  test('cart and historical maximum amounts reflow at ' + width, async ({page},info) => {
+    await page.setViewportSize({width,height:900});
+    await mockSession(page,'customer',[],[]);
+    const amount = 999999999999.99;
+    const formatted = 'ARS 999.999.999.999,99';
+    const line = {...detail.lines[0],originalUnitPrice:amount,effectiveUnitPrice:amount};
+    await page.route('**/api/v1/customer/cart',route => route.fulfill({json:envelope({
+      revision:'a'.repeat(64),currency:'ARS',lines:[line],deliveryOptions:[],
+    })}));
+    await page.route('**/api/v1/customer/orders/101',route => route.fulfill({json:envelope({
+      ...detail,total:amount,subtotal:amount,shippingCost:0,lines:[line],
+    })}));
+    for (const url of ['/cart','/customer/orders/101']) {
+      await page.goto(url);
+      const summary = page.locator('aside.sc-summary .sc-price--hero');
+      await expect(summary).toContainText(formatted);
+      await expect(page.getByRole('columnheader',{name:'Precio unitario',exact:true})).toBeVisible();
+      await expect(page.getByRole('table').getByRole('cell',{name:formatted,exact:true}).first()).toBeVisible();
+      await page.getByRole('table').locator('..').focus();
+      await expect(page.getByRole('table').locator('..')).toBeFocused();
+      await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+      expect(await summary.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+      expect(await summary.evaluate(node => {
+        const text = Array.from(node.childNodes).find(child=>child.textContent?.includes('999.999.999.999,99'));
+        if (!text) return false;
+        const start = text.textContent!.indexOf('999.999.999.999,99');
+        const range = document.createRange();
+        range.setStart(text,start);
+        range.setEnd(text,start + '999.999.999.999,99'.length);
+        const rects = range.getClientRects();
+        const bounds = node.getBoundingClientRect();
+        return rects.length === 1 && rects[0].left >= bounds.left - 1 && rects[0].right <= bounds.right + 1;
+      })).toBe(true);
+      await page.screenshot({path:info.outputPath((url==='/cart'?'cart':'order') + '-' + width + '.png'),fullPage:true});
+      const axe = await new AxeBuilder({page}).analyze();
+      expect(axe.violations.filter(item=>item.impact==='serious'||item.impact==='critical')).toEqual([]);
+    }
+  });
+}
+
+test('order lines distinguish identically named products by historical SKU and unit price', async ({page}) => {
+  await mockSession(page,'customer',[],[]);
+  const first = detail.lines[0];
+  await page.route('**/api/v1/customer/orders/101', route => route.fulfill({json:envelope({
+    ...detail, lines:[first, {...first, sku:'SKU-102', quantity:2, originalUnitPrice:41.15, effectiveUnitPrice:41.15}],
+  })}));
+  await page.goto('/customer/orders/101');
+  const table = page.getByRole('table',{name:'Artículos de la orden'});
+  for(const [sku,qty,amount] of [[first.sku,'1','ARS 90,00'],['SKU-102','2','ARS 41,15']]) {
+    const row = table.getByRole('row').filter({has:page.getByText('SKU ' + sku,{exact:true})});
+    await expect(row.getByText(first.name,{exact:true})).toBeVisible();
+    await expect(row.getByRole('cell').nth(1)).toHaveText(qty);
+    await expect(row.getByRole('cell').nth(2)).toHaveText(amount);
+  }
+});
+
+for (const width of [320,390,768,1440]) {
+  test('current cart amounts precede promotion details at ' + width, async ({page}, info) => {
+    await mockSession(page, 'customer', [], []);
+    await page.setViewportSize({width,height:900});
+    const regular = detail.lines[0];
+    const discounted = {...regular, sku:'SKU-102', quantity:2, originalUnitPrice:100, effectiveUnitPrice:75,
+      discountAmount:25, offerRef:'PROMO-102'};
+    await page.route('**/api/v1/customer/cart',route=>route.fulfill({json:envelope({
+      revision:'a'.repeat(64),currency:'ARS',deliveryOptions:[],lines:[regular,discounted],
+    })}));
+    await page.goto('/cart');
+    const region = page.getByRole('region',{name:'Productos del carrito'});
+    const table = region.getByRole('table');
+    await expect(table.getByRole('columnheader')).toHaveText([
+      'SKU / nombre','Precio unitario','Subtotal','Cantidad','Precio original unitario','Descuento unitario',
+    ]);
+    for (const [sku,unit,subtotal,original,discount] of [
+      [regular.sku,'ARS 90,00','ARS 90,00','ARS 90,00','ARS 0,00'],
+      [discounted.sku,'ARS 75,00','ARS 150,00','ARS 100,00','ARS 25,00'],
+    ]) {
+      const cells = table.getByRole('row').filter({has:page.getByText(sku,{exact:true})}).getByRole('cell');
+      await expect(cells.nth(1)).toHaveText(unit);
+      await expect(cells.nth(2)).toHaveText(subtotal);
+      await expect(cells.nth(4)).toHaveText(original);
+      await expect(cells.nth(5)).toHaveText(discount);
+      for (const primary of [cells.nth(1),cells.nth(2)]) {
+        expect(await primary.evaluate(cell=>{
+          const bounds = cell.closest('[role=region]')!.getBoundingClientRect();
+          const text = document.createRange();
+          text.selectNodeContents(cell);
+          return Array.from(text.getClientRects()).every(rect=>rect.left>=bounds.left && rect.right<=bounds.right);
+        })).toBe(true);
+      }
+    }
+    await region.focus();
+    await expect(region).toBeFocused();
+    await page.screenshot({path:info.outputPath('cart-priority-' + width + '.png'),fullPage:true});
+    if (await region.evaluate(node=>node.scrollWidth>node.clientWidth)) {
+      await region.press('ArrowRight');
+      await expect.poll(()=>region.evaluate(node=>node.scrollLeft)).toBeGreaterThan(0);
+    }
+    await expect(region).toBeFocused();
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  });
+}
