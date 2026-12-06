@@ -73,6 +73,19 @@ acreditada contradictoria, bloquea terminal impago.
   identidad y evidencia persistida son coherentes; no se infiere autoridad
   por nombre de estado.
 
+La enumeración de hermanos debe excluir inserciones concurrentes. Toda ruta
+que cree un intento, lo reemplace o admita una operación remota para uno
+existente bloquea primero la misma fila de `orders` con `FOR UPDATE`, antes de
+leer/escribir intentos, y conserva ese lock hasta confirmar su transacción.
+La resolución terminal toma ese lock primero y luego enumera y bloquea los
+intentos por id ascendente. No hay ruta de escritura ni atajo de prueba que
+inserte un intento sin ese protocolo. Bajo PostgreSQL `READ COMMITTED`, la
+enumeración se ejecuta en una sentencia posterior a adquirir el lock, para que
+vea una inserción que haya confirmado mientras esperaba. Si otra aislación
+puede conservar un snapshot anterior, la implementación debe demostrar una
+serialización equivalente o abortar/reintentar de forma cerrada ante el
+conflicto; nunca puede terminar usando una lista parcial.
+
 `Retryable` conserva el inbox como `RETRYABLE` con código cerrado y sin
 efectos de dominio. `Conflict` lo deja en `QUARANTINED` y puede registrar el
 incidente operacional existente, pero no cambia autoridad financiera. La
@@ -84,9 +97,11 @@ quarantine es observable y probada para cada caso de la matriz.
 1. Traducir y validar toda la observación oficial, incluidos los alias de
    `paidAmount`, antes de cualquier replay o escritura; revalidar identidad del
    provider order y bloquear la orden.
-2. Bloquear **todos** los intentos de esa orden por id ascendente; leer estado,
-   propietario/diagnóstico, provider order, pago, transacciones e historia
-   relevante bajo el mismo lock. La
+2. Adquirir primero el lock de la orden; después bloquear y enumerar **todos**
+   sus intentos por id ascendente; leer estado, propietario/diagnóstico,
+   provider order, pago, transacciones e historia relevante bajo el mismo lock.
+   Todas las inserciones/admisiones usan la misma fila como punto de
+   serialización, por lo que la lista no puede ganar un hermano fantasma. La
    búsqueda remota sigue fuera de la transacción después de su admisión
    durable; el worker nunca presupone que el lock la detiene.
 3. Aplicar la política pura y comprobar la admisión condicional del intento
@@ -144,8 +159,15 @@ worker y probar exactamente un terminal legítimo cuando corresponde.
 
 Agregar RED por marker dejado tras crash, marker/estado desconocido, hermano
 en vuelo, hermano acreditado, replay terminal, orden inversa de los dos
-workers y rollback tras una transición condicional de cero filas. Agregar dos
-búsquedas solapadas donde A termina y B continúa bloqueada; CREATE/CREATE y
+workers y rollback tras una transición condicional de cero filas. Agregar una
+carrera determinista entre la inserción/admisión de un intento hermano y la
+resolución terminal: si el escritor obtiene primero el lock de orden, confirma
+su cambio y el worker debe ver el hermano; si el worker obtiene primero el
+lock, el escritor espera y al continuar relee la orden/fence y rechaza crear o
+admitir un intento para la orden ya terminal. Verificar que cada ruta de
+creación, reemplazo y admisión use el mismo lock de orden. Ninguna ejecución
+puede evaluar una lista parcial de intentos. Agregar dos búsquedas solapadas
+donde A termina y B continúa bloqueada; CREATE/CREATE y
 CREATE/SEARCH en ambas direcciones; callback tardío y CAS propietario fallido;
 excepción manejada seguida de retry, caída dura con propietario persistido,
 creación ambigua e idempotencia y coexistencia de binario viejo. Los RED de
