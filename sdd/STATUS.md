@@ -1,5 +1,16 @@
 # Estado canónico del SDD — StoreCore
 
+## Cierre acotado propuesto — 2026-12-07, REC-02A
+
+El corte propone cerrar sólo `PCC-015E33LR0A-REC02A`, ya implementado por
+#589: parser/defaults ACL puro y recorridos INHERIT/SET separados. Verify
+7/7 pasó en el head exacto y en su merge; las pruebas locales del alcance
+pasaron 29/29. No se promueve REC-02 ni R0A. La revisión dual histórica de #589
+no tiene metadata de modelo/esfuerzo independientemente verificable; no se
+afirma GPT-6.1 Sol medium. SDD-kit tampoco emitió veredicto por ausencia de
+`jq`. El recibo conserva estos límites y la evidencia histórica no disponible.
+
+
 ## Cierre acotado verificado — 2026-12-04, REC-02B
 
 REC-02B quedó integrado por #591, merge

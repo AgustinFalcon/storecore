@@ -202,7 +202,7 @@ merged closeout and hosted gates:
 SQL, DB, process or network adapter; only Node's built-in cryptographic hash.
 REC-02 as a whole, REC-03/04/05, historical provenance and PG16 oracle remain open.
 
-### REC-02A local preparatory task (in progress)
+### REC-02A local preparatory task (proposed completed by this closeout PR)
 
 Observable acceptance: pure Node modules decode ACL text without executing SQL,
 distinguish NULL defaults from empty ACLs, retain grantor/grant-option metadata,
